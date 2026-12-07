@@ -1,0 +1,24 @@
+{
+  "name": "lm-spec",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "lm-spec": "bin/lm-spec.js"
+  },
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "start": "node bin/lm-spec.js"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.9.0",
+    "typescript": "~5.9.3"
+  }
+}

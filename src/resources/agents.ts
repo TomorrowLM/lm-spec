@@ -1,0 +1,204 @@
+import { readFile, readdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { parse } from 'yaml';
+import { packageRoot, projectPath, validName, type PlainObject } from '../config/index.js';
+
+/** 宿主配置的写法。json 用容器键，toml 用段，dsh-patch 用插件实例列表。 */
+export type AgentFormat = 'json' | 'toml' | 'dsh-patch';
+
+export interface AgentDefinition {
+  id: string;
+  display: string;
+  format: AgentFormat;
+  /** json 格式承载服务的顶层键。 */
+  container?: 'servers' | 'mcpServers';
+  /** 项目级配置路径模板；缺省表示该宿主没有项目级位置。 */
+  project?: string;
+  /** 用户级配置路径模板。 */
+  shared?: string;
+  /** toml 的段前缀，例如 mcp_servers。 */
+  tomlSection?: string;
+  /** dsh 的默认 profile 与插件名。 */
+  defaultProfile?: string;
+  plugin?: string;
+  /** 探测时扫描的位置模板，可含 * 匹配一层目录。 */
+  probeGlob?: string;
+  note?: string;
+}
+
+export interface ProjectFallback {
+  path: string;
+  format: AgentFormat;
+  container?: 'servers' | 'mcpServers';
+}
+
+export interface AgentRegistry {
+  version: number;
+  file: string;
+  agents: Record<string, AgentDefinition>;
+  projectFallbacks: ProjectFallback[];
+}
+
+function object(value: unknown, label: string): PlainObject {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label}必须是对象`);
+  return value as PlainObject;
+}
+
+function optionalText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+const FORMATS: AgentFormat[] = ['json', 'toml', 'dsh-patch'];
+const CONTAINERS = ['servers', 'mcpServers'];
+
+/** 路径模板只允许已知锚点，避免写入任意绝对路径。 */
+function pathTemplate(value: unknown, label: string): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) throw new Error(`${label}必须是非空字符串`);
+  const anchors = text.match(/\{[^}]*\}/g) ?? [];
+  for (const anchor of anchors) {
+    if (!['{home}', '{appData}', '{root}', '{profile}'].includes(anchor)) throw new Error(`${label}包含未知占位符：${anchor}`);
+  }
+  if (!anchors.length) throw new Error(`${label}必须使用 {{home}}、{{appData}}、{{root}} 或 {{profile}} 锚点，不能写死绝对路径`);
+  if (text.includes('..')) throw new Error(`${label}不能使用 ..`);
+  return text;
+}
+
+function parseRegistry(raw: string, file: string): AgentRegistry {
+  const document = object(parse(raw, { uniqueKeys: true }), `宿主清单 ${file}`);
+  if (document.version !== 1) throw new Error(`宿主清单 ${file} 的 version 必须是 1`);
+  const agents: Record<string, AgentDefinition> = {};
+  for (const [id, entry] of Object.entries(object(document.agents ?? {}, `${file} 的 agents`))) {
+    validName(id, '宿主 id');
+    const item = object(entry, `宿主 ${id}`);
+    const format = item.format as AgentFormat;
+    if (!FORMATS.includes(format)) throw new Error(`宿主 ${id} 的 format 只能是 ${FORMATS.join('、')}`);
+    const container = optionalText(item.container);
+    if (container && !CONTAINERS.includes(container)) throw new Error(`宿主 ${id} 的 container 只能是 ${CONTAINERS.join('、')}`);
+    if (format === 'json' && !container) throw new Error(`宿主 ${id} 是 json 格式，必须声明 container`);
+    const project = item.project === undefined ? undefined : pathTemplate(item.project, `宿主 ${id} 的 project`);
+    const shared = item.shared === undefined ? undefined : pathTemplate(item.shared, `宿主 ${id} 的 shared`);
+    if (!project && !shared) throw new Error(`宿主 ${id} 至少要声明 project 或 shared 之一`);
+    if (format === 'dsh-patch' && !optionalText(item.plugin)) throw new Error(`宿主 ${id} 是 dsh-patch 格式，必须声明 plugin`);
+    if (format === 'toml' && !optionalText(item.tomlSection)) throw new Error(`宿主 ${id} 是 toml 格式，必须声明 tomlSection`);
+    // 按 profile 分目录的宿主必须给出扫描模板，否则探测会把 {profile} 展开成空串，指向不存在的位置。
+    const probeGlob = item.probeGlob === undefined ? undefined : pathTemplate(item.probeGlob, `宿主 ${id} 的 probeGlob`);
+    if (!probeGlob && [project, shared].some(template => template?.includes('{profile}'))) {
+      throw new Error(`宿主 ${id} 的位置使用了 {{profile}}，必须声明 probeGlob 说明探测时扫描哪些 profile`);
+    }
+    agents[id] = {
+      id,
+      display: optionalText(item.display) ?? id,
+      format,
+      ...(container ? { container: container as 'servers' | 'mcpServers' } : {}),
+      ...(project ? { project } : {}),
+      ...(shared ? { shared } : {}),
+      ...(optionalText(item.tomlSection) ? { tomlSection: optionalText(item.tomlSection)! } : {}),
+      ...(optionalText(item.defaultProfile) ? { defaultProfile: optionalText(item.defaultProfile)! } : {}),
+      ...(optionalText(item.plugin) ? { plugin: optionalText(item.plugin)! } : {}),
+      ...(probeGlob ? { probeGlob } : {}),
+      ...(optionalText(item.note) ? { note: optionalText(item.note)! } : {}),
+    };
+  }
+  const projectFallbacks: ProjectFallback[] = [];
+  const fallbacks = document.projectFallbacks ?? [];
+  if (!Array.isArray(fallbacks)) throw new Error(`${file} 的 projectFallbacks 必须是列表`);
+  for (const entry of fallbacks) {
+    const item = object(entry, 'projectFallbacks 条目');
+    const format = item.format as AgentFormat;
+    if (!FORMATS.includes(format)) throw new Error(`projectFallbacks 的 format 只能是 ${FORMATS.join('、')}`);
+    const container = optionalText(item.container);
+    if (format === 'json' && !container) throw new Error('projectFallbacks 的 json 条目必须声明 container');
+    projectFallbacks.push({
+      path: pathTemplate(item.path, 'projectFallbacks 的 path'),
+      format,
+      ...(container ? { container: container as 'servers' | 'mcpServers' } : {}),
+    });
+  }
+  return { version: 1, file, agents, projectFallbacks };
+}
+
+/**
+ * 读取宿主清单。项目 `.spec/agents.yaml` 覆盖包内默认，
+ * `LM_SPEC_AGENTS` 可指向其他文件；都不存在时用包内 assets/agents.yaml。
+ */
+export async function loadAgents(root: string, environment: NodeJS.ProcessEnv = process.env): Promise<AgentRegistry> {
+  const candidates: string[] = [];
+  if (environment.LM_SPEC_AGENTS) candidates.push(path.resolve(environment.LM_SPEC_AGENTS));
+  candidates.push(await projectPath(root, '.spec/agents.yaml'));
+  candidates.push(path.join(packageRoot, 'assets', 'agents.yaml'));
+  for (const file of candidates) {
+    let raw: string;
+    try {
+      raw = await readFile(file, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+      throw error;
+    }
+    return parseRegistry(raw, file);
+  }
+  throw new Error(`找不到宿主清单，请确认 lm-spec 安装完整或提供 .spec/agents.yaml（已查：${candidates.join('、')}）`);
+}
+
+export function agentDefinition(registry: AgentRegistry, id: string): AgentDefinition {
+  const found = registry.agents[id];
+  if (!found) throw new Error(`--agent 只能是 ${Object.keys(registry.agents).join('、')}（清单 ${registry.file}）`);
+  return found;
+}
+
+/** 展开路径模板；profile 只在 dsh 这类按 profile 分目录的宿主用到。 */
+export function expandTemplate(
+  template: string,
+  root: string,
+  environment: NodeJS.ProcessEnv = process.env,
+  profile?: string,
+): string {
+  const home = homedir();
+  const appData = environment.APPDATA || path.join(home, 'AppData', 'Roaming');
+  const expanded = template
+    .replace(/\{home\}/g, home)
+    .replace(/\{appData\}/g, appData)
+    .replace(/\{root\}/g, root)
+    .replace(/\{profile\}/g, profile ?? '');
+  if (expanded.includes('{')) throw new Error(`路径模板未完全展开：${template}`);
+  return path.resolve(expanded);
+}
+
+/** 展示用路径：把主目录与应用数据目录还原成占位符，避免输出里堆本机绝对路径。 */
+export function displayPath(absolute: string, root: string, environment: NodeJS.ProcessEnv = process.env): string {
+  const home = homedir();
+  const appData = environment.APPDATA || path.join(home, 'AppData', 'Roaming');
+  const relativeToRoot = path.relative(root, absolute);
+  if (relativeToRoot && !relativeToRoot.startsWith('..') && !path.isAbsolute(relativeToRoot)) return relativeToRoot.replace(/\\/g, '/');
+  if (absolute.startsWith(appData)) return `%APPDATA%${absolute.slice(appData.length)}`.replace(/\\/g, '/');
+  if (absolute.startsWith(home)) return `~${absolute.slice(home.length)}`.replace(/\\/g, '/');
+  return absolute.replace(/\\/g, '/');
+}
+
+/** 展开 probeGlob 里的一层 * 通配，返回实际存在的候选文件。 */
+export async function expandProbeGlob(
+  template: string,
+  root: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<{ file: string; label: string }[]> {
+  if (!template.includes('*')) {
+    const file = expandTemplate(template, root, environment);
+    return [{ file, label: displayPath(file, root, environment) }];
+  }
+  const [before, after] = template.split('*');
+  const directory = expandTemplate(before.replace(/\/$/, ''), root, environment);
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found: { file: string; label: string }[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const file = path.resolve(path.join(directory, entry.name, after.replace(/^\//, '')));
+    found.push({ file, label: displayPath(file, root, environment) });
+  }
+  return found;
+}

@@ -1,0 +1,183 @@
+# lm-spec 内置流程：页面与完整功能模块开发
+# 结构参考 D:/LM/lm-skills/page-development-workflow 的六阶段门控。
+# type 决定由谁执行；门控由 dependsOn 的先后关系实现，编码节点挂在方案确认之后。
+version: 1
+name: page-development
+title: 页面与完整功能模块开发
+
+classify:
+  full:
+    - { name: new_page, keywords: [新增页面, 新页面, 页面开发, 列表页, 详情页, 编辑页] }
+    - { name: route_change, keywords: [路由, 菜单, 导航] }
+    - { name: api_contract, keywords: [接口, API, api, 契约, swagger] }
+    - { name: state_flow, keywords: [状态流转, 状态机, 流程节点] }
+    - { name: permission, keywords: [权限, 鉴权, 角色] }
+  default: full
+  lightweight:
+    mergeApprovals: [p1-approval, p2-approval, p3-approval]
+
+variables:
+  # 页面注册表位置，按项目实际调整；覆盖本流程时同步修改。
+  pageRegistry: docs/pages/pages.yaml
+  # 合流门禁命令随技术栈变化，覆盖本流程时替换为实际检查，如 npm run build。
+  typecheck: pnpm exec tsc --noEmit
+  lint: pnpm lint
+  build: pnpm build
+
+defaults:
+  executor: copilot
+  # 首次执行计入总次数；缺少权限或资料时先阻塞，不自动反复返工。
+  maxAttempts: 3
+
+nodes:
+  # ── Phase 1 需求调研与现状分析 ──────────────────────────────
+  - id: p1-discovery
+    name: 需求调研与现状分析
+    type: agent
+    prerequisites:
+      skills: [brainstorming]
+      mcp:
+        - { server: yunxiao, tools: [get_work_item, get_workitem_file], required: false }
+        - { server: figma, tools: [get_node], required: false }
+      tools: [read, search]
+    instructions: |
+      产出需求共识、范围取舍、待决策点与技术调研摘要。
+      能从源码或既有文档确认的事实不反问用户。
+      外部 PRD / 设计稿的技术细节与现行源码冲突时，列出偏差交下一步确认。
+      Figma 与截图本阶段只用于调研，不下载完整设计资源。
+    outputs:
+      - { template: requirements, path: "{changeDir}/index.md" }
+
+  - id: p1-approval
+    name: Phase1 确认
+    type: approval
+    dependsOn: [p1-discovery]
+    prompt: 需求共识、范围边界与待决策点是否确认？
+
+  # ── Phase 2 技术方案 ───────────────────────────────────────
+  - id: p2-design
+    name: 技术方案编写
+    type: agent
+    dependsOn: [p1-approval]
+    prerequisites:
+      skills: [api-contract, writing-doc, gitnexus]
+      mcp:
+        - { server: swagger, tools: [get_swagger], required: false }
+    sources:
+      - { kind: api, required: true, record: [tool, source, result, fallbackReason] }
+      - { kind: design, required: false, record: [nodeRef, referenceImage] }
+    instructions: |
+      明确路由、组件拆分、hooks/utils、类型常量、接口字段映射与状态展示映射。
+      逐接口记录实际来源工具、source、查询结果；Apifox 回退时记录 Swagger 失败原因与资源标识，
+      不得把 Apifox 结果标记为已通过 Swagger。
+      改动现有模块前做影响面评估。方案涉及的页面需在 docs/pages/pages.yaml 注册。
+      改动前按 {flow.pageRegistry} 核对页面注册信息；该位置与项目实际不符时，
+      在 .spec/flows/page-development.yaml 覆盖本流程并调整 variables.pageRegistry。
+      自检：无占位符、无内部矛盾、无明显歧义。
+    outputs:
+      - { template: design, path: "{changeDir}/spec/01-design.md" }
+
+  - id: p2-approval
+    name: Phase2 确认
+    type: approval
+    dependsOn: [p2-design]
+    prompt: 技术方案是否可以进入计划阶段？
+
+  # ── Phase 3 拆分方案与实现计划 ──────────────────────────────
+  - id: p3-split
+    name: 拆分方案与实现计划
+    type: agent
+    dependsOn: [p2-approval]
+    instructions: |
+      先给 3-5 个拆分方案，必须包含「不拆分」，逐个说明范围、文件、依赖、
+      可同步批次、禁止并行项、合流检查点、执行方式建议与风险。
+      用户选定后才生成 implementation-plan.md 或 NNx-<module>-spec.md。
+      spec 豁免仅当用户明确表示不落盘 spec，需记录原话、原因、任务边界、依赖与验收标准。
+    outputs:
+      - { template: plan, path: "{changeDir}/spec/implementation-plan.md" }
+
+  - id: p3-approval
+    name: Phase3 确认计划与执行方式
+    type: approval
+    dependsOn: [p3-split]
+    prompt: 采用哪个拆分方案？执行方式是内联、子代理还是多窗口？
+
+  # ── Phase 4 编码实现 ───────────────────────────────────────
+  - id: p4-implement
+    name: 编码实现
+    type: agent
+    dependsOn: [p3-approval]
+    taskSplit: fromPlan
+    prerequisites:
+      skills: [test-driven-development]
+    forbidParallel:
+      - 修改同一文件或同一目录入口文件
+      - 修改同一函数、组件、Hook、store、service 方法或类型定义
+      - 同时改动同一 API 契约的请求参数、响应类型与调用方
+      - 同时改动共享样式、全局状态、鉴权、PWA、SSE 或构建配置
+    mergeChecks: [组件导出, props 类型, 页面集成 import, 样式作用域]
+    instructions: |
+      只修改计划允许的文件范围。TDD 任务遵循红-绿-重构。
+      依赖任务的前置必须已 reviewed 才能 dispatch。
+      按当前需求已确认的实施计划生成任务及并行批次，不预设具体任务。
+      仅计划明确允许的任务可并行；每个并行批次完成后执行合流检查。
+    evidence: "results/{taskId}.md"
+
+  - id: p4-merge-check
+    name: Phase4 合流门禁
+    type: check
+    dependsOn: [p4-implement]
+    commands:
+      - "{flow.typecheck}"
+      - "{flow.lint}"
+      - "{flow.build}"
+    evidence: "evidence/p4-merge-check.md"
+
+  # ── Phase 5 验收与审查 ─────────────────────────────────────
+  - id: p5-verify
+    name: 自动化与浏览器验收
+    type: agent
+    dependsOn: [p4-merge-check]
+    prerequisites:
+      skills: [verification-before-completion, browser-verification, visual-workflow]
+    instructions: |
+      只以 spec 的「测试用例与验收清单」为验收输入，不临时扩展或猜测范围。
+      禁止自行启动 dev server；服务已启动时复用现有服务与页面，不占新端口。
+      每项记录通过 / 失败 / 未验证 / 阻塞；工具能力缺失导致无法验证的写未验证，不推断为通过。
+      验收失败时记录证据并发起返工；修复后重新执行受影响的验证。
+    evidence: "evidence/p5-verification.md"
+
+  - id: p5-review
+    name: 代码审查
+    type: agent
+    dependsOn: [p4-merge-check]
+    prerequisites:
+      skills: [requesting-code-review]
+    instructions: |
+      Critical / Important 必须修复并重新执行受影响验收与 Delta Review。
+      Minor 记录处理状态，不把未处理的写成无问题。
+      审查不通过时记录问题和证据并发起返工；修复后重新审查受影响部分。
+    evidence: "evidence/p5-review.md"
+
+  - id: p5-approval
+    name: Phase5 确认验收结论
+    type: approval
+    dependsOn: [p5-verify, p5-review]
+    prompt: 验收证据与审查结论是否接受？失败项是否返工？
+    onReject: p4-implement
+
+  # ── Phase 6 收尾交付 ───────────────────────────────────────
+  - id: p6-feature-sync
+    name: 功能说明同步
+    type: doc
+    dependsOn: [p5-approval]
+    # 具体文件依据项目选择的页面或模块模式确定并预览。
+    targets: ["{featuresDir}/"]
+    source: ["{changeDir}/spec/", "{changeDir}/evidence/"]
+    confirmRequired: true
+
+  - id: p6-delivery
+    name: 收尾交付
+    type: approval
+    dependsOn: [p6-feature-sync]
+    prompt: 是否提交？推送、PR、合并、发布需再次确认。

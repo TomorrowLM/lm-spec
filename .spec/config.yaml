@@ -1,0 +1,32 @@
+version: 1
+flows:
+  enabled:
+    - standard
+  default: standard
+output:
+  root: docs
+  features:
+    dir: features
+    overview: README.md
+    pageSourceRoot: src/pages
+    page: "{pagePath}/index.md"
+    module: "{module}/README.md"
+    feature: "{module}/{feature}.md"
+  changes:
+    dir: design
+    folder: "{date}-{slug}-design"
+    entry: index.md
+    specDir: spec
+    ledger: tasks.json
+    results: results/{taskId}.md
+    reworks: reworks/{taskId}-rework-{attempt}.md
+    evidence: evidence/{nodeId}.md
+templates:
+  dir: .spec/templates
+agents:
+  default: copilot
+  copilot:
+    command: code
+  dsh:
+    mode: headless
+    profile: headless

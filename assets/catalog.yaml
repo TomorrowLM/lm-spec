@@ -1,0 +1,102 @@
+# lm-spec 资源来源清单
+# 记录每个技能与 MCP 的名字、来源和在来源中的路径，CLI 按名字查这里再决定怎么获取。
+# path 是技能目录相对来源根目录的位置，解决嵌套技能（如 superpowers/writing-plans）按名字找不到的问题。
+#
+# 这里只写人人可访问的远程地址，不写任何本机路径：清单要能在别人机器上直接用。
+# 本机若已有同一仓库的工作副本，用环境变量 LM_SPEC_SKILL_SOURCE_DIR 或 --from 指定，不要写进本文件。
+version: 1
+
+# 来源仓库：id 供技能条目引用，避免每条重复写地址。
+sources:
+  lm-skill:
+    kind: git
+    url: https://github.com/TomorrowLM/lm-skill.git
+    # 部分网络下 HTTPS 不通而 SSH 可用，按顺序回退。
+    sshUrl: git@github.com:TomorrowLM/lm-skill.git
+    ref: main
+    display: TomorrowLM/lm-skill
+
+skills:
+  # ---- 顶层技能：path 与名字相同 ----
+  an-ui: { source: lm-skill, path: an-ui }
+  api-contract: { source: lm-skill, path: api-contract }
+  brainstorming: { source: lm-skill, path: brainstorming }
+  browser-verification: { source: lm-skill, path: browser-verification }
+  gitnexus: { source: lm-skill, path: gitnexus }
+  mcp-exe: { source: lm-skill, path: mcp-exe }
+  page-development-workflow: { source: lm-skill, path: page-development-workflow }
+  requesting-code-review: { source: lm-skill, path: requesting-code-review }
+  skill-routing: { source: lm-skill, path: skill-routing }
+  subagent-driven-development: { source: lm-skill, path: subagent-driven-development }
+  systematic-debugging: { source: lm-skill, path: systematic-debugging }
+  test-driven-development: { source: lm-skill, path: test-driven-development }
+  token-saving: { source: lm-skill, path: token-saving }
+  verification-before-completion: { source: lm-skill, path: verification-before-completion }
+  visual-workflow: { source: lm-skill, path: visual-workflow }
+  writing-doc: { source: lm-skill, path: writing-doc }
+  writing-skills: { source: lm-skill, path: writing-skills }
+
+  # ---- 嵌套技能：名字与所在路径不同，必须靠 path 定位 ----
+  apifox-cli: { source: lm-skill, path: api-contract/apifox-cli }
+  gitnexus-cli: { source: lm-skill, path: gitnexus/gitnexus-cli }
+  gitnexus-debugging: { source: lm-skill, path: gitnexus/gitnexus-debugging }
+  gitnexus-exploring: { source: lm-skill, path: gitnexus/gitnexus-exploring }
+  gitnexus-guide: { source: lm-skill, path: gitnexus/gitnexus-guide }
+  gitnexus-impact-analysis: { source: lm-skill, path: gitnexus/gitnexus-impact-analysis }
+  gitnexus-pr-review: { source: lm-skill, path: gitnexus/gitnexus-pr-review }
+  gitnexus-refactoring: { source: lm-skill, path: gitnexus/gitnexus-refactoring }
+  # 三层嵌套：仅靠「顶层 + 一层子目录」的查找会漏掉这两条。
+  find-skills: { source: lm-skill, path: skill-routing/skills/find-skills }
+  vercel-react-best-practices: { source: lm-skill, path: skill-routing/skills/vercel-react-best-practices }
+  dispatching-parallel-agents: { source: lm-skill, path: superpowers/dispatching-parallel-agents }
+  executing-plans: { source: lm-skill, path: superpowers/executing-plans }
+  mcp-builder: { source: lm-skill, path: superpowers/mcp-builder }
+  writing-plans: { source: lm-skill, path: superpowers/writing-plans }
+
+# 没有远程仓库的技能：随应用分发，装好对应应用后本机才有。
+# 这里不写安装路径（各人机器与版本不同），只说明由谁提供、怎么取得。
+bundledSkills:
+  ego-browser:
+    providedBy: ego lite
+    note: 随 ego lite 应用分发，安装目录由应用管理。装好 ego lite 后本机即可用；lm-spec 不从远程下载该技能。
+
+# MCP 来源与配置写法。lm-spec 不下载或启动 MCP 服务本体，但可按这里的 config
+# 把服务写入指定宿主的配置文件（lm-spec mcp config <名> --agent <宿主> --scope project|shared）。
+# installable 表示能否代为写入配置：来源明确且不需要凭据才为 true；
+# 需要凭据、由外部工具接入或来源待核实的为 false，只给人工指引。
+# 只收录流程可能声明的服务，不抄录某台机器上恰好配了什么。
+# 由外部工具或宿主自身管理的服务（kind 为 local-gateway / bundled）需要时由项目写进 .spec/catalog.yaml。
+mcps:
+  gitnexus:
+    kind: npm
+    package: gitnexus
+    installable: true
+    host: any
+    config:
+      type: stdio
+      command: npx
+      args: [gitnexus@1.6.12, mcp]
+    note: 通过 npx 运行的 npm 包。可写入宿主配置；服务本体由 npx 在宿主启动时拉取。
+
+  yunxiao:
+    kind: http
+    url: https://openapi-rdc.aliyuncs.com/ai/mcp?toolsets=project-management
+    installable: false
+    host: any
+    requiresAuth: true
+    config:
+      type: http
+      url: https://openapi-rdc.aliyuncs.com/ai/mcp?toolsets=project-management
+    note: 云效远程服务，需要自行准备访问凭据，因此不代为写入。清单不保存任何令牌。
+
+  figma:
+    kind: unknown
+    installable: false
+    host: any
+    note: 内置流程声明过该服务，但来源待核实，无法生成配置。请补进清单或自行在宿主中配置。
+
+  swagger:
+    kind: unknown
+    installable: false
+    host: any
+    note: 内置流程声明过该服务，但来源待核实，无法生成配置。请补进清单或自行在宿主中配置。

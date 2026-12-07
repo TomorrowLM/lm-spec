@@ -1,0 +1,42 @@
+initialization:
+  template: standard
+  agentsMd: use-existing
+  templates: copy
+  skillInstall: project
+  docsRoot: docs
+  flows:
+    - standard
+  skills: []
+  mcps: []
+features:
+  mode: module
+flowResources:
+  standard:
+    nodes:
+      discovery:
+        skills: []
+        mcp: []
+      discovery-approval:
+        skills: []
+        mcp: []
+      design-and-plan:
+        skills: []
+        mcp: []
+      plan-approval:
+        skills: []
+        mcp: []
+      implementation:
+        skills: []
+        mcp: []
+      verification:
+        skills: []
+        mcp: []
+      review:
+        skills: []
+        mcp: []
+      feature-sync:
+        skills: []
+        mcp: []
+      delivery:
+        skills: []
+        mcp: []

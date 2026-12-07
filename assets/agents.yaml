@@ -1,0 +1,50 @@
+# lm-spec 执行宿主（Agent）信息
+# 记录每个宿主把 MCP 配在哪、用什么格式，以及探测时该读哪些位置。
+# mcp config 按这里决定写哪个文件，probe 按这里决定读哪些文件，两处共用同一份事实。
+#
+# 路径占位符：{home} 用户主目录，{appData} 漫游应用数据目录，{root} 项目工作区，{profile} DSH profile 名。
+# 只写相对这些锚点的位置，不写任何具体机器的绝对路径。
+version: 1
+
+agents:
+  copilot:
+    display: GitHub Copilot（VS Code）
+    format: json
+    # VS Code 的 mcp.json 用顶层 servers 键。
+    container: servers
+    project: "{root}/.vscode/mcp.json"
+    shared: "{appData}/Code/User/mcp.json"
+    note: 写入后可能需要重载 VS Code 窗口才生效。
+
+  codex:
+    display: Codex
+    format: toml
+    # Codex 只读用户级 config.toml，没有项目级 MCP 配置。
+    shared: "{home}/.codex/config.toml"
+    tomlSection: mcp_servers
+    note: 只有用户级配置；服务段写作 [mcp_servers.<名>]。
+
+  dsh:
+    display: DeepSeek Harness
+    format: dsh-patch
+    # MCP 是 profile 内的 dsh-mcp-client 插件实例，写在 patch 层而非 cordis.yml。
+    shared: "{home}/.dsh/profiles/{profile}/cordis.patch.yml"
+    defaultProfile: headless
+    plugin: "@deepseek-ai/dsh-mcp-client"
+    # 探测时扫描全部 profile，不只看默认那个。
+    probeGlob: "{home}/.dsh/profiles/*/cordis.patch.yml"
+    note: 只有用户级配置；cordis.yml 由 bundle 组合，改动应写 cordis.patch.yml。支持热替换。
+
+  cursor:
+    display: Cursor
+    format: json
+    container: mcpServers
+    project: "{root}/.cursor/mcp.json"
+    shared: "{home}/.cursor/mcp.json"
+    note: 位置按通用 mcpServers 约定，未在本机实测。
+
+# 与宿主无关的通用项目级位置：任何宿主都可能读，探测时一并纳入。
+projectFallbacks:
+  - path: "{root}/.mcp.json"
+    format: json
+    container: mcpServers

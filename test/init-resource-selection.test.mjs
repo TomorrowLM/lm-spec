@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { parse } from 'yaml';
+import { previewInit, applyInit } from '../dist/init/index.js';
+import { cleanupWorkspace } from './helpers/workspace.mjs';
+
+test('明确选择的资源决定新建流程副本；已有流程不被覆盖且保留实际资源', async () => {
+  const previous = { LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG, LM_SPEC_AGENTS: process.env.LM_SPEC_AGENTS };
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-selected-'));
+  try {
+    const shared = path.join(root, 'skills');
+    const project = path.join(root, 'new');
+    const existing = path.join(root, 'existing');
+    await mkdir(path.join(shared, 'brainstorming'), { recursive: true });
+    await writeFile(path.join(shared, 'brainstorming', 'SKILL.md'), '# brainstorming\n');
+    await mkdir(path.join(shared, 'api-contract'), { recursive: true });
+    await writeFile(path.join(shared, 'api-contract', 'SKILL.md'), '# api-contract\n');
+    await mkdir(project, { recursive: true });
+    await mkdir(path.join(existing, '.spec', 'flows'), { recursive: true });
+    const registry = path.join(root, 'agents.yaml');
+    await writeFile(registry, 'version: 1\nagents: {}\n');
+    const mcps = path.join(root, 'mcps.json');
+    await writeFile(mcps, JSON.stringify({ servers: { yunxiao: {}, swagger: {} } }));
+    process.env.LM_SPEC_SHARED_SKILLS = shared;
+    process.env.LM_SPEC_MCP_CONFIG = mcps;
+    process.env.LM_SPEC_AGENTS = registry;
+
+    const selection = {
+      flows: ['page-development'], defaultFlow: 'page-development', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
+      selectedResources: { skills: ['brainstorming'], mcps: ['yunxiao'] },
+    };
+    const preview = await previewInit(project, selection);
+    assert.deepEqual(preview.flowResources['page-development'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
+    assert.deepEqual(preview.flowResources['page-development'].nodes['p2-design'], { skills: [], mcp: [] });
+    assert.ok(preview.removed.some(item => item.name === 'api-contract' && /未选择/.test(item.reason)));
+    assert.ok(preview.removed.some(item => item.name === 'swagger' && /未选择/.test(item.reason)));
+    assert.ok(!preview.actions.some(item => item.includes('api-contract')), '未选择的资源不应提示补装');
+    await applyInit(project, preview);
+    const flow = parse(await readFile(path.join(project, '.spec', 'flows', 'page-development.yaml'), 'utf8'));
+    const design = flow.nodes.find(node => node.id === 'p2-design');
+    assert.deepEqual(design.prerequisites?.skills ?? [], []);
+    assert.deepEqual(design.prerequisites?.mcp ?? [], []);
+    const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
+    assert.deepEqual(user.initialization.skills, ['brainstorming']);
+    assert.deepEqual(user.initialization.mcps, ['yunxiao']);
+
+    const original = 'name: custom\nvariables: { skill: api-contract, server: swagger }\nnodes:\n  - id: a\n    type: agent\n    prerequisites:\n      skills: ["{flow.skill}"]\n      mcp: ["{flow.server}"]\n';
+    const existingFlow = path.join(existing, '.spec', 'flows', 'custom.yaml');
+    await writeFile(existingFlow, original);
+    const conflict = await previewInit(existing, { flows: ['custom'], defaultFlow: 'custom', featuresMode: 'module', agentsMd: 'skip', templates: 'skip', selectedResources: { skills: [], mcps: [] } });
+    assert.ok(conflict.warnings.some(warning => /未应用/.test(warning)));
+    assert.deepEqual(conflict.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
+    await applyInit(existing, conflict);
+    assert.equal(await readFile(existingFlow, 'utf8'), original);
+    const existingUser = parse(await readFile(path.join(existing, '.spec', 'user.yaml'), 'utf8'));
+    assert.deepEqual(existingUser.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
+  } finally {
+    for (const [key, value] of Object.entries(previous)) value === undefined ? delete process.env[key] : process.env[key] = value;
+    await cleanupWorkspace(root);
+  }
+});

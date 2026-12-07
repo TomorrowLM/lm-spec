@@ -1,0 +1,1075 @@
+# lm-spec 设计文档
+
+> 状态：设计稿 v1，2026-12-06 头脑风暴定稿。
+> 定位：面向业务项目「文档化研发」的独立 Spec 驱动开发 CLI。
+> 本文记录目标、决策依据、技术架构、配置模型、状态模型、命令面与实施路线，作为后续实现的唯一设计基准。
+
+## 0. 一句话说明
+
+`lm-spec` 用一套 YAML 可定制的流程，把「需求调研 → 技术方案 → 实施计划 → 人工确认 → 编码 → 测试验收 → 功能说明同步」串成可查询、可恢复、可审计的闭环，并把多 Agent 任务编排能力内置到 CLI，不依赖 MCP。
+
+## 1. 背景与目标
+
+### 1.1 要解决的问题
+
+- AI 参与研发时，需求边界、技术决策、任务进度和验收结论缺少统一落盘位置，容易丢上下文、重复返工，甚至出现「声称已完成但无证据」。
+- 已有方案各有侧重，但都不完全贴合个人跨类型项目：
+  - `D:/孚嘉/code/agent-skills` 的 SDD 偏团队多人契约门禁（接口、表结构、状态机、RBAC），规则体系较重。
+  - OpenSpec 偏「变更目录 + 归档 + delta 合并」，流程轻量但缺少技能与验收编排。
+  - `D:/LM/lm-skills/page-development-workflow` 覆盖页面六阶段，但绑定前端页面场景。
+- `D:/LM/lm-ai-future/front/mcp/lm-agent-orchestrator` 提供了可用的任务编排能力，但依赖 MCP，子任务完成协议与子聊天启动都绑定 VS Code/Copilot。
+
+### 1.2 目标
+
+1. 独立 CLI，`lm-spec init` 一步为项目接入 Spec 体系（项目指令、文档模板、配置骨架），并核对声明的技能与 MCP 是否真实可用。
+2. 适用范围覆盖前端、后端、编辑器插件、Windows 桌面应用等通用软件项目，页面开发作为专项流程参考。
+3. 通过 YAML 定制场景：流程节点、依赖、前置技能/MCP/工具、输出目录与文件命名格式。
+4. 把任务编排能力内置进 CLI：任务账本、状态、结果、返工、审查由 CLI 管理，`tasks.json` 不再要求 MCP 在线。
+5. 支持两类执行宿主：Copilot（VS Code 子聊天）与 DSH（首版 headless CLI）。
+6. 长期功能说明与单次需求过程文档双轨维护，需求完成后同步回功能说明。
+
+### 1.3 非目标（首版明确不做）
+
+- 不做节点插件的安装、卸载与运行中热卸载；首版节点类型内置。技能可按需补装到项目或公共目录（`skill install`）；MCP 可按用户指定的宿主与位置写入配置（`mcp config`），但不下载或启动服务本体。
+- 不提供新增场景模板或节点依赖的命令；用户编辑流程 YAML 后，可主动将资源声明同步到 `user.yaml`。
+- 不做 DSH 可视化拓扑界面；首版只通过 CLI 管理 DSH 任务。
+- 不下载也不启动 MCP 服务本体；配置只在用户显式执行 `mcp config --yes` 时写入指定宿主，探测与 `init` 本身不改任何宿主配置。
+- 不强制接管 Git Hooks 与 CI；`check` 先作为可手动/可选接入的门禁命令。
+- 不依赖 DSH `goal/changed` 或 `workflow/phase` 事件判定节点完成；首版以「结果回写 + 主 Agent 审查」为准。
+
+## 2. 决策记录
+
+以下结论来自本次头脑风暴，实现时不应随意偏离；如需调整，先更新本节。
+
+| 序号 | 议题 | 决定 | 理由 |
+| --- | --- | --- | --- |
+| 1 | 交付形态 | 独立工具：流程 + CLI + 模板 + 校验门禁 | 只写方法论文档无法约束执行；只改现有仓库会受既有规则牵制 |
+| 2 | 与 OpenSpec 关系 | 借鉴理念、独立实现 | 可自由定义目录、状态与门禁，同时保留 specs/changes/archive 的分层优点 |
+| 3 | 适用范围 | 提供通用 `standard` 和页面专项 `page-development` 流程模板 | 覆盖前端、后端、插件、Windows 应用工具；由用户选择启用 |
+| 4 | 复杂度处理 | 按任务复杂度分级 | 完整需求走全部门禁，小改动走精简记录，避免流程成本压过收益 |
+| 5 | 使用方式 | AI 主导，人也可用 CLI | 自然语言驱动为主，命令行保证可核查与可恢复 |
+| 6 | CLI 定位 | 项目文档开发用 | `init` 提供 `AGENTS.md`、内置流程、技能和文档模板，由用户选择并确认 |
+| 7 | 文档组织 | 双轨：长期功能说明 + 单次需求过程 | 需求完成后需要沉淀「现在系统是什么样」，而不只留下过程记录 |
+| 8 | 任务编排 | 内置到 CLI | `tasks.json` 由 CLI 管理，去掉 MCP 强依赖 |
+| 9 | Copilot 多窗口 | 可由 CLI 实现 | CLI 直接调用 `code chat`，与原 MCP 的启动方式等价 |
+| 10 | DSH | 首版 CLI-only，后续接可视化 | 参考 `dsh-task-orchestrator` 的会话与子代理设计，但界面复用同一账本 |
+| 11 | 确认节奏 | 按复杂度合并确认 | 重要内容仍逐一确认，但不让需求、拆分、执行方式反复问同一件事 |
+| 12 | 功能说明更新 | 自动整理 + 展示变更 + 用户确认 | 减少人工遗漏，同时保留人类决定权 |
+| 13 | 审查归属 | 统一由主 Agent 审查后才 `reviewed` | 子 Agent 自报完成只代表交付结果，不代表验收通过 |
+| 14 | MCP 前置 | YAML 声明要求，`init` / `doctor` 核对宿主配置中的服务名；缺失时可用 `mcp config` 按指定宿主与位置写入配置 | 只写配置、不下载或启动服务；缺失服务先从项目流程副本剔除，配置好后重新 `init` 即保留；执行时能力缺失明确阻塞而非猜测 |
+| 15 | 定制方式 | 内置默认 + 项目覆盖 | 开箱可用，定制内容归项目所有；升级保留定制并提示内置模板变化 |
+| 16 | 架构路线 | 独立 CLI + 通用核心 + 执行适配器 | 边界清晰，后续增加 DSH 界面或其他宿主时复用核心 |
+| 17 | 命名与位置 | `lm-spec`，`D:/LM/lm-spec` | 与既有工具仓库区隔，避免与 `agent-skills` 冲突 |
+| 18 | 结果回写 | 固定结论格式 + 结果文件非空 | 参考 `dsh-task-orchestrator` 的 `outputSchema`；自由文本报告无法可靠判定完成 |
+| 19 | 运行方式 | CLI 配合按需启动的独立运行进程 | 跟踪执行与回写，命令结束后可继续等待；中断后先核对状态 |
+| 20 | 宿主信息 | 各执行宿主的 MCP 配置位置与写法记录在独立的 `assets/agents.yaml` | 写入与探测读同一份事实；新增宿主或位置变化改 YAML，不改代码 |
+| 20 | 返工迭代 | 沿用任务 ID，记录每次迭代，确认能恢复原会话才继续 | 无法确认时暂停并提示，不自动新建会话 |
+| 21 | 首版与初始化 | 首版包含 Copilot、DSH 执行及返工；已有项目文件直接使用，不覆盖 | 保留已有配置和内容 |
+| 22 | 初始化资源选择 | 用户选择并确认内置流程、技能、文档模板及 `AGENTS.md` 处理方式 | 避免不适用的资源自动进入项目 |
+| 23 | 流程资源同步 | 用户手动编辑可定制的流程 YAML，主动执行同步命令，将文件中的技能和 MCP 声明同步到 `user.yaml` | 以实际流程文件为准，不通过新增依赖命令改写模板 |
+| 24 | 初始化与资源记录 | `.spec/user.yaml` 保存初始化选择及剔除缺失后真实可用的流程资源声明 | 缺失资源不进入项目流程副本；不保存个人身份信息或 MCP 凭据 |
+| 25 | 公共变量 | 支持项目级及流程级变量，使用不同前缀引用 | 在多个流程或同一流程中复用配置，避免同名歧义 |
+| 26 | 文档根目录 | 初始化时配置项目生成文档的统一根目录 | 需求、功能说明及验收等文档按该目录组织 |
+| 27 | 功能说明组织模式 | 初始化时由用户选择按页面或按模块组织，当前模式记录在 `user.yaml` | 适应页面项目和后端、插件、桌面工具等不同项目 |
+
+## 3. 技术架构
+
+采用「独立 CLI + 通用核心 + 执行适配器」架构。中控调度、节点执行、Agent 适配三层沿用 `dsh-task-orchestrator/拓扑编排需求与实现方案.md` 的分层思想，但首版入口是 CLI 而不是可视化中台。
+
+```mermaid
+flowchart TB
+    User["用户 / 主 Agent"] --> CLI["lm-spec CLI"]
+
+    CLI -->|初始化项目| Init["项目初始化"]
+    CLI -->|启动或联系| Runner["运行进程<br/>承载流程中控"]
+    CLI -->|查询| Ledger[("tasks.json<br/>任务与流程状态")]
+    CLI --> Docs["文档管理"]
+
+    Init -->|先选择模板，再选择资源| Builtins["内置模板与资源<br/>通用、页面流程、技能、文档模板"]
+    Init -->|核对服务名，缺失则剔除声明| MCP["MCP 资源<br/>宿主配置中的服务名"]
+    Hosts["宿主清单 agents.yaml<br/>各宿主 MCP 位置与写法"] -->|决定查哪些位置| MCP
+    Hosts -->|决定写哪个文件| MCPWrite["mcp config<br/>预览确认后写入宿主配置"]
+    Init -->|用户确认处理方式| AgentsFile["AGENTS.md<br/>沿用已有、生成或暂不生成"]
+    Init -->|建立缺失配置| Config["项目配置<br/>路径、流程选择与可选覆盖"]
+    Runner -->|读取| Config
+    Runner -->|选用流程等资源| Builtins
+    Runner -->|读写状态| Ledger
+
+    Runner -->|调度| Executor["节点执行接口"]
+    Executor --> Local["内置节点<br/>确认、检查、文档"]
+    Executor --> Adapter["Agent 适配层"]
+    Local --> Docs
+    Builtins -->|同名覆盖解析文档模板| Templates["文档模板<br/>骨架写入简报与返工文档"]
+    Templates --> Docs
+    Adapter --> Copilot["Copilot 适配器"]
+    Adapter --> DSH["DSH 适配器"]
+    Copilot --> VSCode["VS Code / Copilot Chat"]
+    DSH --> Harness["DSH headless / SDK"]
+    Adapter -. 状态与结果 .-> Runner
+
+    Docs --> Files["项目文档<br/>功能说明与需求过程"]
+    FutureUI["后续可视化界面"] -.-> Runner
+```
+
+图从上到下分为入口、初始化与调度、节点执行和产物。初始化时由用户选择并确认内置资源和 `AGENTS.md` 的处理方式；内置资源包含 `page-development` 等流程模板，项目配置也可以引用同名项目覆盖。箭头表示职责关系，不代表执行结束即可通过审查。运行进程承载流程中控：CLI 按需启动它（Windows 命名管道、Unix domain socket，按工作区路径哈希定位端点，`.spec/runtime.lock` 抢占唯一所有权），命令进程连接后立即断开，账本读写在运行进程内串行执行；运行进程连续空闲后自行退出（见 §7.4）。
+
+### 3.1 分层职责
+
+| 层次 | 职责 |
+| --- | --- |
+| CLI 入口 | 提供初始化、需求、流程、任务、确认、检查命令；人和 Agent 使用同一套命令 |
+| 运行进程 | 按需启动，接收命令请求并推进流程；CLI 命令结束后可继续运行。端点按工作区派生，lock 文件记录 pid 与 token，重复启动会被拒绝 |
+| 项目初始化 | 展示内置资源及 `AGENTS.md` 方案，由用户选择确认；按选择接入，为缺失的项目配置建立骨架 |
+| 配置解析 | 合并内置默认与项目覆盖，解析输出路径、命名格式与适配器参数 |
+| 文档管理 | 创建需求目录、维护功能说明、记录验收证据、提供文档定位与互链 |
+| 流程中控 | 判断依赖是否满足、派发节点、收集结果、检查完成条件、推进或挂起流程 |
+| 任务管理 | 创建任务、维护状态、关联任务规格与结果文件、记录审查与返工 |
+| 节点执行器 | 执行文档处理、人工确认、检查、Agent 任务等具体工作，只返回结果 |
+| Agent 适配器 | 把统一的任务请求映射到具体宿主能力，并声明实际支持范围 |
+| 存储层 | 账本与文档文件；提供跨进程安全写入与工作区路径校验 |
+
+运行进程与流程中控的关系如下。图中只将已明确由运行进程承载的流程中控画在进程边界内，任务管理、适配器及存储作为协作模块展示。
+
+```mermaid
+flowchart TB
+    User["用户 / 主 Agent"] -->|命令、确认、提交结果| CLI["lm-spec CLI"]
+    CLI -->|启动或联系| Runner
+    CLI -->|查询| Ledger[("tasks.json 任务账本")]
+
+    subgraph Runner["按需启动的运行进程"]
+        Controller["流程中控：判断依赖、调度、暂停与推进"]
+    end
+
+    Controller -->|管理任务及返工| Tasks["任务管理"]
+    Controller -->|派发节点| Executor["节点执行接口"]
+    Executor -->|Agent 任务| Adapter["Agent 适配层"]
+    Adapter --> Copilot["Copilot 适配器"]
+    Adapter --> DSH["DSH 适配器"]
+    Adapter -. "状态与结果" .-> Controller
+    Controller -->|判断与记录状态| Ledger
+    Tasks -->|记录及关联| Ledger
+    Tasks -->|关联| Files["需求、结果、返工与验收文档"]
+```
+
+执行者的结果提交经校验后记录为任务结果；主 Agent 审查通过才可标记 `reviewed`。确认、检查与文档节点由中控通过相应节点执行能力处理，不要求经过 Agent 适配器。进程通信、账本串行写入与中断恢复见 §7.4，已实现并有测试覆盖。
+
+### 3.2 架构要点
+
+1. **中控不是独立 Agent**：它是工具核心的调度逻辑，由运行进程承载，负责状态与依赖；人工确认、文档生成、规则检查不必经过 Agent。
+2. **节点只报告结果，不决定走向**：节点插件回答「这个工作怎么做」，中控决定「什么时候做、做完算不算通过、下一步做谁」。
+3. **账本是唯一权威来源**：节点状态与任务状态写在同一份 `tasks.json`，避免两份记录互相矛盾。
+4. **三类事实严格区分**：启动命令成功、执行者自报完成、审查通过。只有第三类允许解锁下游任务。
+5. **适配器声明能力**：支持哪些操作要明确列出；未知能力不得默认支持，缺失时给出可操作的提示。
+6. **首版节点内置，插件化留白**：保留节点接口边界，但不做插件安装与热卸载。
+
+### 3.3 与现有实现的关系
+
+| 能力 | 来源 | 处理方式 |
+| --- | --- | --- |
+| 任务字段、结果文件推断、返工记录、结果轮询兼容 | `lm-agent-orchestrator` 的 `task-store` | 抽取为 CLI 核心模块，去掉 MCP 依赖 |
+| 子聊天启动参数 | `open-task-chats/chat-launcher.ts` | 迁移到 Copilot 适配器；连续启动被合并进同一会话的问题需实测 |
+| 中控 / 节点 / 适配器分层、状态 JSON 思路 | `dsh-task-orchestrator` 拓扑编排方案 | 作为架构参考，不直接复用其 Web 侧栏 |
+| DSH 执行入口 | 本机 `dsh 0.2.2-rc.3` 的 `headless` profile | 作为首版 DSH 适配器基础 |
+| 分级分流、评审闸门、拆分闸门 | `spec-driven-dev`、`page-development-workflow` | 借鉴理念，规则集按个人场景重定义 |
+| 跨进程锁、任务 `dependsOn`、审批节点、功能说明 preview/apply | 现有实现均无 | 新设计 |
+| 结构化结论与「自报成功但摘要为空即未完成」 | `dsh-task-orchestrator` `src/host.ts` 的 `outputSchema` 与结果校验 | 纳入 `submit` 协议，并追加结果文件非空校验 |
+
+`dsh-task-orchestrator` 的判定属于「执行者自报 + 格式校验」，没有独立审查层，也没有人工确认节点（仅支持主会话与子代理两类节点）。`lm-spec` 保留它的结构化结论思路，但在此之上增加主 Agent 审查与 `approval` 节点。
+
+## 4. 项目结构与初始化
+
+### 4.1 `init` 职责
+
+`lm-spec init` 在业务项目内完成：
+
+1. 检查已有 `AGENTS.md`、项目配置、技能与模板，展示可用的内置默认模板。
+2. 用户先选择内置模板（例如 `page-development`），再从模板建议的流程、技能、文档模板及已配置 MCP 中选择要接入的资源。
+3. 汇总「流程声明 + 用户选择」的技能与 MCP，逐项探测真实存在性；预览输出 `resources`（查过哪些位置）、`removed`（将被剔除的声明）和 `actions`（需要用户做什么）。缺失资源不进入项目流程副本。
+4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并决定 `AGENTS.md` 的处理方式，已有文件沿用，不存在时可选择生成或暂不生成。
+5. 展示拟生成内容、目标路径和沿用的已有文件，等待用户确认；确认后按选择接入资源、建立缺失配置，并将已应用选择记录到 `.spec/user.yaml`。
+6. 建立所需的缺失文档目录，探测可用执行宿主（VS Code CLI、`dsh`），并报告初始化结果和未接入项。
+
+如果已选择并可用的资源包含 GitNexus 技能或 MCP，初始化完成后单独选择是否解析项目。交互终端会询问；非交互调用使用 `--gitnexus-index yes|no`，未选择时返回待处理状态。`init --yes` 只确认初始化，不代表同意解析。所选 GitNexus 资源缺失时，先按提示补齐，再重新选择。
+
+选择解析后先检查固定版本 `gitnexus@1.6.12` 是否可用；需要下载时单独询问，非交互调用使用 `--gitnexus-download yes|no`。解析命令为 `npx gitnexus@1.6.12 analyze --index-only`，在项目根目录执行；生成项目 `.gitnexus/` 索引、登记仓库，并可能更新 `.git/info/exclude`。本机核实的 1.6.12 版本不会通过该选项注入 `AGENTS.md`、`CLAUDE.md` 或技能文件。下载或解析失败分别报告，已完成的初始化文件保留。GitNexus 技能、MCP 配置与 CLI 程序是不同资源，技能或 MCP 可用不代表 CLI 程序已经缓存。禁止 npm 下载 CLI 包不等于整个解析过程离线：GitNexus 运行中可能尝试获取数据库扩展；扩展不可用时即使解析进程成功，也应查看输出中有关搜索能力的提示。
+
+GitNexus 1.6.12 声明的 Node.js 版本要求为 `^22.18.0 || >=24.11.0`；项目能运行 lm-spec 不代表当前 Node.js 一定满足 GitNexus 的要求。资源清单中新生成的 GitNexus MCP 配置也固定使用 1.6.12，已有的宿主配置不会自动改写。
+
+资源存在性判定只读本地文件：技能看项目 `.agents/skills/<名>/SKILL.md` 或公共 `~/.agents/skills/<名>/SKILL.md`；MCP 看宿主配置里是否出现该服务名，查哪些文件、按哪个键或段解析全部来自宿主清单（见 §4.2），与 `mcp config` 的写入目标同源。允许注释的 JSON 按去注释后解析。只读服务名，不连接服务、不读凭据；探测本身不改任何配置。
+
+探测判定为缺失，意味着项目与公共目录两处都没有该技能，因此缺失技能一律从项目流程副本剔除，`actions` 说明需要下载以及补装到哪里。`--skill-install project|shared|skip` 指定的是补装目标位置：`project` 装到项目 `.agents/skills`（默认），`shared` 装到公共 `~/.agents/skills`，`skip` 表示不补装。补装由 `lm-spec skill install <名> --to project|shared` 完成，来源可以是本地技能目录（`--from`）或来源仓库；装好后重新 `init`，声明才会保留。缺失 MCP 同样先剔除，再按清单给出指引：可代写的提示 `lm-spec mcp config`（见下），其余给人工配置步骤；`lm-spec` 不下载也不启动 MCP 服务本体。
+
+技能与 MCP 的来源统一记录在**资源清单**里，CLI 按名字查清单再决定去哪获取。默认读包内 `assets/catalog.yaml`，项目 `.spec/catalog.yaml` 覆盖，`LM_SPEC_CATALOG` 可指向其他文件。`lm-spec catalog` 列出全部映射，`lm-spec catalog <名>` 查看单个资源的来源与路径。
+
+清单**只记录人人可访问的远程地址，不含任何本机路径**，这样同一份清单在别人机器上直接可用。本机若已有同一仓库的工作副本，用 `LM_SPEC_SKILL_SOURCE_DIR` 或 `--from` 指定，不写进清单。
+
+清单分四部分。`sources` 登记远程仓库（`url`、可选 `ref`，以及可选 `sshUrl` 作为备用协议）。`skills` 按名字记 `source` 与 `path`，`path` 是技能目录相对来源根目录的位置。`bundledSkills` 收录没有远程仓库、随应用分发的技能，只记 `providedBy` 与说明，不记安装路径。`mcps` 记来源性质与配置指引。
+
+`path` 这一层是必需的：技能库存在嵌套技能，`writing-plans` 实际在 `superpowers/writing-plans`，`find-skills` 在 `skill-routing/skills/find-skills`（三层）。仅按名字在「顶层 + 一层子目录」中查找会漏掉后者，清单给出精确路径后都能取到。技能名仍是扁平叶子名，安装目标目录也扁平，来源内的嵌套结构不带入项目。默认清单只收录 `TomorrowLM/lm-skill` 一个远程来源；`ego-browser` 随 ego lite 应用分发、没有远程仓库，列在 `bundledSkills` 中，缺失时提示装该应用而不是尝试下载。其他来源的技能由项目自行在 `.spec/catalog.yaml` 中补充，或用 `--from` 从本地副本安装。
+
+MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CLI 代为写入宿主配置**：来源明确且不需要凭据才为 `true`（如 `npm` 类的 `gitnexus`）。`http` 记服务地址并说明是否需要凭据，`local-gateway` 由外部工具接入，`bundled` 随宿主分发，`unknown` 表示来源待核实，这几类为 `false`，只给人工指引。清单不保存凭据，也不固化随安装或版本漂移的本机网关地址与运行时路径。
+
+默认清单只收录流程可能声明的服务（当前为 `gitnexus`、`yunxiao`、`figma`、`swagger`），不抄录某台机器上恰好配了什么。由外部工具或宿主自身管理的服务（`local-gateway` / `bundled`，例如某个本机网关或宿主内置运行时）无法由 `lm-spec` 准备，需要时由项目写进 `.spec/catalog.yaml`；代码仍支持这两类并给出对应人工指引。
+
+缺失 MCP 可由 `lm-spec mcp config <名> --agent <id> --scope project|shared` 写入配置：`--agent` 决定写哪个客户端，可用 id 由宿主清单登记（默认 `copilot`、`codex`、`dsh`、`cursor`，见 §4.2 与 `lm-spec agents`）；`--scope` 决定项目级还是用户级，默认 `copilot` + `project`。内置四个宿主的机制并不相同，下表是清单当前登记的内容：
+
+| agent | project | shared | 写法 |
+| --- | --- | --- | --- |
+| `copilot` | `.vscode/mcp.json` | `%APPDATA%/Code/User/mcp.json` | 顶层 `servers` 键下新增服务 |
+| `codex` | 不支持 | `~/.codex/config.toml` | 追加 `[mcp_servers.<名>]` 段 |
+| `dsh` | 不支持 | `~/.dsh/profiles/<profile>/cordis.patch.yml` | 追加 `insert` 的 `@deepseek-ai/dsh-mcp-client` 插件实例 |
+| `cursor` | `.cursor/mcp.json` | `~/.cursor/mcp.json` | 顶层 `mcpServers` 键下新增服务 |
+
+`codex` 与 `dsh` 在清单中没有 `project` 位置，`--scope project` 直接报错并提示改用 `shared` 或换宿主。DSH 的 MCP 是 profile 内的插件实例而非独立服务表，用 `--profile` 指定 profile（默认取清单的 `defaultProfile`，即 `headless`）；`stdio` 服务写 `transport: stdio` 加 `command`/`args`，`http` 服务写 `transport: streamable-http` 加 `url`，与 DSH MCP 客户端文档一致。探测按清单的 `probeGlob` 扫描各 profile 的 `cordis.patch.yml`，按 `config.serverName` 判定是否已配置。`cursor` 的位置按通用 `mcpServers` 约定登记，未在本机实测。
+
+写入前先预览目标文件与拟写入内容，加 `--yes` 才落盘；已配置的服务不重复写入，原文件其余内容（含注释与格式）逐字保留，预览之后文件被改动则拒绝写入。需要凭据、由外部工具接入或来源待核实的服务只输出人工步骤，不生成配置。配置写好后重新 `init`，该声明即被保留。
+
+`skill install` 的来源按顺序确定：给了 `--from` 就只读该本地目录（可指向单个技能目录或技能库根目录），全程不联网；未指定时先按清单 `path` 在 `LM_SPEC_SKILL_SOURCE_DIR` 指向的本地技能库中查找，再浅克隆清单登记的远程来源到系统临时目录取用，用完即删。克隆先试 `url`，不可达时回退 `sshUrl`（部分网络下 HTTPS 不通而 SSH 可用），两者都失败才报错并给出改用 `--from` 的提示。清单未收录该技能时，退回按名字在 `LM_SPEC_SKILL_SOURCE` 与默认来源 `TomorrowLM/lm-skill` 中查找；`bundledSkills` 中的技能直接说明由哪个应用提供，不尝试联网。安装只写目标技能目录，已存在的同名文件一律跳过，写入前先预览目标绝对路径、命中来源与文件清单，加 `--yes` 才落盘；`--to shared` 的目标在项目工作区之外，预览会明确提示。`lm-spec skill list` 列出两处目录下含 `SKILL.md` 的技能。
+
+探测位置可用环境变量覆盖，便于多机与测试隔离：`LM_SPEC_SHARED_SKILLS` 指定公共技能目录，`LM_SPEC_MCP_CONFIG` 追加一个 MCP 配置文件，`LM_SPEC_AGENTS` 指定另一份宿主清单。
+
+剔除通过生成项目级 `.spec/flows/<name>.yaml` 副本实现：就地删除对应声明，保留注释与其余结构，不修改 `lm-spec` 包内的内置模板。项目副本已存在时不覆盖，warn 会列出仍在文件中的缺失声明并提示手工删除后执行 `sync --flow`；此时 `user.yaml` 仍不登记这些缺失项，`doctor` 会因流程文件仍含缺失声明报 error 级 `L06`。`user.yaml` 的 `flowResources` 只登记真实可用的资源。
+
+初始化时，已有 `AGENTS.md`、技能、模板、配置及选择记录均不覆盖、不追加修改；重复初始化沿用已有内容。用户后续可主动同步流程资源声明到 `user.yaml`，不因此改写流程或 `AGENTS.md`。`doctor` 检查配置有效性、`features.mode`、页面源码根目录、流程声明的技能与 MCP 是否真实存在（缺失为 error 级 L06）、资源已存在但 `user.yaml` 漏登记（warn 级 L06，提示 `sync --flow`）及两个适配器的能力声明，并在 `resources` 字段给出实际查过的位置；探测结果不覆盖已有配置，`--fix` 未实现。
+
+如果项目已有配置，初始化保留原内容，不静默改动默认流程或资源选择；用户的新选择与已有配置冲突时，报告未应用的内容。非交互场景应由调用方明确提供选择和确认，无法确定时暂停并提示，不把预选项当作已确认。
+
+内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和页面专项 `page-development` 两种模板。交互终端直接运行 `lm-spec init`，按提示选择流程、技能和 MCP、功能说明模式、文档目录、`AGENTS.md` 与文档模板；缺失资源可按提示选择补齐，最后预览并确认初始化。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。用户无需同时启用两个流程；项目需要定制时，可在 `.spec/flows/` 创建同名 YAML 作为覆盖，已有同名文件保留。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
+
+用户需要新增或修改节点依赖时，直接编辑项目中可定制的流程 YAML；不提供新增依赖或新增场景模板的命令。之后用户主动执行同步命令，CLI 读取项目实际生效的流程文件（包括项目同名覆盖），提取节点声明的技能和 MCP，预览对 `user.yaml` 的变更，经确认后更新记录。
+
+同步命令默认扫描项目当前启用的所有流程；指定 `--flow` 时只同步对应的已启用流程，其余流程的记录保持不变。指定未启用流程时提示并停止，不更新记录。同步先读取并校验本次范围内所有文件，再预览差异；确认后一次更新扫描范围对应的声明，保留初始化选择等无关信息。流程文件解析失败或用户取消时，保留原记录。
+
+同步方向是“流程文件 → `user.yaml`”；不重新生成或改写流程 YAML、文档模板或 `AGENTS.md`。解析失败、引用冲突或用户取消时不应用本次同步。CLI 不因发现声明就安装技能或配置 MCP；`sync` 只登记名称，存在性由 `init` 的探测与 `doctor` 的 L06 检查负责，不保存凭据。
+
+### 4.2 执行宿主清单（`agents.yaml`）
+
+每个执行宿主把 MCP 配在哪个文件、用什么格式承载服务，都记录在独立的宿主清单里。`mcp config` 按这份清单决定写哪个文件，`init` / `doctor` 的探测按同一份清单决定读哪些文件，两处共用同一事实，代码里不写死任何宿主分支。
+
+默认读包内 `assets/agents.yaml`，项目 `.spec/agents.yaml` 整份覆盖，`LM_SPEC_AGENTS` 可指向其他文件（优先级最高）。`lm-spec agents` 列出全部宿主与通用项目级位置，`lm-spec agents <id>` 查看单个宿主的格式与路径模板。覆盖是替换而非合并：项目清单里没有的宿主不再可用。
+
+清单只写相对锚点的路径，不写任何具体机器的绝对路径，这样同一份清单在别人机器上直接可用：
+
+| 锚点 | 展开为 |
+| --- | --- |
+| `{root}` | 项目工作区 |
+| `{home}` | 用户主目录 |
+| `{appData}` | 漫游应用数据目录（Windows 的 `%APPDATA%`） |
+| `{profile}` | DSH 这类按 profile 分目录的宿主的 profile 名 |
+
+每个宿主条目的字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `display` | 展示名称，用于提示与报错 |
+| `format` | `json`、`toml` 或 `dsh-patch`，决定写入与解析方式 |
+| `container` | `json` 格式承载服务的顶层键（`servers` 或 `mcpServers`），`json` 必填 |
+| `project` | 项目级配置路径模板；缺省表示该宿主没有项目级位置 |
+| `shared` | 用户级配置路径模板 |
+| `tomlSection` | `toml` 的段前缀，`toml` 必填 |
+| `defaultProfile` / `plugin` | DSH 的默认 profile 与 MCP 客户端插件名，`dsh-patch` 必须有 `plugin` |
+| `probeGlob` | 探测时扫描的位置模板，可含一层 `*`；缺省时用 `shared`，位置含 `{profile}` 时必填 |
+| `note` | 生效方式等说明，例如是否需要重载窗口 |
+
+`project` 与 `shared` 至少声明一个。`projectFallbacks` 记录与宿主无关的通用项目级位置（`{root}/.mcp.json`），任何宿主都可能读取，探测时一并纳入。
+
+加载时校验 `version`、格式与容器白名单、必填字段，并要求路径必须使用已知锚点、不含 `..`；不合规直接报错并指出是哪个宿主的哪个字段，避免把配置写到预期之外的位置。位置用了 `{profile}` 却没给 `probeGlob` 也会被拒绝：否则探测会把 `{profile}` 展开成空串，静默查一个不存在的位置并判定服务缺失。
+
+### 4.3 建议目录结构
+
+```text
+业务项目/
+├── AGENTS.md
+├── .agents/skills/
+│   └── <技能>/SKILL.md              # 项目已有的技能，或 skill install --to project 补装的技能
+├── .spec/
+│   ├── config.yaml                  # 选择默认流程等项目配置
+│   ├── user.yaml                    # 已确认并应用的初始化选择
+│   ├── agents.yaml                  # 可选：整份覆盖内置宿主清单（见 §4.2）
+│   ├── catalog.yaml                 # 可选：整份覆盖内置资源清单（见 §4.1）
+│   ├── runtime.lock                 # 运行进程持有时写入，记录 pid、token 与 reclaimed
+│   ├── feature-preview.json         # feature preview 与 apply 之间的待确认状态
+│   ├── flows/                       # 项目定制的同名流程；init 剔除缺失资源时也写在这里
+│   └── templates/                   # 项目定制的同名文档模板（init 默认复制六个）
+└── docs/                            # 文档根目录及模块模式示例，可配置
+    ├── features/
+    │   ├── README.md
+    │   └── <模块>/
+    │       ├── README.md
+    │       └── <功能>.md
+    └── design/
+        └── <日期>-<需求>-design/
+            ├── index.md
+            ├── spec/
+            ├── tasks.json
+            ├── briefs/              # dispatch 写出的任务简报
+            ├── results/
+            ├── reworks/
+            ├── assets/
+            └── evidence/
+```
+
+### 4.4 两类文档的区别
+
+| 位置 | 回答的问题 | 更新时机 |
+| --- | --- | --- |
+| 功能说明目录（默认示例 `docs/features/`） | 系统现在有哪些功能、行为、规则和限制 | 需求验收后，经确认同步 |
+| 需求文档目录（默认示例 `docs/design/`） | 这次需求为什么做、怎么设计、怎么执行、怎么验收 | 需求进行中持续写入 |
+
+功能说明的组织模式在初始化时由用户选择，路径都相对于配置的功能说明根目录：
+
+| 模式 | 组织方式 | 适用示例 |
+| --- | --- | --- |
+| `page` | 按页面源码的相对目录组织页面说明；页面源码根目录由项目配置 | 页面应用中的 `orders/detail/index` 对应 `orders/detail/index.md` |
+| `module` | 按业务或能力模块，再按功能组织；模块可有 `README.md` 索引 | 后端订单导出、插件预览搜索、桌面工具音量监测 |
+
+初始化时可调研项目的页面目录、路由及现有文档，或业务模块、插件和工具的组织方式，向用户展示推荐模式及依据。例如页面和路由是主要组织单位时可推荐 `page`；后端、插件、桌面工具等按业务或能力组织时可推荐 `module`。混合项目或现有目录无法支持明确判断时，展示两种方式供用户选择；目录存在与否只作为线索，不作为自动定论。最终选择由用户确认并写入 `.spec/user.yaml`，未确认时不以预选项或猜测代替。
+
+页面模式参考 `writing-doc` 的页面路径镜像规则；页面源码目录不是路由，路由与页面的关系应结合实际项目确认。页面注册表与功能说明是不同资料，现有页面技能的 `docs/pages` 固定路径需要在接入时适配项目配置，不能假设该技能已经支持新根目录。模块模式按能力边界判断归属，不按源码文件数量机械拆分。
+
+用户确认项目模式后，根据现有索引、页面或模块职责建议目标文件，归属不明确时展示候选并确认；一次需求可以影响多个说明。更新现有文件前仍展示差异并经用户确认。模式切换不自动迁移或覆盖旧文档，迁移方式待另行设计。
+
+## 5. 配置模型
+
+### 5.1 覆盖优先级
+
+```text
+内置默认（工具自带）
+  → 项目 config.yaml（选择场景、路径、命名）
+    → 项目 flows/<name>.yaml（同名覆盖内置流程）
+      → 项目 .spec/templates/<name>.md（同名覆盖内置模板，目录由 templates.dir 配置）
+```
+
+已选用的资源中，未被覆盖的部分使用内置版本；未选择的资源不因存在内置版本而自动接入项目。工具升级时保留项目定制文件；内置模板发生变化时提示差异，由项目决定是否采纳。
+
+`.spec/user.yaml` 记录已确认的初始化选择（如所选模板和 `AGENTS.md` 处理方式）、当前功能说明模式，以及从实际生效流程文件读取的技能名称和 MCP 服务名称。当前功能说明模式以该文件为准；资源同步只更新流程资源声明，不修改模式。资源记录保留所属流程和节点，并与初始化选择区分；MCP 的具体工具和必需或可选条件不写入 `user.yaml`，节点执行时仍从实际生效的流程 YAML 读取。`init` 写入的 `flowResources` 只含探测后真实可用、未被剔除的资源；`sync` 之后按当前流程文件重新登记名称，名称本身不证明仍然可用，可用性由 `doctor` 的 L06 检查。同步不应覆盖无关选择，不保存姓名等个人身份信息或 MCP 密钥。实际写入结构如下（`initialization` 记录已确认选择，`flowResources` 由 `init` 写入、`sync` 维护）：
+
+```yaml
+initialization:
+  template: page-development
+  agentsMd: use-existing
+  templates: copy # 内置文档模板是否复制到项目模板目录，skip 表示只用包内版本
+  docsRoot: docs
+  flows: [standard, page-development]
+  skills: [brainstorming]
+  mcps: [swagger]
+
+features:
+  mode: page # 用户确认的当前模式：page 或 module
+
+flowResources:
+  page-development:
+    nodes:
+      p2-design:
+        skills: [api-contract]
+        mcp: [swagger]
+```
+
+例如：项目启用 `standard` 或 `page-development` 时，分别使用 [standard.yaml](./flows/standard.yaml) 或 [page-development.yaml](./flows/page-development.yaml) 作为内置模板；如果项目存在同名 `.spec/flows/*.yaml`，则选用项目版本。`init`、`sync` 与配置解析已实现：优先读项目 `.spec/flows/`，缺失时回退包内同名模板。
+
+### 5.2 `config.yaml`
+
+项目级配置负责「输出到哪里、叫什么名字、用什么执行」，不负责描述流程步骤。
+
+```yaml
+version: 1
+flows:
+  enabled: [standard]
+  default: standard # 必须包含在 enabled 中；也可以改为启用 page-development
+
+output:
+  root: docs # 项目生成文档的统一根目录，可由用户配置
+  features:
+    dir: features # 相对于 output.root
+    overview: README.md
+    pageSourceRoot: src/pages # page 模式示例，按项目实际目录配置
+    page: "{pagePath}/index.md" # page 模式
+    module: "{module}/README.md"
+    feature: "{module}/{feature}.md" # module 模式
+  changes:
+    dir: design # 相对于 output.root
+    folder: "{date}-{slug}-design"
+    entry: index.md
+    specDir: spec
+    ledger: tasks.json
+    results: "results/{taskId}.md"
+    reworks: "reworks/{taskId}-rework-{attempt}.md"
+    evidence: "evidence/{nodeId}.md"
+  archive:
+    enabled: false
+    dir: "{changesDir}/archive/{date}-{slug}"
+
+templates:
+  dir: .spec/templates
+
+agents:
+  default: copilot
+  copilot:
+    command: code
+  dsh:
+    mode: headless
+    profile: headless
+```
+
+`output.root` 是生成项目文档的统一根目录，由用户在初始化时确定；示例为项目内的 `docs`。`features.dir` 和 `changes.dir` 相对于该根目录，分别得到 `docs/features` 和 `docs/design`。需求过程中的方案、任务结果、返工和验收证据继续相对于各需求目录解析。项目级 `AGENTS.md` 和 `.spec/` 配置遵循各自的位置约定。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.changes.folder` 必须是单个目录名。
+
+`user.yaml` 的 `features.mode` 决定功能说明的归属方式，不自动决定使用哪种研发流程。选择 `page` 时由用户在项目配置中指定页面源码根目录并依据项目实际页面路径定位；选择 `module` 时按确认后的模块和功能名称定位。用户确认的模式缺失或无法读取时应提示确认，不得猜测。两个取值已实现；非标准项目需按实际目录覆盖 `output.features` 的命名模板。
+
+支持在项目配置和流程文件中定义公共变量，`{project.x}` 与 `{flow.x}` 的解析已实现（加载流程时替换，未定义变量直接报错，不支持嵌套引用）：
+
+```yaml
+# .spec/config.yaml：供项目中多个流程使用
+variables:
+  projectLabel: example-project
+```
+
+```yaml
+# .spec/flows/standard.yaml：仅当前流程使用
+variables:
+  planName: implementation-plan.md
+
+nodes:
+  - id: design
+    type: agent
+    instructions: "为 {project.projectLabel} 编写方案。"
+    outputs:
+      - path: "{specDir}/{flow.planName}"
+```
+
+`{project.projectLabel}` 显式引用项目变量，`{flow.planName}` 显式引用当前流程变量；同名变量按前缀区分，不互相覆盖。`{docsRoot}` 引用统一文档根目录。项目及流程变量用于路径等单个值的引用；首版不设计通过公共变量复用技能或 MCP 列表。所引用的变量未定义时应提示名称并停止相关解析，不生成或同步错误结果。变量中不保存 MCP 密钥或令牌。
+
+YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的跨配置变量替换由 `lm-spec` 实现，并非 YAML 自带功能。支持的数据类型、嵌套引用和循环依赖的处理仍待详细设计。
+
+运行时命名占位符（设计示意）：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`、`{docsRoot}`、`{changeDir}`、`{changesDir}`、`{featuresDir}`。`{pagePath}` 是按页面模式下相对于页面源码根目录的页面目录；`{docsRoot}` 指向 `output.root`，`{changesDir}` 和 `{featuresDir}` 基于该根目录及各自子目录解析。公共流程还建议使用 `{entryFile}`、`{specDir}` 和 `{nodeEvidence}`：分别根据当前需求目录及 `output.changes.entry`、`specDir`、`evidence` 解析；`{nodeEvidence}` 使用当前节点 ID。上述占位符已实现解析：`{changeDir}` 为需求目录相对工作区的路径，`{entryFile}`、`{specDir}` 由 `output.changes.entry`/`specDir` 拼接需求目录得到，`{nodeEvidence}`、`{results}`、`{reworks}`、`{evidence}` 按 `output.changes` 模式解析；未定义的占位符直接报错，不静默保留字面量。
+
+需要贴近 OpenSpec 布局时，可将 `output.root` 设为 `openspec`、`changes.dir` 设为 `changes`、`folder` 设为 `{slug}` 并启用 `archive`；功能说明也会相对于同一根目录组织。
+
+### 5.3 流程 YAML
+
+流程文件负责「有哪些节点、依赖什么、需要什么能力、产出到哪里」。
+
+```yaml
+version: 1
+name: standard
+
+classify:
+  # 命中任一关键词即走完整路径；字符串按名称匹配，映射项可给多语言关键词。
+  full:
+    - { name: api, keywords: [接口, API, 契约] }
+    - { name: permission, keywords: [权限, 鉴权, 角色] }
+  default: full
+  lightweight:
+    # 轻量路径下这些确认点合并为一次评审，均须是 approval 节点。
+    mergeApprovals: [discovery-approval, plan-approval]
+
+nodes:
+  - id: discovery
+    name: 需求调研
+    type: agent
+    prerequisites:
+      skills: [brainstorming]
+      mcp:
+        - server: yunxiao
+          tools: [get_work_item]
+          required: false
+      tools: [read, search]
+    outputs:
+      - template: requirements
+        path: "{changeDir}/index.md"
+
+  - id: design
+    name: 技术方案
+    type: agent
+    dependsOn: [discovery]
+    prerequisites:
+      skills: [writing-doc, api-contract]
+      mcp:
+        - server: swagger
+          tools: [get_swagger]
+          required: true
+    instructions: |
+      凡能从源码或既有文档确认的事实，不反问用户。
+    outputs:
+      - template: design
+        path: "{changeDir}/spec/{seq}-design.md"
+
+  - id: design-approval
+    name: 方案确认
+    type: approval
+    dependsOn: [design]
+
+  - id: implementation
+    name: 编码实现
+    type: agent
+    dependsOn: [design-approval]
+    maxAttempts: 3
+    onFail: rework # 记录失败并交主 Agent 判断；阻塞不自动返工
+
+  - id: verification
+    name: 测试验收
+    type: check
+    dependsOn: [implementation]
+
+  - id: feature-sync
+    name: 功能说明同步
+    type: doc
+    dependsOn: [verification]
+```
+
+`type` 是唯一决定「由谁执行」的字段，其余字段按类型各取所需：
+
+| type | 独有字段 | 中控等待什么 | 结果判定 |
+| --- | --- | --- | --- |
+| `agent` | `executor`、`prerequisites`、`instructions`、`taskSplit`、`batches`、`forbidParallel`、`mergeChecks`、`sources`、`maxAttempts`、`onFail` | `submit` 回写结构化结论 | 结论合法且结果文件非空才 `completed` |
+| `approval` | `prompt`、`evidence`、`onReject` | `confirm` 或 `reject` | 人工决定，无自动通过路径 |
+| `check` | `commands`、`evidence` | `submit` 回写结论，命令由执行者在项目内运行 | 结论合法且证据文件非空；`evidence` 自动计入必需产出，CLI 不代为执行 `commands`，也不读取退出码 |
+| `doc` | `targets`、`source`、`confirmRequired` | `feature preview` 后由你确认 `feature apply --yes` | 确认后才写入功能说明；未确认不写入 |
+
+首版对 `check` 节点的处理是：与 `agent` 一样可以 `task add` / `dispatch` / `submit` / `review`，把 `commands` 写进简报并提示「按节点声明执行检查并把结果写入 evidence」，执行与退出码由执行者负责。节点声明的 `evidence` 会自动计入必需产出，缺失或为空时 `submit` 拒绝、`check` 报告。自动执行命令并据退出码判定尚未实现，不能把它当作已有能力。
+
+四类节点的推进路径互不混用：`agent` 与 `check` 走任务与结论回写，`approval` 走 `confirm` / `reject`，`doc` 走 `feature preview` / `apply`。对不支持派任务的节点，`task add` 会直接说明应改用哪条命令。
+
+通用字段：
+
+| 字段 | 作用 |
+| --- | --- |
+| `version` / `name` / `title` | 流程格式版本、标识与显示名 |
+| `defaults` | 节点公共默认值，首版生效的是 `executor` 与 `maxAttempts`（节点内可覆盖）；`onFail` 可声明但未生效，失败与阻塞一律由主 Agent 判断 |
+| `classify` | 决定走完整还是轻量路径，以及轻量路径允许合并哪些确认点 |
+| `nodes[].id` | 节点唯一标识，`dependsOn` 与状态查询都以此为准 |
+| `dependsOn` | 前置节点 ID 列表；构成流程拓扑，也是门控的实现方式 |
+| `outputs` | 该节点必须产出的文件，`path` 支持命名占位符；需要套用模板时可声明 `template` |
+| `evidence` | 证据文件的相对路径模式；首版按 `output.changes.evidence` 解析 `{nodeEvidence}`，节点内的 `evidence` 声明未参与校验 |
+
+公共流程草案使用 `inputs` 按上游节点引用产物：`node` 指向来源节点，`artifact` 为 `outputs`、`evidence` 或任务 `results`。首版 `dispatch` 会按 `inputs` 列出上游节点与产物类型写入简报，并要求「必须先读取」；产物路径的自动核对仍按节点 `outputs` 在 `submit` 时执行，`inputs` 的逐文件存在性校验待后续补齐。任务 `results` 路径按项目 `output.changes.results` 和账本记录解析，不在流程中写死任务 ID。
+
+结构化字段的作用是让 `check` 能真正校验，而不只靠 `instructions` 提醒 Agent 自觉。首版各字段的实际生效程度如下：
+
+| 字段 | 首版实现 |
+| --- | --- |
+| `sources` | 已实现（`L12`）：按 `required: true` 项的 `record` 字段名在结果文件中逐项检索，缺项即报告 |
+| `batches` | 部分实现（`L11`）：同节点出现多个 `running` 任务时提示人工核对批次，不自动阻止派发 |
+| `mergeChecks` | 部分实现（`L13`）：声明后提示核对批次结束记录，不自动校验 |
+| `onReject` | 部分实现：`reject` 输出回退目标提示，不自动改写上游节点状态 |
+| `maxAttempts` | 已实现：达到上限后任务转 `blocked`，由主 Agent 或用户决定后续 |
+| `taskSplit: fromPlan` | 未实现：需由主 Agent 按计划逐条 `task add` |
+| `forbidParallel` | 未实现：声明保留在 YAML 中，派发前不做资源冲突检查 |
+| `onFail` | 未实现：失败与阻塞一律交主 Agent 判断，不触发自动返工 |
+| `confirmRequired` / `targets` / `source` | 未实现自动校验：`doc` 节点的落库仍由 `feature preview` / `apply --yes` 的确认把关 |
+
+未实现的字段仍可写在 YAML 中作为团队约定，但 CLI 不会据此阻断，不能视为已生效的门禁。
+
+### 5.3.1 内置流程示例
+
+两个内置模板已被 CLI 实际加载与派发，`standard` 的完整生命周期与 `page-development` 的节点、技能与 MCP 解析均有自动化测试覆盖：
+
+| 模板 | 适用范围 | 特点 |
+| --- | --- | --- |
+| [standard.yaml](./flows/standard.yaml) | 通用软件开发，如后端、插件和桌面工具 | 调研、方案、确认、实现、验证审查和交付；不绑定特定技术栈 |
+| [page-development.yaml](./flows/page-development.yaml) | 完整页面或功能模块开发 | 参考页面开发工作流，包含页面专项的资源和验收要求 |
+
+通用模板不预设执行宿主、技能、MCP 或项目验证命令；初始化时根据用户选择生成项目使用的流程。两个模板都可以单独启用，配置示例不代表初始化时自动选择。轻量确认合并（`classify.lightweight.mergeApprovals`）与返工回流（`maxAttempts`、迭代记录、返工文档）已实现并有测试；`taskSplit: fromPlan` 的自动拆分尚未实现，需由主 Agent 按计划逐条 `task add`。
+
+通用流程通过 `outputs` 声明需求文档和实施计划，通过 `evidence` 声明验收和审查记录，并使用 `inputs` 将这些产物与确认、执行及后续节点关联；具体功能说明文件由同步预览及用户确认确定。轻量路径的确认合并已实现（组内确认点一起进入待确认，`confirm` 可一次传多个）；产物裁剪规则仍待设计。
+
+页面流程按六阶段展开，包含 13 个节点、5 个确认闸门：
+
+| 阶段 | 节点 | 类型 |
+| --- | --- | --- |
+| Phase 1 | `p1-discovery` → `p1-approval` | `agent` → `approval` |
+| Phase 2 | `p2-design` → `p2-approval` | `agent` → `approval` |
+| Phase 3 | `p3-split` → `p3-approval` | `agent` → `approval` |
+| Phase 4 | `p4-implement` → `p4-merge-check` | `agent` → `check` |
+| Phase 5 | `p5-verify` + `p5-review` → `p5-approval` | `agent` → `approval` |
+| Phase 6 | `p6-feature-sync` → `p6-delivery` | `doc` → `approval` |
+
+原工作流的 HARD-GATE 在 YAML 中的落点：
+
+| 规则 | 实现方式 |
+| --- | --- |
+| Phase 4 前禁止写业务代码 | `p4-implement` 依赖 `p3-approval`，未确认时中控不派发 |
+| 各阶段产出必须展示并等确认 | 每阶段后接一个 `approval` 节点 |
+| 验收确认被拒绝 | `p5-approval.onReject: p4-implement`；检查或审查失败的返工另见 §7.2 |
+| 依赖任务须前置 `reviewed` | §7.2 全局约束，节点无需重复声明 |
+| 小改动允许合并 Phase1-3 确认 | `classify.lightweight.mergeApprovals` |
+| 统一 `tasks.json` 账本 | `config.yaml` 的 `output.changes.ledger` |
+
+项目可直接选用该内置流程，也可在 `.spec/flows/` 下同名覆盖。换技术栈时保持 `type` 与阶段结构，只调整 `commands`、`prerequisites` 和 `sources`；例如 VS Code 插件项目把 `p4-merge-check` 的命令换成 `npm run build` 加启动冒烟，并删除浏览器验收相关技能声明。
+
+### 5.4 MCP 前置机制
+
+MCP 的「声明」与「获取」分离：
+
+```text
+流程 YAML 声明需要的 MCP 与工具
+  → init / doctor 读宿主配置核对服务名是否存在
+    → 缺失的服务从项目流程副本剔除并提示去宿主配置
+      → CLI 把保留下来的要求写进任务简报
+        → Agent 通过当前宿主发现并调用工具
+          → Agent 回传实际来源与结果
+```
+
+规则：
+
+1. CLI 不下载也不启动 MCP 服务本体，服务由宿主按配置自行拉起。存在性判定只读配置文件里的服务名（位置见 §4.2），不连接服务，因此「配置里有」不等于「当前可连通」。
+2. `init` 探测到缺失服务时，从项目流程副本 `.spec/flows/<name>.yaml` 剔除该声明，并按清单给出指引：可代写的提示 `mcp config` 命令，其余给人工配置步骤。用户执行 `lm-spec mcp config` 写入配置后重新 `init`，声明即保留。`doctor` 对仍留在流程 YAML 中的缺失服务报 error 级 L06，退出码非 0。
+3. `required: true` 的能力在执行时缺失，节点转 `blocked` 并说明缺什么，不猜测资料内容。
+4. `required: false` 的能力缺失时按配置降级，并在结果中如实记录未使用原因。
+5. 宿主不支持事前检查时，由 Agent 执行时检查并回传；结果文档需记录接口或资料的真实来源，不得把降级来源标记为主来源。
+
+### 5.5 文档模板
+
+模板回答「这类文档长什么样」，流程 YAML 回答「这次要产出哪几份」。两者分离，项目只改模板就能调整全部同类文档的结构。
+
+内置模板随 `lm-spec` 分发在包内 `assets/templates/`，文件名即模板名：
+
+| 模板 | 用途 | 使用位置 |
+| --- | --- | --- |
+| `requirements` | 需求与现状调研 | 流程 `outputs[].template: requirements` |
+| `design` | 技术方案 | 流程 `outputs[].template: design` |
+| `plan` | 实施计划与任务拆分 | 流程 `outputs[].template: plan` |
+| `rework` | 返工要求 | `review --rework` 生成返工文档 |
+| `evidence` | 节点验收证据 | `lm-spec template evidence` 取骨架 |
+| `feature` | 功能说明 | `lm-spec template feature` 取骨架，配合 `feature preview` |
+
+解析顺序与 §5.1 一致：先看项目 `templates.dir`（默认 `.spec/templates`）下的同名文件，缺失时回退包内版本，两者都没有时按无模板处理并在简报中说明，不因此让命令失败。`init` 默认把六个模板复制到项目模板目录（`--templates copy`），此后项目编辑这些文件即可定制；选择 `--templates skip` 时不落盘，始终使用包内版本，需要定制时再执行一次 `init --templates copy`（已存在文件不会被覆盖）。
+
+生效方式分三类：
+
+1. **节点产出**：`dispatch` 把套用了变量的骨架直接写进任务简报的「产出文档骨架」一节，子 Agent 不必再猜结构；简报同时报告模板来源与未替换的占位符。
+2. **中控写入**：`review --rework` 生成的返工文档使用 `rework` 模板，填入任务、迭代次数、审查意见和下一版结果路径。
+3. **按需取用**：`evidence` 与 `feature` 不由命令自动生成，用 `lm-spec template <名称> [--var k=v,...] [--json]` 取得骨架后重定向到目标文件。
+
+渲染只替换已知变量（`title`、`changeId`、`flow`、`nodeId`、`nodeName`、`taskId`、`taskTitle`、`attempt`、`resultFile`、`nextResultFile`、`reviewNote`、`specDir`、`changeDir`、`date` 及项目变量），未知占位符原样保留并在输出中列出名称，避免静默留空。
+
+## 6. 需求研发流程
+
+### 6.1 状态机
+
+```text
+创建需求
+  → 需求调研与现状分析
+    → 技术方案与实施计划
+      → 按复杂度确认（可能合并多个确认点）
+        → 任务拆分与派发
+          → 编码实现
+            → 测试与验收（失败回编码返工）
+              → 功能说明变更整理
+                → 用户确认更新
+                  → 收尾交付（可选归档）
+```
+
+### 6.2 分级路径
+
+| 判定 | 典型场景 | 流程要求 |
+| --- | --- | --- |
+| 完整 | 新增接口、表结构、状态机、权限、核心路由或交互模型 | 全部节点与确认，任务绑定规格，保留验收证据 |
+| 轻量 | 不改契约的 Bug 修复、文案样式微调、性能优化、内部重构 | 合并需求与方案确认，精简记录，保留目标、改动范围与验证依据 |
+
+判定在 `lm-spec start` 时完成并写入账本：`--level full|lightweight` 显式指定优先；否则用需求标题与说明文本匹配 `classify.full` 的关键词，命中即完整路径，未命中取 `classify.default`（缺省按完整处理）。`classify.full` 支持两种写法——字符串按名称匹配，映射项 `{ name, keywords: [...] }` 便于中英文与项目术语并存。判定结果与依据写进 `index.md`，边界不清时按完整路径处理并在方案阶段说明。
+
+### 6.3 确认节奏
+
+1. 需要人决定的内容仍然要确认：需求边界、技术方案、功能说明变更、推送或发布等不可逆动作。
+2. 可以合并的确认合并成一次：轻量路径下需求、方案、拆分与执行方式一起评审。
+3. 能从源码、既有文档或已确认结论得到的事实，不反问用户。
+4. 需求范围或已确认方案发生实质变化时，回到对应阶段重新确认，不按旧计划继续执行。
+
+轻量路径的合并方式：`start` 把 `classify.lightweight.mergeApprovals` 中的确认点记为 `mergedApprovals`，并把它们及其祖先节点记为 `mergeWindow`。窗口内的节点在建任务与派发时跳过组内确认点，因此需求、方案、计划可以连续产出；等到组内所有确认点的非依赖产物就绪，这些确认点一起转为 `waiting`，`next` 只给一条 `lm-spec confirm a,b`。窗口外的节点（例如实现任务）仍要求确认点 `confirmed`，HARD-GATE 不因合并而放宽。`reject` 一次只能拒绝一个确认点。
+
+### 6.4 功能说明同步
+
+验收通过后：
+
+1. `lm-spec feature preview` 根据本次需求的结果文档，整理功能说明的增改内容并展示差异。
+2. 用户确认后 `lm-spec feature apply` 写入配置的功能说明目录（示例为 `docs/features/`）。
+3. 未经确认不改功能说明；只验证了部分范围时，功能说明只写已验证部分。
+4. 写入成功后，当前需求处于 `ready` 的 `doc` 节点记入 `appliedTargets` 并转为 `reviewed`，输出中的 `advancedNodes` 列出被推进的节点；后续状态推导不会把它重置。`doc` 节点不派发任务，这是它唯一的完成路径。
+
+没有需求上下文（例如单独维护功能说明）时只写文件；无法推进节点时在 `note` 中说明原因，不静默失败。
+
+## 7. 状态模型与账本
+
+### 7.1 账本结构
+
+`tasks.json` 是节点状态与任务状态的唯一权威来源，由运行进程串行读写，不要求 MCP 服务在线。路径为 `output.root/output.changes.dir/<需求目录>/tasks.json`。
+
+任务是节点内可独立执行和审查的工作。例如「编码实现」节点可以拆为接口服务、列表页面和筛选组件任务；每个任务记录依赖、执行宿主、会话标识及迭代历史。一个节点也可以只对应一个任务。以下为实际写出的结构：
+
+```json
+{
+  "schemaVersion": 1,
+  "revision": 4,
+  "changeId": "2026-12-06-order-export-design",
+  "title": "订单导出",
+  "flow": "standard",
+  "level": "lightweight",
+  "mergedApprovals": ["discovery-approval", "plan-approval"],
+  "mergeWindow": ["discovery-approval", "plan-approval", "discovery", "design-and-plan"],
+  "nodes": [
+    { "id": "discovery", "type": "agent", "dependsOn": [], "status": "reviewed" },
+    { "id": "discovery-approval", "type": "approval", "dependsOn": ["discovery"], "status": "waiting" }
+  ],
+  "tasks": [
+    {
+      "id": "task-0001",
+      "nodeId": "discovery",
+      "title": "需求调研",
+      "dependsOn": [],
+      "resultFile": "docs/design/2026-12-06-order-export-design/results/task-0001-iter2.md",
+      "resources": ["index.md"],
+      "executor": "copilot",
+      "maxAttempts": 3,
+      "status": "reviewed",
+      "attempt": 2,
+      "reworkCount": 1,
+      "dispatch": "started",
+      "iterations": [
+        {
+          "attempt": 1,
+          "resultFile": "docs/design/2026-12-06-order-export-design/results/task-0001.md",
+          "verdict": { "status": "succeeded", "summary": "范围与验收标准已确认", "reason": "", "artifacts": [] },
+          "reviewNote": "缺少权限口径",
+          "reworkFile": "docs/design/2026-12-06-order-export-design/reworks/task-0001-rework-1.md"
+        },
+        { "attempt": 2, "resultFile": "docs/design/2026-12-06-order-export-design/results/task-0001-iter2.md" }
+      ],
+      "sessionRef": { "kind": "manual", "launchedAt": "2026-12-06T02:00:00.000Z", "host": "unknown" },
+      "verdict": { "status": "succeeded", "summary": "已补充权限口径", "reason": "", "artifacts": [] },
+      "reviewNote": "口径完整，通过"
+    }
+  ]
+}
+```
+
+字段说明：`revision` 每次写操作递增；`level`、`mergedApprovals`、`mergeWindow` 在 `start` 时按流程 `classify` 一次写入，作为门禁判定依据，不被后续操作改写；节点状态由中控推导，`confirmed` 与 `rejected` 只能由 `confirm` 写入；任务内路径一律是相对工作区根目录的 POSIX 路径；`resultFile` 指向当前迭代，历史迭代保留在 `iterations` 中。
+### 7.2 任务状态
+
+| 状态 | 判定依据 |
+| --- | --- |
+| `pending` | 任务已创建，尚未派发 |
+| `running` | 已发起执行并记录执行标识；不代表宿主一定能实时观测 Agent 进度 |
+| `blocked` | 缺少权限、信息、前置结果或执行环境，无法继续 |
+| `completed` | 结构化结论自报成功，且结果文件真实存在、内容非空 |
+| `failed` | 启动失败、执行器明确报错，或任务自报失败 |
+| `rework_requested` | 主 Agent 或用户审查不通过，要求修订 |
+| `reviewed` | 主 Agent 审查通过，允许解锁下游 |
+
+任务状态流转：
+
+```text
+pending → running → completed →(主 Agent review) reviewed
+                     blocked ← running
+                     failed   ← running
+completed →(审查不通过) rework_requested → running（attempt + 1）
+```
+
+关键约束：
+
+1. 子 Agent 只能把任务推进到 `completed`，不能自签 `reviewed`。
+2. `reviewed` 统一由主 Agent 通过 `lm-spec review` 给出；轻量任务可以简化审查深度，但仍需核对实际结果。
+3. 前置任务未 `reviewed`、审批节点未 `confirmed` 时，不得派发下游任务。
+4. 返工保留原任务 ID，递增 `attempt` 与 `reworkCount`。保留每次的迭代记录和结果引用；当前结果可保留固定入口，但不得丢失历史记录。
+5. 结论格式不合法、自报成功但摘要为空、或结果文件缺失时，一律不进入 `completed`，而是转 `blocked` 并记录具体原因。
+
+返工视为原任务的一次迭代。首次执行的 `attempt` 为 1；默认 `maxAttempts: 3` 包含首次执行，允许两次返工，可通过 YAML 调整。达到上限后暂停，展示各次问题和结果，由主 Agent 或用户决定后续处理。
+
+审查不通过时生成 `reworks/{taskId}-rework-{attempt}.md`，关联原任务和上次结果，写明问题、证据、修改范围及验收要求；账本关联该文档。适配器只有确认能够继续原执行会话时才提交返工要求，无法确认时暂停并提示，不自动创建新会话。缺权限或资料导致的阻塞先处理阻塞，不自动反复返工。
+
+修复后，受影响的测试、验收和审查结论标记为待重新验证；重新提交并通过验证后，主 Agent 再次审查。每次迭代记录问题、证据、修改内容、验证结果与审查结论；历史结果文件按迭代分别保存：`output.changes.results` 不含 `{attempt}` 时，第二版起自动追加 `-iterN` 后缀，账本 `iterations` 记录每次的结果路径、结论、审查意见与返工文档。影响范围判定仍待设计。
+
+检查失败或代码审查不通过时，不等待后续人工验收节点，先记录证据并由主 Agent 判断返工范围；修复后重新执行受影响的检查和审查。`onReject` 只表达确认节点拒绝时的回退意图，回退与旧结论失效的具体调度协议仍待设计。
+
+### 7.3 节点与流程状态
+
+| 对象 | 状态 | 含义 |
+| --- | --- | --- |
+| 节点 | `pending` | 依赖未满足 |
+| 节点 | `ready` | 依赖已满足，等待派发或执行 |
+| 节点 | `running` | 已派发，正在执行 |
+| 节点 | `waiting` | 等待人工确认或外部条件 |
+| 节点 | `completed` | 执行者交付结果 |
+| 节点 | `reviewed` | 结果通过审查 |
+| 节点 | `blocked` / `failed` | 无法继续或执行失败 |
+| 流程 | `running` | 存在就绪或执行中的节点 |
+| 流程 | `waiting_confirmation` | 需要用户决定 |
+| 流程 | `blocked` | 关键依赖缺失，无法推进 |
+| 流程 | `completed` | 全部必需节点与门禁通过 |
+| 流程 | `failed` | 执行失败；达到迭代上限时暂停并提示，由主 Agent 或用户决定下一步 |
+
+### 7.4 并发写入与中断恢复
+
+1. **跨进程保护**：账本读写只发生在运行进程内，请求按到达顺序串行处理，因此多个 CLI 进程并发不会互相覆盖。写入采用临时文件加 `rename` 原子替换，避免命令中途失败留下半截 JSON；Windows 下目标被占用时的替换行为仍需实测。
+2. **唯一标识**：变更 ID、节点 ID、任务 ID 和 `attempt` 共同用于关联结果与区分重试。
+3. **结果引用类型化**：结果可以是账本内联摘要、结果文件路径或经验证可恢复的会话结果；仅存在于内存的结果不保证重启可用。
+4. **重启核对**：运行进程端点由工作区路径派生，进程退出后端点由内核释放，因此「能否连上端点」是存活判定的权威依据。CLI 按需拉起运行进程；发现 lock 残留但无人监听时，用 `rename` 原子抢占回收权并重启（并发启动只有一个进程接管），lock 内记录 pid、token 与 `reclaimed`。持锁进程关闭时只在 token 仍是自己的情况下删除锁文件，锁已易主或不可读时直接跳过，不会误删他人锁文件，也不会让关闭流程失败。`running` 任务在中断后不自动重发：`status` 与 `check` 会列出未回写的 `running` 节点并提示先核对结果文件与宿主会话，由主 Agent 选择 `resume`（补齐条件后继续）或 `review --rework`。
+5. **空闲自退与显式停止**：按需拉起的运行进程在连续无请求达到空闲阈值（默认 15 分钟，环境变量 `LM_SPEC_RUNTIME_IDLE_MS` 调整，`0` 表示常驻）后自行关闭并释放 lock，避免机器上堆积无人使用的常驻进程；有请求在途时顺延，不会切断正在处理的命令。`lm-spec runtime` 以前台常驻方式启动，用于观察运行日志；`lm-spec runtime stop` 请求本工作区进程立即关闭，没有进程时提示并正常退出。移除或归档工作区前应先 `stop`，否则进程会驻留到空闲超时。
+6. **路径边界**：任务引用的资源与输出路径必须限制在项目工作区内。
+
+### 7.5 结构化结论协议
+
+子 Agent 完成任务时回传固定格式的结论，CLI 校验后才写入 `task.verdict` 并改变状态。自由文本不能作为完成依据。
+
+```json
+{
+  "status": "succeeded",
+  "summary": "本任务实际完成了什么，包含可核查的产出位置",
+  "reason": "",
+  "artifacts": ["spec/01-design.md", "evidence/design.md"]
+}
+```
+
+| 字段 | 约束 | 用途 |
+| --- | --- | --- |
+| `status` | 必填，枚举 `succeeded` / `blocked` / `failed` | 结论方向；不允许「大概完成」这类中间值 |
+| `summary` | 必填字符串；`succeeded` 时去掉空白后不得为空 | 说明实际产出，供主 Agent 审查时定位证据 |
+| `reason` | 必填字符串；`succeeded` 时为空，其余状态必须说明原因 | 阻塞与失败的可追溯依据 |
+| `artifacts` | 可选数组，指向本次产出的文档路径 | 与节点 `outputs` 对照，校验产出是否齐全 |
+
+CLI 校验顺序（任一不满足即不进入 `completed`）：
+
+1. 结论字段齐全、`status` 合法；不合法转 `blocked`，原因写「未提供有效结构化结论」。
+2. `status = blocked` / `failed` 时直接落对应状态，并保留 `reason`。
+3. `status = succeeded` 但 `summary` 为空 → 转 `blocked`，原因写「自报成功但未说明产出」。
+4. `resultFile` 必须存在且内容非空；缺失或空文件转 `blocked`。
+5. 节点声明的必需 `outputs` 未全部产出 → 转 `blocked`，列出缺失项。
+6. `artifacts` 中声明的路径不存在 → 记 `warn`，写入 `check` 报告，不直接判失败。
+
+回写方式有两种，效果等价：
+
+```bash
+# 方式一：参数直传，适合简短结论
+lm-spec submit <taskId> --status succeeded --summary "..." --artifact spec/01-design.md
+
+# 方式二：结论文件，适合摘要较长或含多条产出
+lm-spec submit <taskId> --verdict verdict.json --result results/task-3f2a.md
+```
+
+结果文件本身的结构由节点模板约定，至少包含：做了什么、改了哪些文件、执行了哪些验证命令及结果、未覆盖项。结论 `summary` 只作简短指向，不替代结果文件。
+
+`submit` 之后任务停在 `completed`，等待主 Agent 审查。这与「自报即通过」有意区分，避免执行者自己宣布验收成功。
+
+## 8. CLI 命令面
+
+全局选项 `--cwd <目录>` 指定工作区，默认当前目录；需求标识统一用 `--change <slug>`，工作区只有一个需求时可省略。以下为首版已实现形态。
+
+`lm-spec --help` 列出命令；`lm-spec <命令> --help` 显示该命令的用法，未初始化项目时也可查看。
+
+```bash
+# 初始化与运维
+lm-spec init                                                  # 交互终端进入初始化向导
+lm-spec init --flows a,b --default-flow a --features-mode page|module \
+             --docs-root docs [--page-source-root src/pages] [--skills x,y] [--mcps a,b] \
+             [--skill-install project|shared|skip] \
+             [--agents-md use-existing|create|skip] [--templates copy|skip] \
+             [--gitnexus-index yes|no] [--gitnexus-download yes|no] [--yes]  # 先预览，--yes 才写入；已有文件不覆盖
+lm-spec doctor                                                # 配置、模式、资源存在性（L06）、适配器与宿主检查
+lm-spec sync [--flow <name>] [--yes]                           # 流程 YAML → user.yaml 的 flowResources
+lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--yes]  # 补装缺失技能，已有文件不覆盖
+lm-spec skill list                                            # 列出项目与公共目录下含 SKILL.md 的技能
+lm-spec catalog                                               # 列出技能与 MCP 的来源映射
+lm-spec catalog <name>                                        # 查看单个资源的来源与在来源中的路径
+lm-spec agents                                                # 列出执行宿主及其 MCP 配置位置与格式
+lm-spec agents <id>                                           # 查看单个宿主的路径模板与写法
+lm-spec mcp config <name> --agent <id> [--scope project|shared] [--profile <name>] [--yes]
+                                                              # 把缺失 MCP 写入指定宿主配置；先预览，--yes 才写入
+lm-spec template [<name>] [--var k=v,..] [--json]              # 列出模板来源或取文档骨架（见 §5.5）
+lm-spec runtime                                              # 前台常驻运行进程；一般由命令按需拉起，空闲后自退
+lm-spec runtime stop                                         # 停止本工作区的运行进程；无进程时提示并正常退出
+
+# 需求与流程
+lm-spec start <slug> --title "..." [--flow <name>] [--level full|lightweight] [--date YYYY-MM-DD]
+lm-spec status                                               # 节点状态、依据、下一步动作
+lm-spec next [--limit <n>]                                   # 当前 ready / waiting 节点
+lm-spec confirm <node>[,<node>...] --note "..."              # 合并确认点可一次传多个
+lm-spec reject <node> --reason "..."                         # 回退意图取节点 onReject
+lm-spec check [--report md|json]                             # 门禁报告，error 时退出码非 0
+
+# 任务与执行
+lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh]
+lm-spec task list [--status <state>]
+lm-spec task show <taskId>                                   # 含按节点渲染的任务简报
+lm-spec dispatch <taskId> [--agent copilot|dsh] [--manual]   # --manual 交主会话内联执行
+lm-spec submit <taskId> --status succeeded|blocked|failed --summary "..." [--artifact p]
+lm-spec submit <taskId> --verdict <file>
+lm-spec review <taskId> --pass|--rework --note "..." [--actor main]
+lm-spec rework <taskId> [--result <file>]                     # 续接原会话，否则 blocked
+lm-spec resume <taskId> --note "..."                          # blocked 补齐条件后回到 running
+
+# 文档同步
+lm-spec feature preview --module <m> [--feature <f>] --content "..." | --file <f>
+lm-spec feature preview --page <pagePath> --content "..."
+lm-spec feature apply --yes
+lm-spec archive                                              # 输出归档目标路径与计划，不自动移动文件
+```
+
+`dispatch` 写出的任务简报除 §8.1 各节外，还会为声明了 `template` 的产出附上渲染后的文档骨架与模板来源，见 §5.5。
+
+### 8.1 任务简报契约
+
+`dispatch` 生成的简报必须自包含，让子 Agent 不依赖主会话上下文也能执行：
+
+1. 节点目标与 `instructions`。
+2. 需要读取的文件与依赖结果引用。
+3. 前置能力要求：技能、已配置 MCP 及工具、允许使用的普通工具。
+4. 允许修改与禁止修改的范围。
+5. 验收标准，以及完成后必须执行的回写命令与结论格式（见 §7.5）。
+6. 变更目录、工作区路径等定位信息。
+7. 声明了 `template` 的产出，附上渲染后的文档骨架与模板来源（见 §5.5）。
+
+### 8.2 状态查询输出形态
+
+查询结果不只给状态，还要给出依据和下一步。`status` 的实际输出：
+
+```text
+需求：2026-12-06-order-export-design    流程：standard    级别：full    流程状态：waiting_confirmation
+
+需求与现状调研      completed   任务 1（completed）
+需求确认            waiting     等待确认：需求确认
+技术方案与实施计划  pending     依赖 需求确认
+方案和计划确认      pending     依赖 技术方案与实施计划
+实现任务            pending     依赖 方案和计划确认
+验证与验收          pending     依赖 实现任务
+主 Agent 审查       pending     依赖 验证与验收
+功能说明同步        pending     依赖 主 Agent 审查
+交付与收尾          pending     依赖 功能说明同步
+
+下一步：
+  lm-spec confirm discovery-approval --note "结论"
+  lm-spec review task-0001 --pass --note "..."
+```
+
+节点行的依据来自当前任务状态或阻塞提示；`next` 与 `status` 共用同一份推导结果，命令串可直接复制执行。
+
+## 9. Agent 适配
+
+### 9.1 Copilot 适配器
+
+沿用 `lm-agent-orchestrator` 的启动方式，由 Copilot 适配器调用 VS Code CLI：
+
+```bash
+code chat --mode agent --reuse-window --add-file <任务规格> --add-file <参考文件> "<任务简报>"
+```
+
+- 简报既作为命令参数，也先用 `dispatch` 写入需求目录的 `briefs/<taskId>.md` 并以 `--add-file` 引用，保证子 Agent 能读到完整上下文。
+- 子 Agent 完成后调用 `lm-spec submit` 回写结果，取代原来的 MCP 完成协议。未回写时任务保持「已启动，等待结果」；结果文件存在只辅助判定，不替代审查。
+- `code chat` 返回成功只说明命令已送达 VS Code 主进程，不能作为任务完成证据；参考实现也没有会话 ID 回传，因此 `start` 不记录可用会话标识，只保留 `kind`。
+- 现有 `code chat --reuse-window` 没有稳定的按 ID 续聊能力，因此 `resume` 一律返回 `blocked` 并提示人工处理，绝不自动新建聊天；能力声明 `resume: false`。后续若实测支持，构造适配器时显式传 `supportsResume: true` 才会放行。
+- Windows 上 `code` 解析到 `.cmd` 垫片，Node 自 CVE-2024-27980 起不允许无 shell 启动 `.cmd`，适配器改为经 `cmd.exe` 手工加引号执行；cmd.exe 会重新解释换行与 `& | < > ^`，这类简报会被明确判为 `failed` 并提示改用 `--add-file` 或把 `LM_SPEC_CODE_CLI` 指向真实 `.exe`。
+
+### 9.2 DSH 适配器（首版 CLI-only）
+
+首版以本机 `dsh 0.2.2-rc.3` 的 headless 模式为基础，简报走 stdin，避免命令行转义问题：
+
+```bash
+dsh --profile headless --json -            # 新建会话，任务简报由 stdin 传入
+dsh --profile headless --json --session-id <id> -   # 续接已记录的 headless 会话
+```
+
+- 通过进程退出码与 `--json` 事件流判断执行结果，并把结果写入 `resultFile` 后 `submit`；`finished` 把退出码、stdout、stderr 透出给上层。
+- 参考 `dsh-task-orchestrator` 的会话与子代理设计，但不依赖其 Web 侧栏。若后续验证 SDK 或宿主插件能提供更可靠的会话观测，再按同一适配器接口替换实现。
+- 续接条件按序校验：`sessionRef.kind === 'dsh-headless'` → 存在会话 ID → 工作目录与账本记录一致（Windows 下忽略大小写），任一不满足即 `blocked`，不调用宿主。原生 DSH 子代理（`dsh-subagent`）不能由 headless 接管，直接 `blocked`。
+- `--session-id` 的续接语义已用真实 `dsh --profile headless --help` 核对参数存在（并确认「unknown id is an error」），但尚未跑通一次真实 headless 任务，事件流中如何取回新会话 ID 仍属待实测。
+
+### 9.3 后续可视化界面
+
+DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档，而不是另建一套任务体系。接入时沿用「中控统一维护运行状态，界面只做展示与操作入口」的原则。
+
+### 9.4 能力声明与降级
+
+每个适配器显式声明支持范围：
+
+| 操作 | 说明 |
+| --- | --- |
+| 启动任务 | 能否创建独立会话或子 Agent |
+| 查询状态 | 能否获知执行中、已结束、失败 |
+| 读取结果 | 能否取回执行输出 |
+| 取消 / 恢复 | 能否中止或继续一次执行 |
+
+首版实际声明（`lm-spec doctor` 的 `adapters` 字段可直接查看）：
+
+| 能力 | Copilot | DSH |
+| --- | --- | --- |
+| `start` 启动任务 | 支持 | 支持 |
+| `queryStatus` 查询状态 | 不支持 | 支持（依据进程退出码与 `--json` 事件） |
+| `readResult` 读取结果 | 不支持 | 支持 |
+| `cancel` 取消 | 不支持 | 不支持（无可靠中止手段） |
+| `resume` 续接原会话 | 默认不支持，实测确认后才可显式启用 | 支持（校验会话类型、ID 与工作区一致） |
+
+`guard` 对未声明的能力返回可直接展示的 `blocked` 结论，不会静默当作成功；返工因此不会被悄悄改成新建会话。
+
+不支持的操作直接提示不可用；不得因为流程 YAML 写了某个要求，就假设宿主已经具备该能力。
+
+宿主识别由适配层负责：明确指定或启动时记录的宿主优先，环境标识仅作辅助；无法确认返回 `unknown`。DSH 受管 Shell 可提供会话标识，VS Code Agent 环境标识不能单独证明为 Copilot 或提供聊天 ID。当前调用者与原任务执行者可能不同；返工始终使用账本中原任务的宿主与会话标识，并由适配器确认续接能力。
+
+## 10. 门禁校验
+
+`lm-spec check` 给出可核查的阻断项与建议项。规则编号为草案命名，实现时固定。
+
+| 编号 | 级别 | 校验内容 |
+| --- | --- | --- |
+| `L01` | error | 需求目录与账本存在且结构有效 |
+| `L02` | error | 必需节点全部有结果，无遗留 `running` / `blocked` |
+| `L03` | error | 每个已完成任务的结果文件真实存在且非空 |
+| `L04` | error | 任务 `dependsOn` 指向前置任务，且前置均已 `reviewed` |
+| `L05` | error / warn | error：确认节点尚无人工结论；warn：已确认但账本缺少确认理由或确认人 |
+| `L06` | error / warn | `doctor` error：流程声明的技能或 MCP 在本地找不到（技能查项目与公共 `.agents/skills`，MCP 查宿主配置服务名）；`doctor` warn：资源存在但 `user.yaml` 漏登记；`check` warn：节点声明的必需 MCP 在执行中缺失 |
+| `L09` | warn | 文档存在未替换的占位符或空章节 |
+| `L10` | error | `completed` 及以上状态的任务缺少有效结论记录，或结果文件缺失、内容为空 |
+| `L11` | warn | 节点声明了 `batches` 且存在多个 `running` 任务，提示人工核对是否在已确认批次内 |
+| `L12` | warn | `sources` 中 `required` 的记录字段在结果文件里缺项 |
+| `L13` | warn | 节点声明了 `mergeChecks`，提示核对每个批次结束后是否留有记录 |
+
+`check` 通过是交付结论的前提；未执行的检查必须如实声明，不得写成已通过。
+
+首版实现 `L01`–`L06`、`L09`–`L13`。`L12` 按 `sources[].record` 的字段名在结果文件中逐项检索，只做存在性核对，不判断字段内容是否正确；`L11` 与 `L13` 只在声明了 `batches` / `mergeChecks` 时提示人工复核，不自动判定并行是否违规。自由文本无法可靠识别同一 symbol、接口或共享资源，因此这两条保留为 warn 而非 error。
+
+`L06` 在 `doctor` 与 `check` 中含义不同：`doctor` 在初始化后核对流程声明的资源是否真实存在，缺失为 error 并让退出码非 0，提示补齐位置或从流程 YAML 删除该声明；`check` 在需求交付前根据账本中 `blocked` 任务的诊断判断必需 MCP 是否在执行中缺失，仍为 warn。
+
+`L07`（功能说明有变更但未 `feature apply`）与 `L08`（验收证据未覆盖方案声明的测试项）尚未实现：账本目前没有功能说明变更与测试项覆盖的记录字段，需要先在 `feature apply` 与验收节点写入可核对的记录，再据此判定。在此之前这两条不作为已实现能力声明。
+
+## 11. 首版范围与路线
+
+| 版本 | 范围 |
+| --- | --- |
+| 首版 | 已实现：`init` / `doctor` / `sync` / `skill` / `catalog` / `agents` / `mcp config` / `template`、配置与变量解析、内置流程加载与同名覆盖、六个内置文档模板及项目同名覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、资源存在性探测与缺失声明剔除、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、人工确认与合并确认、任务派发与结构化回写、返工迭代历史、功能说明定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。执行宿主以 `--manual` 内联路径完成端到端验证；Copilot 与 DSH 适配器的命令组装与保守阻塞判定已实现并单测，真实宿主投递需实测。 |
+| v1.x+ | 内置 `lm-spec` 技能（按页面/模块定位文档，需先取得无技能基线证据）；DSH 可视化界面接入；更多适配器（Codex CLI、Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；`inputs` 产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；`taskSplit: fromPlan` 自动拆分；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
+
+## 12. 待核实事项
+
+1. DSH headless 能否可靠恢复会话与观测子任务状态；`--json` 事件的字段含义需实测确认。
+2. Windows 下临时文件原子替换在杀软或编辑器占用目标文件时的实际行为。
+3. `code chat` 连续启动多个任务时是否会合并进同一会话，以及现有延时缓解是否足够。
+4. 内置模板升级时的差异提示交互形式（终端 diff、文件输出还是命令查询）。
+5. 不覆盖已有文件的前提下，已有配置缺项或不兼容时如何提示和继续。
+6. 轻量路径的精简记录最少需要包含哪些字段，才能保证事后可审计。
+7. `dsh-task-orchestrator` 的 README 声明「尚未接通 Goal/Session 完成事件」，但 `src/host.ts` 已处理 `goal/changed`；需在真实 DSH 环境确认自动推进、Hook 调度与节点重试的实际表现，再决定可借鉴到什么程度。
+8. ~~按需运行进程的启动、通信、退出和 Windows 环境恢复协议；多进程账本一致性与返工迭代历史的保存方式。~~ 已实现并以自动化测试覆盖：端点派生、串行化并发写、重复启动拒绝、强杀后 lock 回收（见 §7.4）。
+9. Windows 下 `code` / `dsh` 实为 `.cmd` 垫片，Node 出于 CVE-2024-27980 不允许无 shell 启动，适配器已改为经 `cmd.exe` 手工加引号；但 cmd.exe 会重新解释换行与 `& | < > ^`，因此含这些字符的 Copilot 简报会被明确拒绝并提示改用 `--add-file`，或把 `LM_SPEC_CODE_CLI` / `LM_SPEC_DSH_CLI` 指向真实 `.exe`。该限制需在使用中确认可接受。
+
+## 13. 参考资料
+
+- OpenSpec：<https://github.com/Fission-AI/OpenSpec>，以及其 <https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md>（specs 与 changes 分层、归档合并思想）
+- SDD v2.0：<D:/孚嘉/code/agent-skills/README.md>、<D:/孚嘉/code/agent-skills/skills/spec-driven-dev/SKILL.md>（轻重分流、评审闸门、拆分闸门、门禁规则）
+- 页面开发工作流：<D:/LM/lm-skills/page-development-workflow/SKILL.md>、<D:/LM/lm-skills/page-development-workflow/references/phase-gates.md>（六阶段状态机、产物布局、任务账本）
+- Agent 编排 MCP：<D:/LM/lm-ai-future/front/mcp/lm-agent-orchestrator/README.md>、<D:/LM/lm-ai-future/front/mcp/lm-agent-orchestrator/src/server/base/task-store/types.ts>（任务模型、返工、状态）
+- 子聊天启动实现：<D:/LM/lm-ai-future/front/mcp/lm-agent-orchestrator/src/server/feature/orchestrator/open-task-chats/chat-launcher.ts>
+- DSH 拓扑编排：<D:/LM/lm-ai-future/工具/dsh/插件/dsh-task-orchestrator/README.md>、<D:/LM/lm-ai-future/工具/dsh/插件/dsh-task-orchestrator/拓扑编排需求与实现方案.md>（中控、节点、适配器分层）
+- VS Code 命令行 chat 选项：<https://code.visualstudio.com/docs/configure/command-line>
+- DSH CLI 与 SDK：<https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/README.md>
+- 本仓库内置流程示例：[flows/page-development.yaml](./flows/page-development.yaml)（六阶段门控的 YAML 落地，已验证可解析且拓扑无环）
+
+## 14. 名词对照
+
+| 术语 | 含义 |
+| --- | --- |
+| 变更 / 需求 | 一次从调研到交付的研发单元，对应配置的需求文档目录下的一个目录 |
+| 文档模板 | 定义某类文档结构的 Markdown 骨架，随 `outputs[].template` 或命令使用；项目同名文件覆盖内置版本 |
+| 功能说明 | 配置的功能说明目录下描述系统当前行为的长期文档 |
+| 节点 | 流程中的一个阶段，例如需求调研、方案确认、编码实现 |
+| 任务 | 节点内可派发、可回写结果、可审查的执行单元 |
+| 账本 | `tasks.json`，节点与任务状态的唯一权威记录 |
+| 适配器 | 把统一任务请求映射到 Copilot、DSH 等宿主能力的模块 |
+| 宿主清单 | `agents.yaml`，记录各执行宿主的 MCP 配置位置与写法；`mcp config` 与探测共用（§4.2） |
+| 资源清单 | `catalog.yaml`，记录技能与 MCP 的远程来源与获取指引（§4.1） |
+| 门禁 | 允许流程继续前必须满足的条件，含人工确认与 `check` 校验 |

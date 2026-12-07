@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
+import { cleanupWorkspace } from './helpers/workspace.mjs';
+
+const bin = fileURLToPath(new URL('../bin/lm-spec.js', import.meta.url));
+
+test('交互初始化先选模板和资源，取消不写入，确认后只保存选中的资源', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'lm-spec-wizard-'));
+  const project = path.join(root, 'project');
+  await mkdir(project, { recursive: true });
+  const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills'), LM_SPEC_MCP_CONFIG: path.join(root, 'absent.json') };
+  // 页面流程、明确不接入任何技能/MCP、模块功能说明、指定文档根目录、创建 AGENTS.md、复制模板。
+  const input = answer => ['2', 'none', 'none', 'module', 'docs-custom', 'create', 'copy', answer, ''].join('\n');
+  const run = answer => spawnSync(process.execPath, [bin, 'init', '--cwd', project, '--interactive'], { env, input: input(answer), encoding: 'utf8', timeout: 15000 });
+  try {
+    const cancel = run('no');
+    assert.equal(cancel.status, 0, cancel.stderr);
+    assert.match(cancel.stdout, /选择.*流程/);
+    assert.match(cancel.stdout, /选择.*技能/);
+    assert.match(cancel.stdout, /选择.*MCP/);
+    assert.match(cancel.stdout, /已取消/);
+    await assert.rejects(() => stat(path.join(project, '.spec')), { code: 'ENOENT' });
+
+    const confirmed = run('yes');
+    assert.equal(confirmed.status, 0, confirmed.stderr);
+    assert.match(confirmed.stdout, /初始化完成/);
+    const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
+    assert.deepEqual(user.initialization.skills, []);
+    assert.deepEqual(user.initialization.mcps, []);
+    assert.equal(user.features.mode, 'module');
+    assert.equal(user.initialization.docsRoot, 'docs-custom');
+    const flow = await readFile(path.join(project, '.spec', 'flows', 'page-development.yaml'), 'utf8');
+    assert.doesNotMatch(flow, /gitnexus|server:\s*(figma|swagger|yunxiao)/);
+    assert.ok(await stat(path.join(project, 'AGENTS.md')));
+  } finally {
+    await cleanupWorkspace(root);
+  }
+});
+
+test('交互向导用项目变量解析已存在的项目流程', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'lm-spec-wizard-vars-'));
+  try {
+    await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
+    await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 1\nflows:\n  enabled: [standard]\n  default: standard\nvariables:\n  skill: custom-skill\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'name: standard\nnodes:\n  - id: task\n    type: agent\n    prerequisites:\n      skills: ["{project.skill}"]\n');
+    const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills') };
+    const input = ['1', 'none', 'none', 'module', 'docs', 'skip', 'copy', 'no', ''].join('\n');
+    const result = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /custom-skill \[推荐\]/);
+    assert.match(result.stdout, /已取消/);
+  } finally { await cleanupWorkspace(root); }
+});
+
+test('向导列出项目已有技能，并支持输入清单以外的 MCP 名称', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'lm-spec-wizard-local-'));
+  try {
+    await mkdir(path.join(root, '.agents', 'skills', 'custom-skill'), { recursive: true });
+    await writeFile(path.join(root, '.agents', 'skills', 'custom-skill', 'SKILL.md'), '# custom\n');
+    await mkdir(path.join(root, '.vscode'), { recursive: true });
+    await writeFile(path.join(root, '.vscode', 'mcp.json'), JSON.stringify({ servers: { 'custom-mcp': { command: 'node' } } }));
+    const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills') };
+    const input = ['1', 'custom-skill', 'custom-mcp', 'module', 'docs', 'skip', 'copy', 'yes', ''].join('\n');
+    const result = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /custom-skill/);
+    const user = parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
+    assert.deepEqual(user.initialization.skills, ['custom-skill']);
+    assert.deepEqual(user.initialization.mcps, ['custom-mcp']);
+  } finally { await cleanupWorkspace(root); }
+});

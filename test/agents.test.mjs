@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { loadAgents, agentDefinition, expandProbeGlob } from '../dist/resources/agents.js';
+import { mcpConfigCandidates, probeResources } from '../dist/resources/index.js';
+import { mcpConfigTarget } from '../dist/resources/mcp-config.js';
+import { cleanupWorkspace } from './helpers/workspace.mjs';
+
+const ENV_KEYS = ['HOME', 'USERPROFILE', 'APPDATA', 'LM_SPEC_AGENTS', 'LM_SPEC_MCP_CONFIG', 'LM_SPEC_SHARED_SKILLS'];
+
+/** 隔离宿主目录：三个变量都要设，否则探测会读到真实机器上的配置。 */
+async function sandbox() {
+  const previous = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-agents-'));
+  const project = path.join(root, 'project');
+  await mkdir(path.join(project, '.spec'), { recursive: true });
+  const home = path.join(root, 'home');
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
+  process.env.LM_SPEC_SHARED_SKILLS = path.join(root, 'skills');
+  delete process.env.LM_SPEC_AGENTS;
+  delete process.env.LM_SPEC_MCP_CONFIG;
+  return { root, project, home, previous };
+}
+
+function restore(previous) {
+  for (const [key, value] of Object.entries(previous)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
+
+test('内置宿主清单登记四个宿主，且只写锚点路径不写本机绝对路径', async () => {
+  const { root, project, previous } = await sandbox();
+  try {
+    const registry = await loadAgents(project);
+    assert.deepEqual(Object.keys(registry.agents).sort(), ['codex', 'copilot', 'cursor', 'dsh']);
+    assert.equal(agentDefinition(registry, 'copilot').container, 'servers');
+    assert.equal(agentDefinition(registry, 'cursor').container, 'mcpServers');
+    assert.equal(agentDefinition(registry, 'codex').tomlSection, 'mcp_servers');
+    assert.equal(agentDefinition(registry, 'dsh').defaultProfile, 'headless');
+    assert.equal(registry.projectFallbacks[0].path, '{root}/.mcp.json');
+    // 清单要在别人机器上直接可用，出现本机路径就会指向无效位置。
+    const raw = await readFile(registry.file, 'utf8');
+    for (const fragment of ['D:/', 'D:\\', 'C:/', 'C:\\', '/Users/', '12032']) {
+      assert.ok(!raw.includes(fragment), `宿主清单不应包含本机路径片段 ${fragment}`);
+    }
+    await assert.rejects(async () => agentDefinition(registry, 'nope'), /--agent/);
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
+
+test('项目 .spec/agents.yaml 覆盖内置清单，自定义宿主可写入也可探测', async () => {
+  const { root, project, home, previous } = await sandbox();
+  try {
+    await writeFile(path.join(project, '.spec', 'agents.yaml'), [
+      'version: 1',
+      'agents:',
+      '  custom:',
+      '    display: 自定义宿主',
+      '    format: json',
+      '    container: mcpServers',
+      '    project: "{root}/.custom/mcp.json"',
+      '    shared: "{home}/.custom/mcp.json"',
+      '',
+    ].join('\n'));
+    const registry = await loadAgents(project);
+    assert.equal(registry.file, path.join(project, '.spec', 'agents.yaml'));
+    assert.deepEqual(Object.keys(registry.agents), ['custom']);
+    // 写入目标与探测位置都跟着清单走，代码里没有该宿主的任何分支。
+    const target = await mcpConfigTarget(project, 'custom', 'project');
+    assert.equal(target.file, path.join(project, '.custom', 'mcp.json'));
+    assert.equal(target.container, 'mcpServers');
+    await mkdir(path.dirname(target.file), { recursive: true });
+    await writeFile(target.file, JSON.stringify({ mcpServers: { 'my-server': { type: 'stdio', command: 'x' } } }));
+    const candidates = await mcpConfigCandidates(project);
+    assert.ok(candidates.some(item => item.file === target.file), '探测位置应包含自定义宿主的项目级配置');
+    const probe = await probeResources(project, [], ['my-server']);
+    assert.equal(probe.mcps[0].missing, false);
+    assert.ok(probe.mcps[0].found.some(hit => hit.file === target.file));
+    // 覆盖后内置宿主不再可用，避免用户以为两份清单会合并。
+    await assert.rejects(() => mcpConfigTarget(project, 'copilot', 'project'), /--agent/);
+    // LM_SPEC_AGENTS 优先级最高。
+    const other = path.join(root, 'other-agents.yaml');
+    await writeFile(other, 'version: 1\nagents:\n  elsewhere:\n    format: toml\n    tomlSection: mcp_servers\n    shared: "{home}/.elsewhere/config.toml"\n');
+    process.env.LM_SPEC_AGENTS = other;
+    assert.deepEqual(Object.keys((await loadAgents(project)).agents), ['elsewhere']);
+    assert.equal((await mcpConfigTarget(project, 'elsewhere', 'shared')).file, path.join(home, '.elsewhere', 'config.toml'));
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
+
+test('probeGlob 的一层通配展开为全部 profile 的 patch 文件', async () => {
+  const { root, project, home, previous } = await sandbox();
+  try {
+    for (const profile of ['headless', 'web']) {
+      const file = path.join(home, '.dsh', 'profiles', profile, 'cordis.patch.yml');
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, `- insert:\n    - id: mcp-x\n      name: "@deepseek-ai/dsh-mcp-client"\n      config:\n        serverName: server-${profile}\n        transport: stdio\n        command: npx\n`);
+    }
+    const registry = await loadAgents(project);
+    const found = await expandProbeGlob(agentDefinition(registry, 'dsh').probeGlob, project);
+    assert.deepEqual(found.map(item => path.basename(path.dirname(item.file))).sort(), ['headless', 'web']);
+    const probe = await probeResources(project, [], ['server-web']);
+    assert.equal(probe.mcps[0].missing, false, '非默认 profile 的服务也应探测到');
+    // 目录不存在时返回空，不抛错。
+    assert.deepEqual(await expandProbeGlob('{home}/.missing/*/x.yml', project), []);
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
+
+test('清单校验拒绝写死路径、未知锚点与缺字段的宿主定义', async () => {
+  const { root, project, previous } = await sandbox();
+  const file = path.join(project, '.spec', 'agents.yaml');
+  const entry = body => `version: 1\nagents:\n  x:\n${body}`;
+  try {
+    await writeFile(file, 'version: 2\nagents: {}\n');
+    await assert.rejects(() => loadAgents(project), /version 必须是 1/);
+    await writeFile(file, entry('    format: json\n    container: servers\n    project: "C:/fixed/mcp.json"\n'));
+    await assert.rejects(() => loadAgents(project), /锚点/);
+    await writeFile(file, entry('    format: json\n    container: servers\n    project: "{bogus}/mcp.json"\n'));
+    await assert.rejects(() => loadAgents(project), /未知占位符/);
+    await writeFile(file, entry('    format: json\n    container: servers\n    project: "{root}/../mcp.json"\n'));
+    await assert.rejects(() => loadAgents(project), /不能使用 \.\./);
+    await writeFile(file, entry('    format: json\n    project: "{root}/mcp.json"\n'));
+    await assert.rejects(() => loadAgents(project), /必须声明 container/);
+    await writeFile(file, entry('    format: toml\n    shared: "{home}/config.toml"\n'));
+    await assert.rejects(() => loadAgents(project), /必须声明 tomlSection/);
+    await writeFile(file, entry('    format: dsh-patch\n    shared: "{home}/patch.yml"\n'));
+    await assert.rejects(() => loadAgents(project), /必须声明 plugin/);
+    await writeFile(file, entry('    format: yaml\n    shared: "{home}/x.yml"\n'));
+    await assert.rejects(() => loadAgents(project), /format 只能是/);
+    await writeFile(file, entry('    format: json\n    container: servers\n    note: 只有说明没有位置\n'));
+    await assert.rejects(() => loadAgents(project), /至少要声明 project 或 shared/);
+    // 按 profile 分目录却没给扫描模板：探测会把 {profile} 展开成空串，静默查错位置。
+    await writeFile(file, entry('    format: dsh-patch\n    plugin: "@scope/mcp"\n    shared: "{home}/.x/profiles/{profile}/patch.yml"\n'));
+    await assert.rejects(() => loadAgents(project), /必须声明 probeGlob/);
+    await writeFile(file, 'version: 1\nagents: {}\nprojectFallbacks:\n  - path: "{root}/.mcp.json"\n    format: json\n');
+    await assert.rejects(() => loadAgents(project), /必须声明 container/);
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
