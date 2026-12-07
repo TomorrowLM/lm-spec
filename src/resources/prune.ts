@@ -98,5 +98,6 @@ export async function pruneFlowResources(
     if (prerequisites.items.length === 0) node.delete('prerequisites');
   }
 
-  return { content: removed.length ? document.toString() : null, removed, display: source.display };
+  return { content: removed.length ? document.toString() : raw, removed, display: source.display };
+  // 总是写出项目流程副本，即使无剔除项；这是 init 中流程文件写入的唯一路径。
 }

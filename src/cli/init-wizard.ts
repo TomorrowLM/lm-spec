@@ -110,7 +110,9 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
         node.mcp.forEach(name => recommendedMcps.add(name));
       }
     }
-    const skillOptions = [...new Set([...recommendedSkills, ...await availableSkills(root), ...Object.keys(catalog.skills), ...Object.keys(catalog.bundledSkills)])];
+    // 只展示流程已声明的推荐技能和本地已有的技能；不把整个目录清单倾泻给用户。
+    const localSkills = await availableSkills(root);
+    const skillOptions = [...new Set([...recommendedSkills, ...localSkills])];
     const mcpOptions = [...new Set([...recommendedMcps, ...Object.keys(catalog.mcps)])];
     log('\n推荐项对应流程已有声明；额外选择的资源会登记到项目，但不会自动分配到流程节点。');
     const skills = await multi('选择要接入的技能', skillOptions, [...recommendedSkills]);
