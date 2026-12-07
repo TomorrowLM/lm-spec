@@ -17,10 +17,11 @@ test('内置清单覆盖内置流程声明的全部技能，并记录嵌套技�
       'verification-before-completion', 'browser-verification', 'visual-workflow', 'requesting-code-review']) {
       assert.ok(catalogSkill(catalog, name), `清单缺少内置流程声明的技能 ${name}`);
     }
-    // 嵌套技能靠 path 定位；三层嵌套是「顶层+一层」查找覆盖不到的情况。
-    assert.equal(catalogSkill(catalog, 'writing-plans').skill.path, 'superpowers/writing-plans');
-    assert.equal(catalogSkill(catalog, 'find-skills').skill.path, 'skill-routing/skills/find-skills');
+    // apifox-cli 是活跃的嵌套技能，靠 path 定位。
     assert.equal(catalogSkill(catalog, 'apifox-cli').skill.path, 'api-contract/apifox-cli');
+    // writing-plans、find-skills 等已随 superpowers/skill-routing 归档，不在此清单中。
+    assert.equal(catalogSkill(catalog, 'writing-plans'), null);
+    assert.equal(catalogSkill(catalog, 'find-skills'), null);
     // ego-browser 随应用分发，没有远程仓库，不进 skills 而是 bundledSkills。
     assert.equal(catalogSkill(catalog, 'ego-browser'), null);
     assert.equal(catalog.bundledSkills['ego-browser'].providedBy, 'ego lite');
@@ -51,8 +52,8 @@ test('清单只含远程地址，不写任何本机路径', async () => {
     // 主技能库两种协议都记录，HTTPS 不通时可回退 SSH。
     assert.ok(catalog.sources['lm-skill'].sshUrl, '主技能库应记录备用 SSH 地址');
     // 技能来源说明给出的是远程地址，而不是本机目录。
-    assert.match(skillGuidance(catalog, 'writing-plans'), /https:\/\/github\.com\/TomorrowLM\/lm-skill/);
-    assert.match(skillGuidance(catalog, 'writing-plans'), /superpowers\/writing-plans/);
+    assert.match(skillGuidance(catalog, 'apifox-cli'), /https:\/\/github\.com\/TomorrowLM\/lm-skill/);
+    assert.match(skillGuidance(catalog, 'apifox-cli'), /api-contract\/apifox-cli/);
     assert.match(skillGuidance(catalog, 'ego-browser'), /随 ego lite 分发/);
     assert.match(skillGuidance(catalog, 'ego-browser'), /没有远程仓库/);
     assert.match(skillGuidance(catalog, 'unknown-skill'), /未收录/);

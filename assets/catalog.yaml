@@ -24,10 +24,7 @@ skills:
   browser-verification: { source: lm-skill, path: browser-verification }
   gitnexus: { source: lm-skill, path: gitnexus }
   mcp-exe: { source: lm-skill, path: mcp-exe }
-  page-development-workflow: { source: lm-skill, path: page-development-workflow }
   requesting-code-review: { source: lm-skill, path: requesting-code-review }
-  skill-routing: { source: lm-skill, path: skill-routing }
-  subagent-driven-development: { source: lm-skill, path: subagent-driven-development }
   systematic-debugging: { source: lm-skill, path: systematic-debugging }
   test-driven-development: { source: lm-skill, path: test-driven-development }
   token-saving: { source: lm-skill, path: token-saving }
@@ -36,7 +33,7 @@ skills:
   writing-doc: { source: lm-skill, path: writing-doc }
   writing-skills: { source: lm-skill, path: writing-skills }
 
-  # ---- 嵌套技能：名字与所在路径不同，必须靠 path 定位 ----
+  # ---- 嵌套技能（活跃） ----
   apifox-cli: { source: lm-skill, path: api-contract/apifox-cli }
   gitnexus-cli: { source: lm-skill, path: gitnexus/gitnexus-cli }
   gitnexus-debugging: { source: lm-skill, path: gitnexus/gitnexus-debugging }
@@ -45,13 +42,12 @@ skills:
   gitnexus-impact-analysis: { source: lm-skill, path: gitnexus/gitnexus-impact-analysis }
   gitnexus-pr-review: { source: lm-skill, path: gitnexus/gitnexus-pr-review }
   gitnexus-refactoring: { source: lm-skill, path: gitnexus/gitnexus-refactoring }
-  # 三层嵌套：仅靠「顶层 + 一层子目录」的查找会漏掉这两条。
-  find-skills: { source: lm-skill, path: skill-routing/skills/find-skills }
-  vercel-react-best-practices: { source: lm-skill, path: skill-routing/skills/vercel-react-best-practices }
-  dispatching-parallel-agents: { source: lm-skill, path: superpowers/dispatching-parallel-agents }
-  executing-plans: { source: lm-skill, path: superpowers/executing-plans }
-  mcp-builder: { source: lm-skill, path: superpowers/mcp-builder }
-  writing-plans: { source: lm-skill, path: superpowers/writing-plans }
+
+# ---- 已归档技能（2026-12-08） ----
+# 顶层技能：page-development-workflow、skill-routing、subagent-driven-development、superpowers
+# 嵌套技能：find-skills、vercel-react-best-practices、dispatching-parallel-agents、
+# executing-plans、mcp-builder、writing-plans
+# 如需恢复，移回技能目录并将对应条目迁回上方 skills: 区。
 
 # 没有远程仓库的技能：随应用分发，装好对应应用后本机才有。
 # 这里不写安装路径（各人机器与版本不同），只说明由谁提供、怎么取得。
