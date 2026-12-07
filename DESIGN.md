@@ -16,7 +16,7 @@
 - 已有方案各有侧重，但都不完全贴合个人跨类型项目：
   - `D:/孚嘉/code/agent-skills` 的 SDD 偏团队多人契约门禁（接口、表结构、状态机、RBAC），规则体系较重。
   - OpenSpec 偏「变更目录 + 归档 + delta 合并」，流程轻量但缺少技能与验收编排。
-  - `D:/LM/lm-skills/page-development-workflow` 覆盖页面六阶段，但绑定前端页面场景。
+  - `D:/LM/lm-skills/.archived/page-development-workflow` 覆盖页面六阶段，但绑定前端页面场景。
 - `D:/LM/lm-ai-future/front/mcp/lm-agent-orchestrator` 提供了可用的任务编排能力，但依赖 MCP，子任务完成协议与子聊天启动都绑定 VS Code/Copilot。
 
 ### 1.2 目标
@@ -45,7 +45,7 @@
 | --- | --- | --- | --- |
 | 1 | 交付形态 | 独立工具：流程 + CLI + 模板 + 校验门禁 | 只写方法论文档无法约束执行；只改现有仓库会受既有规则牵制 |
 | 2 | 与 OpenSpec 关系 | 借鉴理念、独立实现 | 可自由定义目录、状态与门禁，同时保留 specs/changes/archive 的分层优点 |
-| 3 | 适用范围 | 提供通用 `standard` 和页面专项 `page-development` 流程模板 | 覆盖前端、后端、插件、Windows 应用工具；由用户选择启用 |
+| 3 | 适用范围 | 提供通用 `standard` 和前端专项 `front-end` 流程模板 | 覆盖前端、后端、插件、Windows 应用工具；由用户选择启用 |
 | 4 | 复杂度处理 | 按任务复杂度分级 | 完整需求走全部门禁，小改动走精简记录，避免流程成本压过收益 |
 | 5 | 使用方式 | AI 主导，人也可用 CLI | 自然语言驱动为主，命令行保证可核查与可恢复 |
 | 6 | CLI 定位 | 项目文档开发用 | `init` 提供 `AGENTS.md`、内置流程、技能和文档模板，由用户选择并确认 |
@@ -111,7 +111,7 @@ flowchart TB
     FutureUI["后续可视化界面"] -.-> Runner
 ```
 
-图从上到下分为入口、初始化与调度、节点执行和产物。初始化时由用户选择并确认内置资源和 `AGENTS.md` 的处理方式；内置资源包含 `page-development` 等流程模板，项目配置也可以引用同名项目覆盖。箭头表示职责关系，不代表执行结束即可通过审查。运行进程承载流程中控：CLI 按需启动它（Windows 命名管道、Unix domain socket，按工作区路径哈希定位端点，`.spec/runtime.lock` 抢占唯一所有权），命令进程连接后立即断开，账本读写在运行进程内串行执行；运行进程连续空闲后自行退出（见 §7.4）。
+图从上到下分为入口、初始化与调度、节点执行和产物。初始化时由用户选择并确认内置资源和 `AGENTS.md` 的处理方式；内置资源包含 `front-end` 等流程模板，项目配置也可以引用同名项目覆盖。箭头表示职责关系，不代表执行结束即可通过审查。运行进程承载流程中控：CLI 按需启动它（Windows 命名管道、Unix domain socket，按工作区路径哈希定位端点，`.spec/runtime.lock` 抢占唯一所有权），命令进程连接后立即断开，账本读写在运行进程内串行执行；运行进程连续空闲后自行退出（见 §7.4）。
 
 ### 3.1 分层职责
 
@@ -170,7 +170,7 @@ flowchart TB
 | 子聊天启动参数 | `open-task-chats/chat-launcher.ts` | 迁移到 Copilot 适配器；连续启动被合并进同一会话的问题需实测 |
 | 中控 / 节点 / 适配器分层、状态 JSON 思路 | `dsh-task-orchestrator` 拓扑编排方案 | 作为架构参考，不直接复用其 Web 侧栏 |
 | DSH 执行入口 | 本机 `dsh 0.2.2-rc.3` 的 `headless` profile | 作为首版 DSH 适配器基础 |
-| 分级分流、评审闸门、拆分闸门 | `spec-driven-dev`、`page-development-workflow` | 借鉴理念，规则集按个人场景重定义 |
+| 分级分流、评审闸门、拆分闸门 | `spec-driven-dev`、`.archived/page-development-workflow` | 借鉴理念，规则集按个人场景重定义 |
 | 跨进程锁、任务 `dependsOn`、审批节点、功能说明 preview/apply | 现有实现均无 | 新设计 |
 | 结构化结论与「自报成功但摘要为空即未完成」 | `dsh-task-orchestrator` `src/host.ts` 的 `outputSchema` 与结果校验 | 纳入 `submit` 协议，并追加结果文件非空校验 |
 
@@ -183,7 +183,7 @@ flowchart TB
 `lm-spec init` 在业务项目内完成：
 
 1. 检查已有 `AGENTS.md`、项目配置、技能与模板，展示可用的内置默认模板。
-2. 用户先选择内置模板（例如 `page-development`），再从模板建议的流程、技能、文档模板及已配置 MCP 中选择要接入的资源。
+2. 用户先选择内置模板（例如 `front-end`），再从模板建议的流程、技能、文档模板及已配置 MCP 中选择要接入的资源。
 3. 汇总「流程声明 + 用户选择」的技能与 MCP，逐项探测真实存在性；预览输出 `resources`（查过哪些位置）、`removed`（将被剔除的声明）和 `actions`（需要用户做什么）。缺失资源不进入项目流程副本。
 4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并决定 `AGENTS.md` 的处理方式，已有文件沿用，不存在时可选择生成或暂不生成。
 5. 展示拟生成内容、目标路径和沿用的已有文件，等待用户确认；确认后按选择接入资源、建立缺失配置，并将已应用选择记录到 `.spec/user.yaml`。
@@ -234,7 +234,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 如果项目已有配置，初始化保留原内容，不静默改动默认流程或资源选择；用户的新选择与已有配置冲突时，报告未应用的内容。非交互场景应由调用方明确提供选择和确认，无法确定时暂停并提示，不把预选项当作已确认。
 
-内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和页面专项 `page-development` 两种模板。交互终端直接运行 `lm-spec init`，按提示选择流程、技能和 MCP、功能说明模式、文档目录、`AGENTS.md` 与文档模板；缺失资源可按提示选择补齐，最后预览并确认初始化。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。用户无需同时启用两个流程；项目需要定制时，可在 `.spec/flows/` 创建同名 YAML 作为覆盖，已有同名文件保留。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
+内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。交互终端直接运行 `lm-spec init`，按提示选择流程、技能和 MCP、功能说明模式、文档目录、`AGENTS.md` 与文档模板；缺失资源可按提示选择补齐，最后预览并确认初始化。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。用户无需同时启用两个流程；项目需要定制时，可在 `.spec/flows/` 创建同名 YAML 作为覆盖，已有同名文件保留。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
 
 用户需要新增或修改节点依赖时，直接编辑项目中可定制的流程 YAML；不提供新增依赖或新增场景模板的命令。之后用户主动执行同步命令，CLI 读取项目实际生效的流程文件（包括项目同名覆盖），提取节点声明的技能和 MCP，预览对 `user.yaml` 的变更，经确认后更新记录。
 
@@ -346,11 +346,11 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 ```yaml
 initialization:
-  template: page-development
+  template: front-end
   agentsMd: use-existing
   templates: copy # 内置文档模板是否复制到项目模板目录，skip 表示只用包内版本
   docsRoot: docs
-  flows: [standard, page-development]
+  flows: [standard, front-end]
   skills: [brainstorming]
   mcps: [swagger]
 
@@ -358,14 +358,14 @@ features:
   mode: page # 用户确认的当前模式：page 或 module
 
 flowResources:
-  page-development:
+  front-end:
     nodes:
       p2-design:
         skills: [api-contract]
         mcp: [swagger]
 ```
 
-例如：项目启用 `standard` 或 `page-development` 时，分别使用 [standard.yaml](./flows/standard.yaml) 或 [page-development.yaml](./flows/page-development.yaml) 作为内置模板；如果项目存在同名 `.spec/flows/*.yaml`，则选用项目版本。`init`、`sync` 与配置解析已实现：优先读项目 `.spec/flows/`，缺失时回退包内同名模板。
+例如：项目启用 `standard` 或 `front-end` 时，分别使用 [standard.yaml](./assets/flows/standard.yaml) 或 [front-end.yaml](./assets/flows/front-end.yaml) 作为内置模板；如果项目存在同名 `.spec/flows/*.yaml`，则选用项目版本。`init`、`sync` 与配置解析已实现：优先读项目 `.spec/flows/`，缺失时回退包内同名模板。
 
 ### 5.2 `config.yaml`
 
@@ -375,7 +375,7 @@ flowResources:
 version: 1
 flows:
   enabled: [standard]
-  default: standard # 必须包含在 enabled 中；也可以改为启用 page-development
+  default: standard # 必须包含在 enabled 中；也可以改为启用 front-end
 
 output:
   root: docs # 项目生成文档的统一根目录，可由用户配置
@@ -561,12 +561,12 @@ nodes:
 
 ### 5.3.1 内置流程示例
 
-两个内置模板已被 CLI 实际加载与派发，`standard` 的完整生命周期与 `page-development` 的节点、技能与 MCP 解析均有自动化测试覆盖：
+两个内置模板已被 CLI 实际加载与派发，`standard` 的完整生命周期与 `front-end` 的节点、技能与 MCP 解析均有自动化测试覆盖：
 
 | 模板 | 适用范围 | 特点 |
 | --- | --- | --- |
-| [standard.yaml](./flows/standard.yaml) | 通用软件开发，如后端、插件和桌面工具 | 调研、方案、确认、实现、验证审查和交付；不绑定特定技术栈 |
-| [page-development.yaml](./flows/page-development.yaml) | 完整页面或功能模块开发 | 参考页面开发工作流，包含页面专项的资源和验收要求 |
+| [standard.yaml](./assets/flows/standard.yaml) | 通用软件开发，如后端、插件和桌面工具 | 调研、方案、确认、实现、验证审查和交付；不绑定特定技术栈 |
+| [front-end.yaml](./assets/flows/front-end.yaml) | 完整页面或功能模块开发 | 参考页面开发工作流，包含页面专项的资源和验收要求 |
 
 通用模板不预设执行宿主、技能、MCP 或项目验证命令；初始化时根据用户选择生成项目使用的流程。两个模板都可以单独启用，配置示例不代表初始化时自动选择。轻量确认合并（`classify.lightweight.mergeApprovals`）与返工回流（`maxAttempts`、迭代记录、返工文档）已实现并有测试；`taskSplit: fromPlan` 的自动拆分尚未实现，需由主 Agent 按计划逐条 `task add`。
 
@@ -1051,13 +1051,13 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 - OpenSpec：<https://github.com/Fission-AI/OpenSpec>，以及其 <https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md>（specs 与 changes 分层、归档合并思想）
 - SDD v2.0：<D:/孚嘉/code/agent-skills/README.md>、<D:/孚嘉/code/agent-skills/skills/spec-driven-dev/SKILL.md>（轻重分流、评审闸门、拆分闸门、门禁规则）
-- 页面开发工作流：<D:/LM/lm-skills/page-development-workflow/SKILL.md>、<D:/LM/lm-skills/page-development-workflow/references/phase-gates.md>（六阶段状态机、产物布局、任务账本）
+- 页面开发工作流：<D:/LM/lm-skills/.archived/page-development-workflow/SKILL.md>、<D:/LM/lm-skills/.archived/page-development-workflow/references/phase-gates.md>（六阶段状态机、产物布局、任务账本）
 - Agent 编排 MCP：<D:/LM/lm-ai-future/front/mcp/lm-agent-orchestrator/README.md>、<D:/LM/lm-ai-future/front/mcp/lm-agent-orchestrator/src/server/base/task-store/types.ts>（任务模型、返工、状态）
 - 子聊天启动实现：<D:/LM/lm-ai-future/front/mcp/lm-agent-orchestrator/src/server/feature/orchestrator/open-task-chats/chat-launcher.ts>
 - DSH 拓扑编排：<D:/LM/lm-ai-future/工具/dsh/插件/dsh-task-orchestrator/README.md>、<D:/LM/lm-ai-future/工具/dsh/插件/dsh-task-orchestrator/拓扑编排需求与实现方案.md>（中控、节点、适配器分层）
 - VS Code 命令行 chat 选项：<https://code.visualstudio.com/docs/configure/command-line>
 - DSH CLI 与 SDK：<https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/README.md>
-- 本仓库内置流程示例：[flows/page-development.yaml](./flows/page-development.yaml)（六阶段门控的 YAML 落地，已验证可解析且拓扑无环）
+- 本仓库内置流程示例：[flows/front-end.yaml](./assets/flows/front-end.yaml)（六阶段门控的 YAML 落地，已验证可解析且拓扑无环）
 
 ## 14. 名词对照
 

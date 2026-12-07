@@ -29,17 +29,17 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
     process.env.LM_SPEC_AGENTS = registry;
 
     const selection = {
-      flows: ['page-development'], defaultFlow: 'page-development', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
+      flows: ['front-end'], defaultFlow: 'front-end', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
       selectedResources: { skills: ['brainstorming'], mcps: ['yunxiao'] },
     };
     const preview = await previewInit(project, selection);
-    assert.deepEqual(preview.flowResources['page-development'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
-    assert.deepEqual(preview.flowResources['page-development'].nodes['p2-design'], { skills: [], mcp: [] });
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'], { skills: [], mcp: [] });
     assert.ok(preview.removed.some(item => item.name === 'api-contract' && /未选择/.test(item.reason)));
     assert.ok(preview.removed.some(item => item.name === 'swagger' && /未选择/.test(item.reason)));
     assert.ok(!preview.actions.some(item => item.includes('api-contract')), '未选择的资源不应提示补装');
     await applyInit(project, preview);
-    const flow = parse(await readFile(path.join(project, '.spec', 'flows', 'page-development.yaml'), 'utf8'));
+    const flow = parse(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
     const design = flow.nodes.find(node => node.id === 'p2-design');
     assert.deepEqual(design.prerequisites?.skills ?? [], []);
     assert.deepEqual(design.prerequisites?.mcp ?? [], []);

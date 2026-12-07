@@ -16,7 +16,7 @@ function cli(root, ...args) {
 
 const changeOf = async root => (await readdir(path.join(root, 'docs', 'design')))[0];
 
-const initArgs = ['init', '--yes', '--flows', 'page-development', '--default-flow', 'page-development', '--features-mode', 'page', '--docs-root', 'docs'];
+const initArgs = ['init', '--yes', '--flows', 'front-end', '--default-flow', 'front-end', '--features-mode', 'page', '--docs-root', 'docs'];
 
 test('init 复制内置模板，简报套用骨架，项目同名文件覆盖内置版本', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-tpl-'));

@@ -25,7 +25,7 @@ async function flowSource(root: string, name: string): Promise<{ absolute: strin
     return { absolute: override, display: `.spec/flows/${name}.yaml` };
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
-    return { absolute: path.join(packageRoot, 'flows', `${name}.yaml`), display: `lm-spec 内置 ${name}.yaml` };
+    return { absolute: path.join(packageRoot, 'assets', 'flows', `${name}.yaml`), display: `lm-spec 内置 ${name}.yaml` };
   }
 }
 

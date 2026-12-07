@@ -12,7 +12,7 @@ test('内置清单覆盖内置流程声明的全部技能，并记录嵌套技�
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-cat-'));
   try {
     const catalog = await loadCatalog(root);
-    // 内置 page-development 声明的 9 个技能必须都能查到来源，否则 init 给不出获取指引。
+    // 内置 front-end 声明的 9 个技能必须都能查到来源，否则 init 给不出获取指引。
     for (const name of ['brainstorming', 'api-contract', 'writing-doc', 'gitnexus', 'test-driven-development',
       'verification-before-completion', 'browser-verification', 'visual-workflow', 'requesting-code-review']) {
       assert.ok(catalogSkill(catalog, name), `清单缺少内置流程声明的技能 ${name}`);

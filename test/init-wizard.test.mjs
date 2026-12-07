@@ -35,7 +35,7 @@ test('交互初始化先选模板和资源，取消不写入，确认后只保�
     assert.deepEqual(user.initialization.mcps, []);
     assert.equal(user.features.mode, 'module');
     assert.equal(user.initialization.docsRoot, 'docs-custom');
-    const flow = await readFile(path.join(project, '.spec', 'flows', 'page-development.yaml'), 'utf8');
+    const flow = await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8');
     assert.doesNotMatch(flow, /gitnexus|server:\s*(figma|swagger|yunxiao)/);
     assert.ok(await stat(path.join(project, 'AGENTS.md')));
   } finally {

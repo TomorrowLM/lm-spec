@@ -187,21 +187,21 @@ test('内置流程的占位符全部可解析，产出路径按需求目录生�
   } finally { await rmAll(root); }
 });
 
-test('page-development 流程可解析节点声明的技能与 MCP，并生成同名产出路径', async () => {
+test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产出路径', async () => {
   const root = await workspace();
   try {
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
-      'version: 1', 'flows:', '  enabled: [standard, page-development]', '  default: standard',
+      'version: 1', 'flows:', '  enabled: [standard, front-end]', '  default: standard',
       'output:', '  root: docs', '  features:', '    dir: features', '  changes:', '    dir: design',
       'agents:', '  default: copilot', '',
     ].join('\n'));
-    const synced = cli(root, 'sync', '--flow', 'page-development', '--yes');
+    const synced = cli(root, 'sync', '--flow', 'front-end', '--yes');
     assert.equal(synced.status, 0, synced.text);
     const user = await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8');
     assert.match(user, /skills:\s*\n\s*- brainstorming/);
     assert.match(user, /mcp:\s*\n\s*- yunxiao/);
 
-    cli(root, 'start', 'page', '--title', '订单页', '--flow', 'page-development');
+    cli(root, 'start', 'page', '--title', '订单页', '--flow', 'front-end');
     const id = await changeId(root);
     cli(root, 'task', 'add', 'p1-discovery', '--title', '页面调研', '--change', id);
     const dispatched = cli(root, 'dispatch', 'task-0001', '--manual', '--change', id);

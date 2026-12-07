@@ -69,11 +69,11 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，不
   try {
     const project = path.join(root, 'project');
     await mkdir(project, { recursive: true });
-    // 只提供 brainstorming 与 yunxiao，page-development 声明的其余资源都应判为缺失。
+    // 只提供 brainstorming 与 yunxiao，front-end 声明的其余资源都应判为缺失。
     await writeSkill(shared, 'brainstorming');
     await writeFile(mcpConfig, JSON.stringify({ servers: { yunxiao: {} } }));
     const preview = await previewInit(project, {
-      flows: ['page-development'], defaultFlow: 'page-development', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
+      flows: ['front-end'], defaultFlow: 'front-end', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
     });
     const removedKeys = preview.removed.map(item => `${item.node}:${item.kind}:${item.name}`);
     assert.ok(removedKeys.includes('p1-discovery:mcp:figma'));
@@ -85,11 +85,11 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，不
     assert.ok(preview.actions.some(text => text.includes('api-contract') && text.includes('TomorrowLM/lm-skill')));
     // figma 已收录但来源待核实，指引应说明这一点而不是假装能安装。
     assert.ok(preview.actions.some(text => text.includes('figma') && text.includes('宿主')));
-    assert.deepEqual(preview.flowResources['page-development'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
-    assert.deepEqual(preview.flowResources['page-development'].nodes['p2-design'], { skills: [], mcp: [] });
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'], { skills: [], mcp: [] });
 
     await applyInit(project, preview);
-    const written = await readFile(path.join(project, '.spec', 'flows', 'page-development.yaml'), 'utf8');
+    const written = await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8');
     const parsed = parse(written);
     // 只核对声明位置：classify 关键词与说明正文里出现的同名词不是资源声明，应原样保留。
     for (const node of parsed.nodes) {
@@ -108,7 +108,7 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，不
     const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
     assert.deepEqual(user.initialization.skills, ['brainstorming']);
     assert.deepEqual(user.initialization.mcps, ['yunxiao']);
-    assert.deepEqual(user.flowResources['page-development'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
+    assert.deepEqual(user.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
   } finally {
     restore(previous);
     await cleanupWorkspace(root);

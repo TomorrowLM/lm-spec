@@ -92,13 +92,13 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
     log('lm-spec 初始化：先选择流程，再选择需要接入的技能与 MCP。');
     const flow = await choose('选择流程模板', [
       { value: 'standard', label: '通用开发' },
-      { value: 'page-development', label: '页面开发' },
+      { value: 'front-end', label: '前端开发' },
       { value: 'both', label: '同时启用通用开发与页面开发' },
     ]);
-    const flows = flow === 'both' ? ['standard', 'page-development'] : [flow];
+    const flows = flow === 'both' ? ['standard', 'front-end'] : [flow];
     const defaultFlow = flow === 'both' ? await choose('选择默认流程', [
       { value: 'standard', label: '通用开发' },
-      { value: 'page-development', label: '页面开发' },
+      { value: 'front-end', label: '前端开发' },
     ]) : flow;
     const catalog = await loadCatalog(root);
     const scan = await collectFlowResources(root, flows, await projectVariables(root));

@@ -71,7 +71,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   try { await readFile(override); raw = await readYaml(override); }
   catch (error: any) {
     if (error?.code !== 'ENOENT') throw error;
-    raw = await readYaml(path.join(packageRoot, 'flows', `${name}.yaml`));
+     raw = await readYaml(path.join(packageRoot, 'assets', 'flows', `${name}.yaml`));
   }
   if (raw.name !== name || !Array.isArray(raw.nodes)) throw new Error(`流程 ${name} 的名称或节点列表无效`);
   const flow = resolveVariables(raw, projectVars, object(raw.variables ?? {}, '流程变量')) as FlowDefinition;

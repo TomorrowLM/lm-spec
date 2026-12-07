@@ -76,7 +76,7 @@ test('只有实际选择 GitNexus 才提供解析，缺失资源时不执行', a
     const plain = run(noSelection, []);
     assert.equal(plain.status, 0, plain.stderr);
     assert.equal(JSON.parse(plain.stdout).gitnexus, undefined);
-    const notApplied = run(noSelection, ['--flows', 'page-development', '--default-flow', 'page-development']);
+    const notApplied = run(noSelection, ['--flows', 'front-end', '--default-flow', 'front-end']);
     assert.equal(notApplied.status, 0, notApplied.stderr);
     assert.equal(JSON.parse(notApplied.stdout).gitnexus, undefined, '已有 standard 配置未被覆盖，未应用的页面流程不能触发解析');
     const absent = run(missing, ['--skills', 'gitnexus', '--gitnexus-index', 'yes']);
@@ -85,7 +85,7 @@ test('只有实际选择 GitNexus 才提供解析，缺失资源时不执行', a
 
     await mkdir(path.join(flowProject, '.agents', 'skills', 'gitnexus'), { recursive: true });
     await writeFile(path.join(flowProject, '.agents', 'skills', 'gitnexus', 'SKILL.md'), '# GitNexus\n');
-    const flow = run(flowProject, ['--flows', 'page-development', '--default-flow', 'page-development']);
+    const flow = run(flowProject, ['--flows', 'front-end', '--default-flow', 'front-end']);
     assert.equal(flow.status, 0, flow.stderr);
     assert.equal(JSON.parse(flow.stdout).gitnexus.status, 'pending');
     // 已有实际流程仍生效，即使下次命令使用默认 standard。

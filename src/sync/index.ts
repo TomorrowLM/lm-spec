@@ -103,7 +103,7 @@ async function flowFile(root: string, name: string): Promise<{ display: string; 
     return { display: `.spec/flows/${name}.yaml`, absolute: override };
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
-    const builtin = path.join(packageRoot, 'flows', `${name}.yaml`);
+    const builtin = path.join(packageRoot, 'assets', 'flows', `${name}.yaml`);
     return { display: builtin, absolute: builtin };
   }
 }
@@ -300,8 +300,8 @@ export async function applySync(root: string, preview: SyncPreview | SyncPreview
 
 function sourcePath(root: string, source: SyncSource): Promise<string> {
   if (!source.path.startsWith('.spec/')) {
-    const builtin = path.join(packageRoot, 'flows', path.basename(source.path));
-    if (path.dirname(builtin) !== path.join(packageRoot, 'flows') || !path.extname(builtin)) throw new Error(`内置流程文件路径无效：${source.path}`);
+    const builtin = path.join(packageRoot, 'assets', 'flows', path.basename(source.path));
+    if (path.dirname(builtin) !== path.join(packageRoot, 'assets', 'flows') || !path.extname(builtin)) throw new Error(`内置流程文件路径无效：${source.path}`);
     return Promise.resolve(builtin);
   }
   return projectPath(root, source.path);

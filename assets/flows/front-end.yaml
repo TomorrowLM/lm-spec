@@ -1,8 +1,8 @@
 # lm-spec 内置流程：页面与完整功能模块开发
-# 结构参考 D:/LM/lm-skills/page-development-workflow 的六阶段门控。
+# 结构参考 D:/LM/lm-skills/.archived/page-development-workflow 的六阶段门控。
 # type 决定由谁执行；门控由 dependsOn 的先后关系实现，编码节点挂在方案确认之后。
 version: 1
-name: page-development
+name: front-end
 title: 页面与完整功能模块开发
 
 classify:
@@ -72,7 +72,7 @@ nodes:
       不得把 Apifox 结果标记为已通过 Swagger。
       改动现有模块前做影响面评估。方案涉及的页面需在 docs/pages/pages.yaml 注册。
       改动前按 {flow.pageRegistry} 核对页面注册信息；该位置与项目实际不符时，
-      在 .spec/flows/page-development.yaml 覆盖本流程并调整 variables.pageRegistry。
+      在 .spec/flows/front-end.yaml 覆盖本流程并调整 variables.pageRegistry。
       自检：无占位符、无内部矛盾、无明显歧义。
     outputs:
       - { template: design, path: "{changeDir}/spec/01-design.md" }

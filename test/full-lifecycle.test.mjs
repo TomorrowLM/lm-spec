@@ -69,7 +69,7 @@ test('standard 全流程可走到 completed，check 通过', async () => {
 test('check 节点缺证据时 submit 拒绝，补齐后可完成；approval 与 doc 不能派任务', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-check-'));
   try {
-    assert.equal(cli(root, 'init', '--yes', '--flows', 'page-development', '--default-flow', 'page-development', '--features-mode', 'page', '--docs-root', 'docs').status, 0);
+    assert.equal(cli(root, 'init', '--yes', '--flows', 'front-end', '--default-flow', 'front-end', '--features-mode', 'page', '--docs-root', 'docs').status, 0);
     assert.equal(cli(root, 'start', 'page', '--title', '订单页').status, 0);
     const id = (await readdir(path.join(root, 'docs', 'design')))[0];
     const ref = `docs/design/${id}`;

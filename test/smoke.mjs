@@ -9,13 +9,13 @@ const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-smoke-'));
 
 // 阶段一：从零初始化（预先放一个必须保留的 AGENTS.md）
 await writeFile(path.join(root, 'AGENTS.md'), '原有规则\n');
-run('init', '--flows', 'standard,page-development', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'swagger');
-run('init', '--yes', '--flows', 'standard,page-development', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'swagger');
+run('init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'swagger');
+run('init', '--yes', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'swagger');
 console.log('AGENTS.md 保留:', await readFile(path.join(root, 'AGENTS.md'), 'utf8'));
 console.log('config.yaml:\n' + await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
 console.log('user.yaml:\n' + await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
 run('sync');
-run('sync', '--flow', 'page-development', '--yes');
+run('sync', '--flow', 'front-end', '--yes');
 console.log('user.yaml after sync:\n' + await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
 run('sync', '--flow', 'not-enabled');
 
@@ -82,7 +82,7 @@ console.log('\n迭代历史:', JSON.stringify(reworkTask.iterations.map(item => 
 })), null, 2));
 
 // 阶段五：页面流程模板（含 flow 变量解析、prerequisites 与 check/doc 节点）
-run('start', 'orders-page', '--title', '订单列表页', '--flow', 'page-development');
+run('start', 'orders-page', '--title', '订单列表页', '--flow', 'front-end');
 const pageChange = (await readdir(path.join(root, 'docs', 'design'))).find(name => name.includes('orders-page'));
 run('status', '--change', pageChange);
 run('next', '--change', pageChange);

@@ -23,7 +23,7 @@ test('初始化只创建已确认的缺失文件，保留已有 AGENTS.md 和配
     assert.equal(user.features.mode, 'module');
     assert.equal(await readFile(path.join(root, 'AGENTS.md'), 'utf8'), '原有规则\n');
     const second = await previewInit(root, {
-      flows: ['page-development'], defaultFlow: 'page-development', skills: [], mcps: [],
+      flows: ['front-end'], defaultFlow: 'front-end', skills: [], mcps: [],
       featuresMode: 'page', docsRoot: 'other', agentsMd: 'use-existing',
     });
     await applyInit(root, second);

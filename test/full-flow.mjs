@@ -21,7 +21,7 @@ function expectOk(label, ...args) {
   return result;
 }
 
-expectOk('init', 'init', '--yes', '--flows', 'standard,page-development', '--default-flow', 'standard', '--features-mode', 'page', '--page-source-root', 'src/pages', '--docs-root', 'docs');
+expectOk('init', 'init', '--yes', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'page', '--page-source-root', 'src/pages', '--docs-root', 'docs');
 const started = expectOk('start', 'start', 'demo', '--title', '订单导出');
 const changeId = started.json?.message?.match(/需求已创建：(\S+)/)?.[1] ?? (await readdir(path.join(root, 'docs', 'design')))[0];
 const changeDir = path.join(root, 'docs', 'design', changeId);
@@ -72,8 +72,8 @@ const checked = run('check');
 console.log(`check exit=${checked.status}`);
 console.log(checked.text.slice(0, 1200));
 
-// 第二条流程：page-development（末节点为 approval，含 check 节点）
-const pageStart = expectOk('start page', 'start', 'orders-page', '--title', '订单列表页', '--flow', 'page-development');
+// 第二条流程：front-end（末节点为 approval，含 check 节点）
+const pageStart = expectOk('start page', 'start', 'orders-page', '--title', '订单列表页', '--flow', 'front-end');
 const pageId = pageStart.json?.message?.match(/需求已创建：(\S+)/)?.[1];
 if (pageId) {
   const pageRef = `docs/design/${pageId}`;
