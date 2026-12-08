@@ -86,13 +86,15 @@ mcps:
     note: 云效远程服务，需要自行准备访问凭据，因此不代为写入。清单不保存任何令牌。
 
   figma:
-    kind: unknown
+    kind: npm
+    package: figma-developer-mcp
     installable: false
     host: any
-    note: 内置流程声明过该服务，但来源待核实，无法生成配置。请补进清单或自行在宿主中配置。
+    requiresAuth: true
+    note: 通过 npx 运行 npm 包 figma-developer-mcp，使用 stdio 传输并需配置 FIGMA_API_KEY 环境变量。lm-spec 不保存令牌；请在宿主配置中自行添加该服务及凭据。
 
-  swagger:
-    kind: unknown
-    installable: false
-    host: any
-    note: 内置流程声明过该服务，但来源待核实，无法生成配置。请补进清单或自行在宿主中配置。
+  lm-swagger:
+    kind: bundled
+    installable: true
+    host: lm-spec
+    note: 随 lm-spec 分发，使用当前安装位置启动内置 Swagger MCP 服务；项目自行传入 source 或 document，不预置业务系统地址。

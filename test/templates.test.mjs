@@ -9,14 +9,14 @@ import { cleanupWorkspace } from './helpers/workspace.mjs';
 const bin = path.resolve('bin/lm-spec.js');
 
 function cli(root, ...args) {
-  const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8', env: { ...process.env, APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'shared-skills') } });
   let json; try { json = JSON.parse(result.stdout); } catch { /* 文本输出 */ }
   return { status: result.status, text: `${result.stdout}${result.stderr}`, json };
 }
 
 const changeOf = async root => (await readdir(path.join(root, 'docs', 'design')))[0];
 
-const initArgs = ['init', '--yes', '--flows', 'front-end', '--default-flow', 'front-end', '--features-mode', 'page', '--docs-root', 'docs'];
+const initArgs = ['init', '--flows', 'front-end', '--default-flow', 'front-end', '--features-mode', 'page', '--docs-root', 'docs'];
 
 test('init 复制内置模板，简报套用骨架，项目同名文件覆盖内置版本', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-tpl-'));
@@ -99,7 +99,7 @@ test('templates skip 不落盘模板，但内置版本仍然可用', async () =>
 test('review --rework 生成的返工文档使用模板并填入迭代信息', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-tpl-rework-'));
   try {
-    assert.equal(cli(root, 'init', '--yes', '--flows', 'standard', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs').status, 0);
+    assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs').status, 0);
     await writeFile(path.join(root, '.spec', 'templates', 'rework.md'), '# 返工 {attempt}\n- 任务 {taskId}：{taskTitle}\n- 下一版结果：{nextResultFile}\n\n## 问题\n\n{reviewNote}\n', 'utf8');
     assert.equal(cli(root, 'start', 'fix', '--title', '修复导出').status, 0);
     const id = await changeOf(root);

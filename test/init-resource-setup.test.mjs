@@ -40,7 +40,7 @@ test('向导按用户选择补齐项目技能与指定宿主 MCP，并保留已�
   }
 });
 
-test('来源不明或需要凭据的 MCP 给人工指引；跳过资源不会写配置', async () => {
+test('内置可写 MCP 可预览，用户跳过后不写配置', async () => {
   const prior = Object.fromEntries(ENV.map(key => [key, process.env[key]]));
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-setup-manual-'));
   try {
@@ -52,9 +52,11 @@ test('来源不明或需要凭据的 MCP 给人工指引；跳过资源不会写
     delete process.env.LM_SPEC_AGENTS;
     const messages = [];
     const ui = { choose: async () => 'skip', confirm: async () => false, input: async () => '', log: message => messages.push(message) };
-    await setupInitResources(project, { skills: ['brainstorming'], mcps: ['figma', 'yunxiao'] }, ui);
-    assert.ok(messages.some(message => /来源待核实|来源.*核实/.test(message)));
-    assert.ok(messages.some(message => /凭据/.test(message)));
+    await setupInitResources(project, { skills: ['brainstorming'], mcps: ['lm-swagger', 'yunxiao'] }, ui);
+    assert.ok(messages.some(message => /未在项目或公共配置中找到/.test(message)));
+    assert.ok(messages.some(message => /访问凭据/.test(message)));
+    // lm-swagger 已改为内置可写配置：用户选择 skip 后不落盘。
+    assert.ok(messages.some(message => /已跳过 MCP lm-swagger/.test(message)));
     await assert.rejects(readFile(path.join(project, '.vscode', 'mcp.json')), { code: 'ENOENT' });
     await assert.rejects(readFile(path.join(project, '.agents', 'skills', 'brainstorming', 'SKILL.md')), { code: 'ENOENT' });
   } finally {
@@ -83,6 +85,36 @@ test('另一个宿主已有配置时可为所选 DSH profile 配置服务', asyn
     const patch = parse(await readFile(path.join(home, '.dsh', 'profiles', 'web', 'cordis.patch.yml'), 'utf8'));
     assert.equal(patch[0].insert[0].config.serverName, 'gitnexus');
     assert.equal(patch[0].insert[0].name, '@deepseek-ai/dsh-mcp-client');
+  } finally {
+    for (const [key, value] of Object.entries(prior)) value === undefined ? delete process.env[key] : process.env[key] = value;
+    await cleanupWorkspace(root);
+  }
+});
+
+test('预先多选 Agent 工具时按各目标写入缺失 MCP，已有配置保留', async () => {
+  const prior = Object.fromEntries(ENV.map(key => [key, process.env[key]]));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-setup-targets-'));
+  try {
+    const project = path.join(root, 'project');
+    await mkdir(project);
+    await mkdir(path.join(project, '.vscode'), { recursive: true });
+    await writeFile(path.join(project, '.vscode', 'mcp.json'), '{"servers":{"gitnexus":{"command":"existing"}}}');
+    Object.assign(process.env, { HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'shared') });
+    delete process.env.LM_SPEC_MCP_CONFIG;
+    delete process.env.LM_SPEC_CATALOG;
+    delete process.env.LM_SPEC_AGENTS;
+    const messages = [];
+    const ui = { choose: async () => { throw new Error('多目标模式下不应再选择 Agent'); }, confirm: async () => true, input: async (_prompt, initial) => initial, log: message => messages.push(message) };
+    await setupInitResources(project, {
+      skills: [], mcps: ['gitnexus'],
+      agentTargets: [{ agent: 'copilot', scope: 'project' }, { agent: 'cursor', scope: 'project' }],
+    }, ui);
+    const vscode = JSON.parse(await readFile(path.join(project, '.vscode', 'mcp.json'), 'utf8'));
+    assert.equal(vscode.servers.gitnexus.command, 'existing');
+    const cursor = JSON.parse(await readFile(path.join(project, '.cursor', 'mcp.json'), 'utf8'));
+    assert.deepEqual(cursor.mcpServers.gitnexus.args, ['gitnexus@1.6.12', 'mcp']);
+    assert.ok(messages.some(message => message.includes('已在')));
+    assert.ok(messages.some(message => message.includes('已写入')));
   } finally {
     for (const [key, value] of Object.entries(prior)) value === undefined ? delete process.env[key] : process.env[key] = value;
     await cleanupWorkspace(root);

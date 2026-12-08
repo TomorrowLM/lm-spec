@@ -6,7 +6,8 @@ import { projectSkillsRoot, sharedSkillsRoot } from '../resources/index.js';
 import { projectPath, readYaml, validName, type PlainObject } from '../config/index.js';
 import { collectFlowResources } from '../sync/index.js';
 import { previewInit, type InitPreview, type InitSelectionInput } from '../init/index.js';
-import { setupInitResources } from './init-resource-setup.js';
+import { setupInitResources, type AgentTarget } from './init-resource-setup.js';
+import { loadAgents, vscodeProfiles, type AgentDefinition } from '../resources/agents.js';
 
 type Option = { value: string; label: string };
 
@@ -125,6 +126,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
     const pageSourceRoot = featuresMode === 'page' ? await input('页面源码根目录', 'src/pages') : undefined;
     const agentsMd = await choose('如何处理 AGENTS.md', [
       { value: 'use-existing', label: '沿用现有文件' },
+      { value: 'inject', label: '注入 lm-spec 流程指引' },
       { value: 'create', label: '不存在时创建' },
       { value: 'skip', label: '跳过' },
     ]);
@@ -133,12 +135,47 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
       { value: 'skip', label: '直接使用内置模板' },
     ]);
 
+    const registry = await loadAgents(root);
+    const agentTargets: AgentTarget[] = [];
+    let copilotProfile: string | undefined;
+    if (mcps.length) {
+      const agentOptions = Object.values(registry.agents);
+      if (agentOptions.length) {
+        const selectedAgents = await multi('选择要配置 MCP 的 Agent 工具', agentOptions.map((item: AgentDefinition) => item.id), []);
+        for (const agentId of selectedAgents) {
+          const definition = registry.agents[agentId];
+          if (!definition) continue;
+          const scopes = [
+            ...(definition.project ? [{ value: 'project', label: `${definition.display} 项目配置` }] : []),
+            ...(definition.shared ? [{ value: 'shared', label: `${definition.display} 用户配置` }] : []),
+          ];
+          if (!scopes.length) { log(`${definition.display} 没有可用的 MCP 配置位置，请检查 agents.yaml。`); continue; }
+          const scope = await choose(`选择 ${definition.display} 的 MCP 配置位置`, scopes);
+          if (scope !== 'project' && scope !== 'shared') throw new Error(`未知 MCP 配置位置：${scope}`);
+          const template = scope === 'project' ? definition.project : definition.shared;
+          let profile: string | undefined;
+          if (scope === 'shared' && agentId === 'copilot') {
+            const profiles = await vscodeProfiles(root);
+            profile = profiles.length > 1
+              ? await choose('选择 Copilot 的 VS Code profile', profiles.map(item => ({ value: item.id, label: item.display })))
+              : profiles[0]?.id;
+            copilotProfile = profile;
+          } else if (template?.includes('{profile}')) {
+            profile = await input(`${definition.display} profile`, definition.defaultProfile);
+          }
+          agentTargets.push({ agent: agentId, scope, ...(profile ? { profile } : {}) });
+        }
+        if (!agentTargets.length) log('未选择可配置的 Agent 工具，跳过 MCP 配置写入。');
+      }
+    }
+
     // Resource installation and MCP configuration each require their own explicit consent.
     log('\n接下来可单独确认安装技能或配置 MCP；这些操作确认后会立即生效，之后取消项目初始化不会回滚它们。');
-    await setupInitResources(root, { skills, mcps }, { choose, confirm, log, input });
+    await setupInitResources(root, { skills, mcps, copilotProfile, agentTargets }, { choose, confirm, log, input });
     const selection: InitSelectionInput = {
       flows, defaultFlow, skills, mcps, featuresMode, docsRoot, pageSourceRoot,
-      agentsMd, templates, skillInstall: 'skip', selectedResources: { skills, mcps },
+      agentsMd, templates,
+      skillInstall: 'skip', selectedResources: { skills, mcps }, copilotProfile,
     };
     const preview = await previewInit(root, selection);
     log('\n初始化预览（已有文件不覆盖）：');

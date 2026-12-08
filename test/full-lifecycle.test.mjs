@@ -9,7 +9,7 @@ import { cleanupWorkspace } from './helpers/workspace.mjs';
 const bin = path.resolve('bin/lm-spec.js');
 
 function cli(root, ...args) {
-  const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8', env: { ...process.env, APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'shared-skills') } });
   let json; try { json = JSON.parse(result.stdout); } catch { /* 文本输出 */ }
   return { status: result.status, text: `${result.stdout}${result.stderr}`, json };
 }
@@ -17,7 +17,7 @@ function cli(root, ...args) {
 test('standard 全流程可走到 completed，check 通过', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-life-'));
   try {
-    assert.equal(cli(root, 'init', '--yes', '--flows', 'standard', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs').status, 0);
+    assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs').status, 0);
     assert.equal(cli(root, 'start', 'demo', '--title', '订单导出').status, 0);
     const id = (await readdir(path.join(root, 'docs', 'design')))[0];
     const changeDir = path.join(root, 'docs', 'design', id);
@@ -51,7 +51,7 @@ test('standard 全流程可走到 completed，check 通过', async () => {
 
     // doc 节点不派任务：确认写入功能说明后推进，且不被状态推导重置。
     assert.equal(cli(root, 'feature', 'preview', '--module', 'orders', '--content', '# 订单导出\n\n支持按条件导出。\n').status, 0);
-    const applied = cli(root, 'feature', 'apply', '--yes');
+    const applied = cli(root, 'feature', 'apply');
     assert.equal(applied.status, 0, applied.text);
     assert.deepEqual(applied.json.advancedNodes, ['feature-sync']);
     assert.match(cli(root, 'status').text, /功能说明同步\s+reviewed/);
@@ -69,7 +69,7 @@ test('standard 全流程可走到 completed，check 通过', async () => {
 test('check 节点缺证据时 submit 拒绝，补齐后可完成；approval 与 doc 不能派任务', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-check-'));
   try {
-    assert.equal(cli(root, 'init', '--yes', '--flows', 'front-end', '--default-flow', 'front-end', '--features-mode', 'page', '--docs-root', 'docs').status, 0);
+    assert.equal(cli(root, 'init', '--flows', 'front-end', '--default-flow', 'front-end', '--features-mode', 'page', '--docs-root', 'docs').status, 0);
     assert.equal(cli(root, 'start', 'page', '--title', '订单页').status, 0);
     const id = (await readdir(path.join(root, 'docs', 'design')))[0];
     const ref = `docs/design/${id}`;

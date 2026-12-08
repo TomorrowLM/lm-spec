@@ -75,9 +75,10 @@ test('MCP 指引按来源性质区分，不承诺代为安装也不泄露凭据'
     assert.match(mcpGuidance(catalog, 'never-heard-of'), /未收录/);
     // installable 表示能否代为写入宿主配置：来源明确且不需凭据才为 true。
     assert.equal(catalog.mcps.gitnexus.installable, true, 'npm 来源明确，可写入配置');
-    for (const name of ['yunxiao', 'figma', 'swagger']) {
+    for (const name of ['yunxiao', 'figma']) {
       assert.equal(catalog.mcps[name].installable, false, `${name} 不应标记为可写入`);
     }
+    assert.equal(catalog.mcps['lm-swagger'].installable, true, '内置 lm-swagger 可写入配置');
     // 默认清单只收录流程可能声明的服务；宿主自管的服务由项目按需补进自己的清单。
     for (const name of ['magpie', 'node_repl']) {
       assert.equal(catalog.mcps[name], undefined, `${name} 由宿主自身管理，不应进默认清单`);

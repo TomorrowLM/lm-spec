@@ -20,7 +20,7 @@ test('unknown command reports an error and a nonzero exit status', () => {
 });
 
 test('每个命令的 --help 在未初始化目录下可用', () => {
-  const names = ['init', 'doctor', 'sync', 'skill', 'catalog', 'agents', 'mcp', 'start', 'status', 'next', 'confirm', 'reject', 'task', 'dispatch', 'submit', 'review', 'rework', 'resume', 'feature', 'check', 'archive', 'template', 'runtime'];
+  const names = ['init', 'doctor', 'sync', 'skill', 'catalog', 'agents', 'mcp', 'clean', 'start', 'status', 'next', 'confirm', 'reject', 'task', 'dispatch', 'submit', 'review', 'rework', 'resume', 'feature', 'check', 'archive', 'template', 'runtime'];
   for (const name of names) {
     const result = spawnSync(process.execPath, [bin, name, '--help'], { encoding: 'utf8' });
     assert.equal(result.status, 0, `${name} --help 失败：${result.stderr}`);

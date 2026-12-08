@@ -21,7 +21,7 @@ function expectOk(label, ...args) {
   return result;
 }
 
-expectOk('init', 'init', '--yes', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'page', '--page-source-root', 'src/pages', '--docs-root', 'docs');
+expectOk('init', 'init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'page', '--page-source-root', 'src/pages', '--docs-root', 'docs');
 const started = expectOk('start', 'start', 'demo', '--title', '订单导出');
 const changeId = started.json?.message?.match(/需求已创建：(\S+)/)?.[1] ?? (await readdir(path.join(root, 'docs', 'design')))[0];
 const changeDir = path.join(root, 'docs', 'design', changeId);
@@ -62,7 +62,7 @@ await completeAgent('verification', '验证与验收', []);
 await completeAgent('review', '主 Agent 审查', []);
 // doc 节点不派任务：经 feature preview / apply 确认后落库并推进。
 expectOk('feature preview', 'feature', 'preview', '--page', 'orders/export', '--content', '# 订单导出\n\n支持按条件导出订单。\n');
-const appliedFeature = expectOk('feature apply', 'feature', 'apply', '--yes');
+const appliedFeature = expectOk('feature apply', 'feature', 'apply');
 console.log(`feature apply => ${JSON.stringify(appliedFeature.json)}`);
 await completeAgent('delivery', '交付收尾', []);
 
@@ -113,7 +113,7 @@ if (pageId) {
     if (approval) expectOk(`page confirm ${approval}`, 'confirm', approval, '--note', '已确认', '--change', pageId);
   }
   expectOk('page feature preview', 'feature', 'preview', '--page', 'orders/list', '--content', '# 订单列表页\n\n展示与筛选。\n', '--change', pageId);
-  expectOk('page feature apply', 'feature', 'apply', '--yes', '--change', pageId);
+  expectOk('page feature apply', 'feature', 'apply', '--change', pageId);
   expectOk('page confirm delivery', 'confirm', 'p6-delivery', '--note', '交付确认', '--change', pageId);
   const pageCheck = run('check', '--change', pageId);
   console.log(`\npage check exit=${pageCheck.status} flowStatus=${pageCheck.json?.flowStatus}`);

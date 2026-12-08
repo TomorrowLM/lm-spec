@@ -20,13 +20,16 @@ test('init 后 GitNexus 解析必须单独选择，并区分跳过、执行和�
     await writeFile(path.join(project, '.agents', 'skills', 'gitnexus', 'SKILL.md'), '# GitNexus\n');
     await writeFile(path.join(project, 'AGENTS.md'), '已有指令\n');
     if (process.platform === 'win32') {
-      await writeFile(path.join(fakebin, 'npx.cmd'), '@echo off\r\necho %* >> "%LM_TEST_NPX_LOG%"\r\nif "%LM_TEST_NPX_MODE%"=="download-fails" exit /b 7\r\nif "%LM_TEST_NPX_MODE%"=="analysis-fails" if "%3"=="analyze" exit /b 7\r\nif "%LM_TEST_NPX_MODE%"=="fts-missing" if "%3"=="analyze" echo FTS extension unavailable; full-text/BM25 search is disabled\r\nexit /b 0\r\n');
+      await writeFile(path.join(fakebin, 'npx.cmd'), '@echo off\r\nsetlocal enabledelayedexpansion\r\necho %*>> "%LM_TEST_NPX_LOG%"\r\necho STORAGE=!GITNEXUS_STORAGE_PATH!>> "%LM_TEST_NPX_LOG%"\r\nif "%LM_TEST_NPX_MODE%"=="download-fails" exit /b 7\r\nif "%LM_TEST_NPX_MODE%"=="analysis-fails" if "%3"=="analyze" exit /b 7\r\nif "%LM_TEST_NPX_MODE%"=="fts-missing" if "%3"=="analyze" echo FTS extension unavailable; full-text/BM25 search is disabled\r\nexit /b 0\r\n');
     } else {
-      await writeFile(path.join(fakebin, 'npx'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LM_TEST_NPX_LOG"\n[ "$LM_TEST_NPX_MODE" = download-fails ] && exit 7\n[ "$LM_TEST_NPX_MODE" = analysis-fails ] && [ "$3" = analyze ] && exit 7\n[ "$LM_TEST_NPX_MODE" = fts-missing ] && [ "$3" = analyze ] && echo "FTS extension unavailable; full-text/BM25 search is disabled"\nexit 0\n', { mode: 0o755 });
+      await writeFile(path.join(fakebin, 'npx'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LM_TEST_NPX_LOG"\nprintf "STORAGE=%s\\n" "$GITNEXUS_STORAGE_PATH" >> "$LM_TEST_NPX_LOG"\n[ "$LM_TEST_NPX_MODE" = download-fails ] && exit 7\n[ "$LM_TEST_NPX_MODE" = analysis-fails ] && [ "$3" = analyze ] && exit 7\n[ "$LM_TEST_NPX_MODE" = fts-missing ] && [ "$3" = analyze ] && echo "FTS extension unavailable; full-text/BM25 search is disabled"\nexit 0\n', { mode: 0o755 });
     }
-    const env = { ...process.env, PATH: `${fakebin}${path.delimiter}${process.env.PATH}`, LM_TEST_NPX_LOG: log,
+    const env = { ...process.env, APPDATA: path.join(root, 'appdata'), PATH: `${fakebin}${path.delimiter}${process.env.PATH}`, LM_TEST_NPX_LOG: log,
       LM_TEST_NPX_MODE: 'ok', LM_SPEC_SHARED_SKILLS: path.join(root, 'shared') };
-    const run = (args, custom = env) => spawnSync(process.execPath, [bin, 'init', '--cwd', project, '--skills', 'gitnexus', '--yes', ...args], { encoding: 'utf8', env: custom });
+    // 外层 shell 若已设该变量，会让"默认不注入"的断言失真，必须清掉。
+    delete env.GITNEXUS_STORAGE_PATH;
+    delete env.GITNEXUS_STORAGE_ROOT;
+    const run = (args, custom = env) => spawnSync(process.execPath, [bin, 'init', '--cwd', project, '--skills', 'gitnexus', ...args], { encoding: 'utf8', env: custom });
 
     const pending = run([]);
     assert.equal(pending.status, 0, pending.stderr);
@@ -40,9 +43,40 @@ test('init 后 GitNexus 解析必须单独选择，并区分跳过、执行和�
 
     const executed = run(['--gitnexus-index', 'yes']);
     assert.equal(executed.status, 0, executed.stderr);
-    assert.equal(JSON.parse(executed.stdout).gitnexus.status, 'succeeded');
+    const executedJson = JSON.parse(executed.stdout);
+    assert.equal(executedJson.gitnexus.status, 'succeeded');
     assert.match(await readFile(log, 'utf8'), /--no-install\s+gitnexus@1\.6\.12\s+analyze\s+--index-only/);
     assert.equal(await readFile(path.join(project, 'AGENTS.md'), 'utf8'), '已有指令\n');
+    // 默认沿用 GitNexus 原生位置：不注入 GITNEXUS_STORAGE_PATH，报告给出 <root>/.gitnexus。
+    assert.equal(path.resolve(executedJson.gitnexus.storagePath), path.resolve(project, '.gitnexus'));
+    const executedLog = await readFile(log, 'utf8');
+    const storages = executedLog.split(/\r?\n/).filter(line => line.startsWith('STORAGE=')).map(line => line.slice('STORAGE='.length).trim());
+    assert.ok(storages.length >= 2, '假 npx 应记录每次调用的存储路径变量');
+    for (const value of storages) assert.equal(value, '', '默认解析不应注入存储路径变量');
+
+    // 显式指定项目内相对路径时按指定位置注入。
+    await writeFile(log, '');
+    const custom = run(['--gitnexus-index', 'yes', '--gitnexus-storage', '.spec/.gitnexus']);
+    assert.equal(custom.status, 0, custom.stderr);
+    assert.equal(path.resolve(JSON.parse(custom.stdout).gitnexus.storagePath), path.resolve(project, '.spec', '.gitnexus'));
+    assert.match(await readFile(log, 'utf8'), /STORAGE=.*[/\\]\.spec[/\\]\.gitnexus/);
+
+    // 传原生默认名等同省略参数，不注入变量。
+    await writeFile(log, '');
+    const native = run(['--gitnexus-index', 'yes', '--gitnexus-storage', '.gitnexus']);
+    assert.equal(native.status, 0, native.stderr);
+    assert.equal(path.resolve(JSON.parse(native.stdout).gitnexus.storagePath), path.resolve(project, '.gitnexus'));
+    const nativeLog = await readFile(log, 'utf8');
+    for (const line of nativeLog.split(/\r?\n/).filter(item => item.startsWith('STORAGE='))) assert.equal(line.slice('STORAGE='.length).trim(), '');
+
+    // 超出工作区的索引目录直接失败，不启动解析。
+    const beforeEscaped = await readFile(log, 'utf8');
+    const escaped = run(['--gitnexus-index', 'yes', '--gitnexus-storage', '../outside']);
+    assert.notEqual(escaped.status, 0);
+    const escapedJson = JSON.parse(escaped.stdout);
+    assert.equal(escapedJson.gitnexus.status, 'failed');
+    assert.match(escapedJson.gitnexus.message, /索引目录无效/);
+    assert.equal(await readFile(log, 'utf8'), beforeEscaped, '路径无效时不应调用 gitnexus');
 
     const noSearch = run(['--gitnexus-index', 'yes'], { ...env, LM_TEST_NPX_MODE: 'fts-missing' });
     assert.equal(noSearch.status, 0, noSearch.stderr);
@@ -67,12 +101,12 @@ test('init 后 GitNexus 解析必须单独选择，并区分跳过、执行和�
 test('只有实际选择 GitNexus 才提供解析，缺失资源时不执行', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'lm-spec-gitnexus-selection-'));
   try {
-    const env = { ...process.env, LM_SPEC_SHARED_SKILLS: path.join(root, 'empty-skills') };
+    const env = { ...process.env, APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'empty-skills') };
     const noSelection = path.join(root, 'standard');
     const missing = path.join(root, 'missing');
     const flowProject = path.join(root, 'flow');
     for (const dir of [noSelection, missing, flowProject]) await mkdir(dir, { recursive: true });
-    const run = (dir, args) => spawnSync(process.execPath, [bin, 'init', '--cwd', dir, '--yes', ...args], { encoding: 'utf8', env });
+    const run = (dir, args) => spawnSync(process.execPath, [bin, 'init', '--cwd', dir, ...args], { encoding: 'utf8', env });
     const plain = run(noSelection, []);
     assert.equal(plain.status, 0, plain.stderr);
     assert.equal(JSON.parse(plain.stdout).gitnexus, undefined);

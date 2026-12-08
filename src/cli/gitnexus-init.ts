@@ -1,12 +1,16 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
+import { access } from 'node:fs/promises';
 import path from 'node:path';
 import type { InitPreview } from '../init/index.js';
-import { readYaml } from '../config/index.js';
+import { projectPath, readYaml } from '../config/index.js';
 import { collectFlowResources } from '../sync/index.js';
 import { probeResources } from '../resources/index.js';
 
 const GITNEXUS_VERSION = '1.6.12';
+
+/** GitNexus 原生默认索引目录名（写死常量，CLI 无 --storage-path，.gitnexusrc 也不含该键）。 */
+const NATIVE_STORAGE_DIR = '.gitnexus';
 
 export type Choice = 'yes' | 'no';
 export type GitNexusInitResult = {
@@ -16,12 +20,29 @@ export type GitNexusInitResult = {
   detail?: string;
   stage?: 'availability' | 'download' | 'analysis';
   warnings?: string[];
+  /** 本次解析实际使用的索引目录（绝对路径）。 */
+  storagePath?: string;
 };
 
 export function parseGitNexusChoice(value: string | boolean | undefined, flag: string): Choice | undefined {
   if (value === undefined) return undefined;
   if (value !== 'yes' && value !== 'no') throw new Error(`--${flag} 必须指定 yes 或 no`);
   return value;
+}
+
+/**
+ * 解析索引目录：不传则返回 undefined，表示沿用 GitNexus 原生默认 `<root>/.gitnexus`，
+ * 不给子进程注入变量。传值时必须是项目内的相对路径，避免把索引写到工作区之外。
+ * 默认走原生位置，是为了让 clone 后无论跑 init 还是裸 `gitnexus analyze` 都落在同一目录，
+ * 多人协作不需要额外约定；个人偏好显式传 --gitnexus-storage 即可。
+ */
+export async function resolveGitNexusStorage(root: string, relative: string | undefined): Promise<string | undefined> {
+  if (relative === undefined) return undefined;
+  const value = relative.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!value.trim()) throw new Error('--gitnexus-storage 不能为空；使用 GitNexus 原生默认请直接省略该参数');
+  const resolved = await projectPath(root, value);
+  // 与原生默认同路径时无需注入，交给 GitNexus 自己解析，少一处环境变量。
+  return path.resolve(resolved).toLowerCase() === path.resolve(root, NATIVE_STORAGE_DIR).toLowerCase() ? undefined : resolved;
 }
 
 async function ask(question: string): Promise<boolean> {
@@ -36,14 +57,21 @@ async function ask(question: string): Promise<boolean> {
   }
 }
 
-async function runGitNexus(root: string, allowDownload: boolean, commandArgs: string[]): Promise<{ exitCode: number; detail: string }> {
+async function runGitNexus(
+  root: string,
+  allowDownload: boolean,
+  commandArgs: string[],
+  storagePath?: string,
+): Promise<{ exitCode: number; detail: string }> {
   const args = [allowDownload ? '--yes' : '--no-install', `gitnexus@${GITNEXUS_VERSION}`, ...commandArgs];
   // Windows 下 npm 提供的是 cmd shim。命令与参数都是固定常量，工作区作为 cwd 单独传入。
   const windows = process.platform === 'win32';
   const command = windows ? (process.env.ComSpec || 'cmd.exe') : 'npx';
   const invocation = windows ? ['/d', '/s', '/c', `npx.cmd ${args.join(' ')}`] : args;
+  // 只给本次子进程注入存储路径，不污染调用方 shell，也不影响其它仓库。
+  const env = storagePath ? { ...process.env, GITNEXUS_STORAGE_PATH: storagePath } : process.env;
   return new Promise((resolve) => {
-    const child = spawn(command, invocation, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(command, invocation, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let detail = '';
     const add = (chunk: Buffer) => { detail = (detail + chunk.toString()).slice(-12000); };
     child.stdout.on('data', add);
@@ -54,12 +82,25 @@ async function runGitNexus(root: string, allowDownload: boolean, commandArgs: st
   });
 }
 
+/** 旧索引不会被新位置自动清理，存在时提示用户手动删除，避免误以为已迁移。 */
+async function staleLocalStorageWarning(root: string, storagePath: string): Promise<string | undefined> {
+  const legacy = path.join(root, NATIVE_STORAGE_DIR);
+  if (path.resolve(legacy).toLowerCase() === path.resolve(storagePath).toLowerCase()) return undefined;
+  try {
+    await access(legacy);
+  } catch {
+    return undefined;
+  }
+  return `项目根目录仍残留旧索引 ${legacy}；本次索引写入 ${storagePath}。注册表已指向新位置，gitnexus clean 只会删除新索引，旧目录请手动删除。`;
+}
+
 /** 只在已选资源可用时询问；--yes 仅确认 init，不授权项目解析或下载。 */
 export async function afterGitNexusInit(
   root: string,
   preview: InitPreview,
   choice: Choice | undefined,
   download: Choice | undefined,
+  storageRelative?: string,
 ): Promise<GitNexusInitResult | undefined> {
   let skills = preview.selection.skills.includes('gitnexus');
   let mcps = preview.selection.mcps.includes('gitnexus');
@@ -99,8 +140,17 @@ export async function afterGitNexusInit(
   }
   const accepted = choice === 'yes' || (!choice && await ask('初始化完成。是否使用 GitNexus 解析当前项目？会生成索引、可能更新 .git/info/exclude，GitNexus 还可能联网获取数据库扩展，默认否 [y/N]：'));
   if (!accepted) return { status: 'skipped', message: '已跳过 GitNexus 项目解析。' };
+  // 存储路径在校验完可用性之后再解析，避免未选择解析时因参数非法而报错。
+  let storagePath: string | undefined;
+  try {
+    storagePath = await resolveGitNexusStorage(root, storageRelative);
+  } catch (error) {
+    return { status: 'failed', stage: 'analysis', message: `初始化已完成，但索引目录无效：${(error as Error).message}` };
+  }
+  // 未注入变量时 GitNexus 落原生默认目录，报告里仍给出实际位置。
+  const effectiveStorage = storagePath ?? path.join(root, NATIVE_STORAGE_DIR);
   let allowDownload = download === 'yes';
-  const availability = await runGitNexus(root, false, ['--version']);
+  const availability = await runGitNexus(root, false, ['--version'], storagePath);
   if (availability.exitCode !== 0) {
     if (download === undefined && interactive) {
       process.stderr.write(`无法使用本机 GitNexus ${GITNEXUS_VERSION}：${availability.detail}\n`);
@@ -112,12 +162,14 @@ export async function afterGitNexusInit(
     if (acquisition.exitCode !== 0) return { status: 'failed', stage: 'download', exitCode: acquisition.exitCode, detail: acquisition.detail,
       message: '初始化已完成，但获取或启动 GitNexus 失败，请检查 npm、网络与错误信息。' };
   }
-  const outcome = await runGitNexus(root, false, ['analyze', '--index-only']);
+  const outcome = await runGitNexus(root, false, ['analyze', '--index-only'], storagePath);
   if (outcome.exitCode !== 0) {
-    return { status: 'failed', stage: 'analysis', exitCode: outcome.exitCode, detail: outcome.detail,
+    return { status: 'failed', stage: 'analysis', exitCode: outcome.exitCode, detail: outcome.detail, storagePath: effectiveStorage,
       message: '初始化已完成，但 GitNexus 项目解析失败；请检查项目和错误信息。' };
   }
   const warnings = /FTS extension unavailable|full-text\/BM25 search (?:is )?disabled/i.test(outcome.detail)
     ? ['GitNexus 全文 / BM25 搜索不可用：数据库 FTS 扩展未能加载，请检查解析详情或运行 gitnexus doctor。'] : [];
-  return { status: 'succeeded', message: 'GitNexus 项目解析完成。', ...(outcome.detail ? { detail: outcome.detail } : {}), ...(warnings.length ? { warnings } : {}) };
+  const stale = storagePath ? await staleLocalStorageWarning(root, storagePath) : undefined;
+  if (stale) warnings.push(stale);
+  return { status: 'succeeded', message: `GitNexus 项目解析完成，索引目录 ${effectiveStorage}。`, ...(outcome.detail ? { detail: outcome.detail } : {}), storagePath: effectiveStorage, ...(warnings.length ? { warnings } : {}) };
 }

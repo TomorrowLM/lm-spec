@@ -17,6 +17,7 @@ async function sandbox() {
   await mkdir(shared, { recursive: true });
   process.env.LM_SPEC_SHARED_SKILLS = shared;
   process.env.LM_SPEC_MCP_CONFIG = mcpConfig;
+  process.env.APPDATA = path.join(root, 'appdata');
   return { root, shared, mcpConfig };
 }
 
@@ -40,7 +41,7 @@ async function writeSkill(base, name, extra = {}) {
 }
 
 test('技能按项目与公共目录判定存在，MCP 按宿主配置的服务名判定', async () => {
-  const previous = { LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
+  const previous = { APPDATA: process.env.APPDATA, LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
   const { root, shared, mcpConfig } = await sandbox();
   try {
     const project = path.join(root, 'project');
@@ -64,7 +65,7 @@ test('技能按项目与公共目录判定存在，MCP 按宿主配置的服务�
 });
 
 test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，不登记到 user.yaml', async () => {
-  const previous = { LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
+  const previous = { APPDATA: process.env.APPDATA, LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
   const { root, shared, mcpConfig } = await sandbox();
   try {
     const project = path.join(root, 'project');
@@ -77,7 +78,7 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，不
     });
     const removedKeys = preview.removed.map(item => `${item.node}:${item.kind}:${item.name}`);
     assert.ok(removedKeys.includes('p1-discovery:mcp:figma'));
-    assert.ok(removedKeys.includes('p2-design:mcp:swagger'));
+    assert.ok(removedKeys.includes('p2-design:mcp:lm-swagger'));
     assert.ok(removedKeys.includes('p2-design:skill:api-contract'));
     assert.ok(!removedKeys.some(key => key.endsWith(':brainstorming') || key.endsWith(':yunxiao')), '已存在的资源不应被剔除');
     assert.ok(preview.actions.some(text => text.includes('api-contract') && text.includes('skill install')));
@@ -116,7 +117,7 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，不
 });
 
 test('项目已有流程副本时不覆盖，但缺失资源不登记且提示手工清理', async () => {
-  const previous = { LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
+  const previous = { APPDATA: process.env.APPDATA, LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
   const { root, shared, mcpConfig } = await sandbox();
   try {
     const project = path.join(root, 'project');
@@ -166,7 +167,7 @@ test('项目已有流程副本时不覆盖，但缺失资源不登记且提示�
 });
 
 test('全部资源可用时不生成流程副本，内置模板保持原样', async () => {
-  const previous = { LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
+  const previous = { APPDATA: process.env.APPDATA, LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
   const { root, shared, mcpConfig } = await sandbox();
   try {
     const project = path.join(root, 'project');
@@ -188,7 +189,7 @@ test('全部资源可用时不生成流程副本，内置模板保持原样', as
 });
 
 test('缺失技能可从本地来源安装到项目或公共目录，已存在文件不覆盖', async () => {
-  const previous = { LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
+  const previous = { APPDATA: process.env.APPDATA, LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
   const { root, shared, mcpConfig } = await sandbox();
   try {
     const project = path.join(root, 'project');

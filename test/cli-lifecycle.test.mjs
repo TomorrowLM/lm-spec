@@ -195,7 +195,7 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
       'output:', '  root: docs', '  features:', '    dir: features', '  changes:', '    dir: design',
       'agents:', '  default: copilot', '',
     ].join('\n'));
-    const synced = cli(root, 'sync', '--flow', 'front-end', '--yes');
+    const synced = cli(root, 'sync', '--flow', 'front-end');
     assert.equal(synced.status, 0, synced.text);
     const user = await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8');
     assert.match(user, /skills:\s*\n\s*- brainstorming/);

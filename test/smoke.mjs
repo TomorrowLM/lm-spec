@@ -9,13 +9,13 @@ const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-smoke-'));
 
 // 阶段一：从零初始化（预先放一个必须保留的 AGENTS.md）
 await writeFile(path.join(root, 'AGENTS.md'), '原有规则\n');
-run('init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'swagger');
-run('init', '--yes', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'swagger');
+run('init', '--preview', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'lm-swagger');
+run('init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'lm-swagger');
 console.log('AGENTS.md 保留:', await readFile(path.join(root, 'AGENTS.md'), 'utf8'));
 console.log('config.yaml:\n' + await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
 console.log('user.yaml:\n' + await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
-run('sync');
-run('sync', '--flow', 'front-end', '--yes');
+run('sync', '--preview');
+run('sync', '--flow', 'front-end');
 console.log('user.yaml after sync:\n' + await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
 run('sync', '--flow', 'not-enabled');
 

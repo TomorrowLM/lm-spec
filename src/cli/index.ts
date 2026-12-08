@@ -16,10 +16,11 @@ import { applyFeature, previewFeature, type FeaturePreview } from '../features/i
 import { listSharedSkills, probeResources, projectSkillsRoot, sharedSkillsRoot, type ResourceProbe } from '../resources/index.js';
 import { previewSkillInstall, applySkillInstall, type SkillInstallApplyResult, type SkillInstallPreview, type SkillInstallTarget } from '../resources/install.js';
 import { loadCatalog } from '../resources/catalog.js';
-import { loadAgents } from '../resources/agents.js';
+import { loadAgents, vscodeProfiles } from '../resources/agents.js';
 import { previewMcpConfig, applyMcpConfig, type McpAgent, type McpConfigPreview, type McpConfigApplyResult, type McpScope } from '../resources/mcp-config.js';
 import { afterGitNexusInit, parseGitNexusChoice } from './gitnexus-init.js';
 import { initWizard } from './init-wizard.js';
+import { applyClean, previewClean, type CleanPreview } from '../clean/index.js';
 
 function output(value: unknown): void { console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2)); }
 
@@ -164,24 +165,30 @@ async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
     featuresMode: flagValue(parsed.flags, 'features-mode') ?? 'module',
     docsRoot: flagValue(parsed.flags, 'docs-root') ?? 'docs',
     pageSourceRoot: flagValue(parsed.flags, 'page-source-root'),
+    copilotProfile: flagValue(parsed.flags, 'vscode-profile'),
     agentsMd: flagValue(parsed.flags, 'agents-md') ?? 'use-existing',
     templates: flagValue(parsed.flags, 'templates') ?? 'copy',
     skillInstall: flagValue(parsed.flags, 'skill-install') ?? 'project',
   };
-  const preview: InitPreview = await previewInit(root, selection);
-  if (!hasFlag(parsed.flags, 'yes')) {
-    output({ message: '以下为拟创建内容，已存在的文件不会被修改。resources 是资源存在性探测，removed 是将被剔除的声明，actions 是待补齐动作。加 --yes 确认执行；在交互终端运行 lm-spec init 可使用初始化向导。', ...preview });
+  let preview: InitPreview = await previewInit(root, selection);
+  if (selection.copilotProfile === undefined && preview.resources.mcps.length) {
+    const profiles = await vscodeProfiles(root);
+    if (profiles.length > 1) throw new Error('发现多个 VS Code profile，请通过 --vscode-profile 指定 default 或 profile 标识，再重新初始化');
+    if (profiles.length === 1) preview = await previewInit(root, { ...selection, copilotProfile: profiles[0].id });
+  }
+  if (hasFlag(parsed.flags, 'preview')) {
+    output({ message: '以下为拟创建内容，已存在的文件不会被修改。resources 是资源存在性探测，removed 是将被剔除的声明，actions 是待补齐动作。去掉 --preview 即执行初始化；在交互终端运行 lm-spec init 可使用初始化向导。', ...preview });
     return;
   }
   const result: InitApplyResult = await applyInit(root, preview);
-  const gitnexus = await afterGitNexusInit(root, preview, indexChoice, downloadChoice);
+  const gitnexus = await afterGitNexusInit(root, preview, indexChoice, downloadChoice, flagValue(parsed.flags, 'gitnexus-storage'));
   output({ message: '初始化完成', ...result, removed: preview.removed, actions: preview.actions, warnings: [...preview.warnings, ...(gitnexus?.warnings ?? [])], ...(gitnexus ? { gitnexus } : {}) });
   if (gitnexus?.status === 'failed') process.exitCode = 1;
 }
 
 async function commandSync(root: string, parsed: ParsedArgs): Promise<void> {
   const preview: SyncPreview = await previewSync(root, flagValue(parsed.flags, 'flow'));
-  if (!hasFlag(parsed.flags, 'yes')) { output({ message: '资源声明同步预览，仅更新 user.yaml 的 flowResources。加 --yes 应用。', ...preview }); return; }
+  if (hasFlag(parsed.flags, 'preview')) { output({ message: '资源声明同步预览，仅更新 user.yaml 的 flowResources。去掉 --preview 即执行同步。', ...preview }); return; }
   const result: SyncApplyResult = await applySync(root, preview);
   output({ message: '同步完成', ...result });
 }
@@ -190,11 +197,11 @@ async function commandSkillInstall(root: string, parsed: ParsedArgs): Promise<vo
   const name = requirePosition(parsed, 0, 'skill install', '<技能名称>');
   const target = (flagValue(parsed.flags, 'to') ?? 'project') as SkillInstallTarget;
   const preview: SkillInstallPreview = await previewSkillInstall(root, name, target, flagValue(parsed.flags, 'from'));
-  if (!hasFlag(parsed.flags, 'yes')) {
+  if (hasFlag(parsed.flags, 'preview')) {
     // 预览只列路径与字节数；技能全文留在 preview 里供 apply 校验，不打印到终端。
     const { files, ...rest } = preview;
     output({
-      message: `技能安装预览，目标目录 ${preview.targetDir}；已存在的同名文件不覆盖。加 --yes 确认执行。`,
+      message: `技能安装预览，目标目录 ${preview.targetDir}；已存在的同名文件不覆盖。去掉 --preview 即执行安装。`,
       ...rest,
       files: files.map(file => ({ path: file.path, bytes: Buffer.byteLength(file.content, 'utf8') })),
     });
@@ -253,11 +260,11 @@ async function commandMcpConfig(root: string, parsed: ParsedArgs): Promise<void>
   const agent = (flagValue(parsed.flags, 'agent') ?? 'copilot') as McpAgent;
   const scope = (flagValue(parsed.flags, 'scope') ?? 'project') as McpScope;
   const preview: McpConfigPreview = await previewMcpConfig(root, name, agent, scope, flagValue(parsed.flags, 'profile'));
-  if (!hasFlag(parsed.flags, 'yes')) {
+  if (hasFlag(parsed.flags, 'preview')) {
     output({
       message: preview.content === null
         ? `无法自动写入，请按 manual 说明处理。`
-        : `拟写入 ${preview.target.display}（agent=${agent}，scope=${scope}）。加 --yes 确认执行。`,
+        : `拟写入 ${preview.target.display}（agent=${agent}，scope=${scope}）。去掉 --preview 即执行写入。`,
       ...preview,
     });
     return;
@@ -268,6 +275,14 @@ async function commandMcpConfig(root: string, parsed: ParsedArgs): Promise<void>
   }
   const result: McpConfigApplyResult = await applyMcpConfig(root, preview);
   output({ message: 'MCP 配置已写入', ...result, warnings: preview.warnings, next: `重新执行 lm-spec init 让流程保留该声明，或用 lm-spec doctor 复核` });
+}
+
+/** 启动随 lm-spec 分发的内置 MCP 服务；当前只有 swagger。 */
+async function commandMcpServe(_root: string, parsed: ParsedArgs): Promise<void> {
+  const service = parsed.positional[0];
+  if (service !== 'swagger') throw new Error('mcp serve 需要 swagger；其他 MCP 仍在各自宿主或远程服务中运行');
+  const { startSwaggerMcp } = await import('../mcp/lm-swagger/index.js');
+  await startSwaggerMcp();
 }
 
 /** 查看宿主清单：各 agent 把 MCP 配在哪、用什么格式。mcp config 与探测都读这份文件。 */
@@ -326,7 +341,9 @@ async function commandDoctor(root: string): Promise<void> {
       }
     }
   }
-  const resources: ResourceProbe = await probeResources(root, [...declaredSkills], [...declaredMcps]);
+  const initialization = context.user.initialization as PlainObject | undefined;
+  const copilotProfile = typeof initialization?.copilotProfile === 'string' ? initialization.copilotProfile : undefined;
+  const resources: ResourceProbe = await probeResources(root, [...declaredSkills], [...declaredMcps], { copilotProfile });
   const missingSkills = new Set(resources.skills.filter(item => item.missing).map(item => item.name));
   const missingMcps = new Set(resources.mcps.filter(item => item.missing).map(item => item.name));
   const reported = new Set<string>();
@@ -679,7 +696,7 @@ async function commandFeature(root: string, parsed: ParsedArgs): Promise<void> {
     return;
   }
   const preview = JSON.parse(await readFile(stateFile, 'utf8')) as FeaturePreview;
-  const applied = await applyFeature(root, preview, hasFlag(parsed.flags, 'yes'));
+  const applied = await applyFeature(root, preview, true);
   // 功能说明已落库：把当前需求的 doc 节点推进为 reviewed，否则流程无法走到交付。
   const advanced: string[] = [];
   let advanceNote: string | undefined;
@@ -793,6 +810,27 @@ async function commandCheck(root: string, parsed: ParsedArgs): Promise<void> {
   if (!passed) process.exitCode = 1;
 }
 
+/**
+ * 清除 lm-spec init 生成的文件和内容：项目 .spec、AGENTS.md 标记段、项目外公共技能。
+ * 默认只预览，加 --yes 才执行；删 .spec 时若含 .gitnexus 索引一并注销 GitNexus 注册表。
+ */
+/** 预览展示用：去掉 baseline/content，避免把整篇 AGENTS.md 原文打印到终端。 */
+function describeCleanPreview(preview: CleanPreview): Omit<CleanPreview, 'agentsMd'> & { agentsMd: { path: string; action: string; note: string } } {
+  const { agentsMd, ...rest } = preview;
+  return { ...rest, agentsMd: { path: agentsMd.path, action: agentsMd.action, note: agentsMd.note } };
+}
+
+async function commandClean(root: string, parsed: ParsedArgs): Promise<void> {
+  const preview: CleanPreview = await previewClean(root, { keepShared: hasFlag(parsed.flags, 'keep-shared') });
+  if (preview.empty) { output({ message: '没有可清除内容', plan: describeCleanPreview(preview) }); return; }
+  if (hasFlag(parsed.flags, 'preview')) { output({ message: '以下为拟清除内容，去掉 --preview 即执行删除。公共技能位于用户目录，删除会影响本机所有 lm-spec 项目。', plan: describeCleanPreview(preview) }); return; }
+  const result = await applyClean(root, preview);
+  output({ message: '清理完成', ...result });
+}
+
+/**
+ * 归档：计算归档目标路径并展示计划，首版不自动移动文件。
+ */
 async function commandArchive(root: string, parsed: ParsedArgs): Promise<void> {
   const context = await resolveChange(root, parsed, 'archive', 0);
   const archive = context.config.output.archive;
@@ -845,9 +883,11 @@ const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<voi
   agents: commandAgents,
   mcp: async (root: string, parsed: ParsedArgs) => {
     const sub = parsed.positional.shift();
-    if (sub !== 'config') throw new Error('mcp 需要 config');
-    await commandMcpConfig(root, parsed);
+    if (sub === 'config') { await commandMcpConfig(root, parsed); return; }
+    if (sub === 'serve') { await commandMcpServe(root, parsed); return; }
+    throw new Error('mcp 需要 config|serve');
   },
+  clean: commandClean,
   start: commandStart,
   status: async (root, parsed) => renderStatus(root, await resolveChange(root, parsed, 'status')),
   next: commandNext,
@@ -866,28 +906,43 @@ const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<voi
 
 const COMMAND_USAGE: Record<string, string[]> = {
   init: [
-    'lm-spec init              交互终端中启动初始化向导；非交互默认输出预览',
+    'lm-spec init              交互终端中启动初始化向导；非交互默认直接初始化',
     'lm-spec init --flows a,b --default-flow a --features-mode page|module --docs-root docs',
     '             [--page-source-root src/pages] [--skills x,y] [--mcps a,b]',
     '             [--skill-install project|shared|skip]',
-    '             [--agents-md use-existing|create|skip] [--templates copy|skip] [--yes]',
-    '             [--gitnexus-index yes|no] [--gitnexus-download yes|no] [--interactive]',
+    '             [--vscode-profile default|<profile-id>]',
+    '             [--agents-md use-existing|inject|create|skip] [--templates copy|skip] [--preview]',
+    '             [--gitnexus-index yes|no] [--gitnexus-download yes|no] [--gitnexus-storage <项目内相对路径>] [--interactive]',
     '',
-    '先展示拟创建内容；加 --yes 才写入。已存在的文件一律保留。',
+    '默认直接写入；加 --preview 只展示拟创建内容而不落盘。已存在的文件一律保留。',
+    '--vscode-profile 指定 VS Code 默认配置或 profile ID，用于限定 MCP 检测范围。',
     '技能与 MCP 逐项探测真实存在性：resources 是查过的位置，removed 是将被剔除的声明，actions 是待补齐动作。',
     '缺失的技能与 MCP 一律从项目流程副本剔除。--skill-install 指定缺失技能补装到哪里：project 装到项目 .agents/skills（默认），shared 装到公共 ~/.agents/skills，skip 不补装；补装用 lm-spec skill install。',
-    '选择 GitNexus 后，初始化完成时单独询问是否解析；非交互使用 --gitnexus-index yes|no，--yes 不自动同意解析。',
+    '选择 GitNexus 后，初始化完成时单独询问是否解析；非交互使用 --gitnexus-index yes|no，默认不解析。',
     '默认只用本地已有版本；允许 npm 下载需另选 --gitnexus-download yes。解析使用 gitnexus@1.6.12 analyze --index-only。',
+    '索引目录默认沿用 GitNexus 原生位置 <项目根>/.gitnexus，不额外注入变量；这样 clone 后无论跑 init 还是直接 gitnexus analyze 都落在同一目录，多人协作无需约定。',
+    '--gitnexus-storage <项目内相对路径> 可把索引改到别处（如 .spec/.gitnexus）；实现是给解析子进程注入 GITNEXUS_STORAGE_PATH，analyze 会把该路径写回全局注册表，之后 CLI 与 MCP 无需再设变量即可定位。',
+    '改过位置后项目根若残留旧 .gitnexus，init 只提示手动删除，不自动迁移；注册表在用户主目录，换机器需重新 init。',
     'GitNexus 项目解析期间可能自行联网获取数据库扩展，与 npm 下载选项分开。',
   ],
   doctor: ['lm-spec doctor', '', '检查配置、功能说明模式、流程声明的技能与 MCP 是否真实存在（L06 error）、user.yaml 是否漏登记（L06 warn）与两个适配器的能力声明；resources 列出实际查过的位置。'],
-  sync: ['lm-spec sync [--flow <name>] [--yes]', '', '把流程 YAML 中的技能与 MCP 声明同步到 user.yaml，不改写流程文件。'],
+  clean: [
+    'lm-spec clean [--preview] [--keep-shared]',
+    '',
+    '清除 lm-spec init 生成的文件和内容：项目 .spec 目录、AGENTS.md 的 lm-spec 标记段、项目外公共技能 ~/.agents/skills/lm-spec。',
+    '默认直接删除，加 --preview 只预览拟删除与拟修改项；已不存在的内容自动跳过（幂等）。',
+    '删 .spec 时若其中含 .gitnexus 索引，一并从 GitNexus 全局注册表 ~/.gitnexus/registry.json 注销本仓库，避免悬空条目。',
+    'AGENTS.md 只移除 lm-spec 标记段并保留用户内容；仅当整文件等于 init 模板时才删除文件；标记不完整时拒绝并提示手工修复。',
+    '--keep-shared 保留项目外公共技能（位于用户目录，删除会影响本机所有 lm-spec 项目）。',
+    '不处理 docs/、.git/info/exclude 与项目根 .gitnexus；如需清理 GitNexus 索引本体请用 gitnexus clean。',
+  ],
+  sync: ['lm-spec sync [--flow <name>] [--preview]', '', '把流程 YAML 中的技能与 MCP 声明同步到 user.yaml，不改写流程文件。默认直接写入，--preview 只预览。'],
   skill: [
-    'lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--yes]',
+    'lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--preview]',
     'lm-spec skill list',
     '',
     '从本地技能库或来源仓库获取技能并安装到项目或公共目录；已存在的同名文件不覆盖。',
-    '先展示预览与 targetDir；加 --yes 才写入。--to 默认 project，shared 写入工作区之外的用户级公共目录。',
+    '默认直接写入，--preview 只展示预览与 targetDir。--to 默认 project，shared 写入工作区之外的用户级公共目录。',
     '来源按资源清单确定（见 lm-spec catalog），清单给出技能在来源中的精确路径，嵌套技能也能取到。',
     'skill list 列出项目与公共目录下含 SKILL.md 的技能。',
   ],
@@ -900,13 +955,15 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'MCP 记录来源性质与配置写法；lm-spec mcp config 可据此写入宿主配置，不保存凭据。',
   ],
   mcp: [
-    'lm-spec mcp config <name> --agent <id> [--scope project|shared] [--profile <name>] [--yes]',
+    'lm-spec mcp config <name> --agent <id> [--scope project|shared] [--profile <name>] [--preview]',
+    'lm-spec mcp serve swagger',
     '',
     '把缺失的 MCP 写入指定宿主配置。--agent 决定写哪个客户端，--scope 决定项目级还是用户级。',
     '默认 --agent copilot --scope project。可用 --agent 与各宿主配置位置由宿主清单决定，见 lm-spec agents。',
     '清单里没有项目级位置的宿主（如 codex、dsh）需改用 --scope shared；dsh 用 --profile 指定 profile。',
-    '先预览拟写入内容，加 --yes 才写入；已配置的服务不重复写入，原文件其余内容保留。',
+    '默认直接写入，--preview 只预览拟写入内容；已配置的服务不重复写入，原文件其余内容保留。',
     '只写配置，不下载或启动服务本体。需要凭据、由外部工具接入或来源待核实的服务只给人工指引。',
+    'serve 启动随 lm-spec 分发的内置服务；swagger 通过 stdio 提供 get_swagger_mcp 工具。',
   ],
   agents: [
     'lm-spec agents            列出全部执行宿主及其 MCP 配置位置',
@@ -941,7 +998,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
   feature: [
     'lm-spec feature preview --module <m> [--feature <f>] --content "..." | --file <f>',
     'lm-spec feature preview --page <pagePath> --content "..."',
-    'lm-spec feature apply --yes',
+    'lm-spec feature apply',
   ],
   check: ['lm-spec check [--report md|json]', '', '存在 error 级发现时退出码非 0。'],
   archive: ['lm-spec archive', '', '输出归档目标路径与计划，首版不自动移动文件。'],

@@ -33,7 +33,7 @@
 - 不做节点插件的安装、卸载与运行中热卸载；首版节点类型内置。技能可按需补装到项目或公共目录（`skill install`）；MCP 可按用户指定的宿主与位置写入配置（`mcp config`），但不下载或启动服务本体。
 - 不提供新增场景模板或节点依赖的命令；用户编辑流程 YAML 后，可主动将资源声明同步到 `user.yaml`。
 - 不做 DSH 可视化拓扑界面；首版只通过 CLI 管理 DSH 任务。
-- 不下载也不启动 MCP 服务本体；配置只在用户显式执行 `mcp config --yes` 时写入指定宿主，探测与 `init` 本身不改任何宿主配置。
+- 不下载也不启动 MCP 服务本体；配置只在用户执行 `mcp config`（默认即写入，`--preview` 只看预览）时写入指定宿主，探测与 `init` 本身不改任何宿主配置。
 - 不强制接管 Git Hooks 与 CI；`check` 先作为可手动/可选接入的门禁命令。
 - 不依赖 DSH `goal/changed` 或 `workflow/phase` 事件判定节点完成；首版以「结果回写 + 主 Agent 审查」为准。
 
@@ -89,7 +89,7 @@ flowchart TB
     Init -->|核对服务名，缺失则剔除声明| MCP["MCP 资源<br/>宿主配置中的服务名"]
     Hosts["宿主清单 agents.yaml<br/>各宿主 MCP 位置与写法"] -->|决定查哪些位置| MCP
     Hosts -->|决定写哪个文件| MCPWrite["mcp config<br/>预览确认后写入宿主配置"]
-    Init -->|用户确认处理方式| AgentsFile["AGENTS.md<br/>沿用已有、生成或暂不生成"]
+    Init -->|用户确认处理方式| AgentsFile["AGENTS.md<br/>沿用已有、注入、生成或暂不生成"]
     Init -->|建立缺失配置| Config["项目配置<br/>路径、流程选择与可选覆盖"]
     Runner -->|读取| Config
     Runner -->|选用流程等资源| Builtins
@@ -185,13 +185,30 @@ flowchart TB
 1. 检查已有 `AGENTS.md`、项目配置、技能与模板，展示可用的内置默认模板。
 2. 用户先选择内置模板（例如 `front-end`），再从模板建议的流程、技能、文档模板及已配置 MCP 中选择要接入的资源。
 3. 汇总「流程声明 + 用户选择」的技能与 MCP，逐项探测真实存在性；预览输出 `resources`（查过哪些位置）、`removed`（将被剔除的声明）和 `actions`（需要用户做什么）。缺失资源不进入项目流程副本。
-4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并决定 `AGENTS.md` 的处理方式，已有文件沿用，不存在时可选择生成或暂不生成。
+4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并决定 `AGENTS.md` 的处理方式。处理方式包含沿用已有文件、注入 lm-spec 流程指引、不存在时创建或暂不生成。init 总会把公共技能 `lm-spec` 写入公共技能目录（已存在不覆盖，与 AGENTS.md 处理方式解耦）；仅选择注入时，才在 `AGENTS.md` 前后标记之间追加流程指引，标记内不覆盖用户内容，重复注入不重复追加，已存在文件通过预览合并确认后才改写。
 5. 展示拟生成内容、目标路径和沿用的已有文件，等待用户确认；确认后按选择接入资源、建立缺失配置，并将已应用选择记录到 `.spec/user.yaml`。
 6. 建立所需的缺失文档目录，探测可用执行宿主（VS Code CLI、`dsh`），并报告初始化结果和未接入项。
 
-如果已选择并可用的资源包含 GitNexus 技能或 MCP，初始化完成后单独选择是否解析项目。交互终端会询问；非交互调用使用 `--gitnexus-index yes|no`，未选择时返回待处理状态。`init --yes` 只确认初始化，不代表同意解析。所选 GitNexus 资源缺失时，先按提示补齐，再重新选择。
+如果已选择并可用的资源包含 GitNexus 技能或 MCP，初始化完成后单独选择是否解析项目。交互终端会询问；非交互调用使用 `--gitnexus-index yes|no`，未选择时返回待处理状态。`init` 默认执行初始化，但 `--gitnexus-index` 未显式传 `yes` 时不会解析。所选 GitNexus 资源缺失时，先按提示补齐，再重新选择。
 
-选择解析后先检查固定版本 `gitnexus@1.6.12` 是否可用；需要下载时单独询问，非交互调用使用 `--gitnexus-download yes|no`。解析命令为 `npx gitnexus@1.6.12 analyze --index-only`，在项目根目录执行；生成项目 `.gitnexus/` 索引、登记仓库，并可能更新 `.git/info/exclude`。本机核实的 1.6.12 版本不会通过该选项注入 `AGENTS.md`、`CLAUDE.md` 或技能文件。下载或解析失败分别报告，已完成的初始化文件保留。GitNexus 技能、MCP 配置与 CLI 程序是不同资源，技能或 MCP 可用不代表 CLI 程序已经缓存。禁止 npm 下载 CLI 包不等于整个解析过程离线：GitNexus 运行中可能尝试获取数据库扩展；扩展不可用时即使解析进程成功，也应查看输出中有关搜索能力的提示。
+选择解析后先检查固定版本 `gitnexus@1.6.12` 是否可用；需要下载时单独询问，非交互调用使用 `--gitnexus-download yes|no`。解析命令为 `npx gitnexus@1.6.12 analyze --index-only`，在项目根目录执行；登记仓库并可能更新 `.git/info/exclude`。本机核实的 1.6.12 版本不会通过该选项注入 `AGENTS.md`、`CLAUDE.md` 或技能文件。下载或解析失败分别报告，已完成的初始化文件保留。GitNexus 技能、MCP 配置与 CLI 程序是不同资源，技能或 MCP 可用不代表 CLI 程序已经缓存。禁止 npm 下载 CLI 包不等于整个解析过程离线：GitNexus 运行中可能尝试获取数据库扩展；扩展不可用时即使解析进程成功，也应查看输出中有关搜索能力的提示。
+
+**索引目录**：GitNexus 的默认目录名 `.gitnexus` 是写死常量，CLI 没有 `--storage-path` 参数，`.gitnexusrc` 也不含存储路径键；但它的 `resolveStoragePath` 会优先采纳 `GITNEXUS_STORAGE_PATH`，并在 `analyze` 结束时把解析到的路径写回全局注册表 `~/.gitnexus/registry.json`。
+
+默认不注入该变量，索引落在 GitNexus 原生位置 `<项目根>/.gitnexus`。这样 clone 后无论执行 `lm-spec init` 还是直接 `gitnexus analyze` 都指向同一目录，多人协作不需要"所有人都必须走 init"的隐性约定。`--gitnexus-storage <项目内相对路径>`（如 `.spec/.gitnexus`）才注入变量改到别处；路径必须落在工作区内，超出的输入直接报错而不静默改写；传 `.gitnexus` 等同省略该参数。
+
+指定自定义位置后，因为路径记在按仓库生效的注册表里，之后单独运行 `gitnexus analyze`、`status`、`clean` 以及 MCP 工具都会沿用同一目录，不需要再设环境变量；变量只影响本次子进程，不污染调用方 shell，也不波及其它仓库。代价是注册表位于用户主目录、不进 Git，换机器或重装后需重新 init；索引本体同样不进 Git（含本机绝对路径且体积大），每人 clone 后都要自建索引。项目根若残留旧 `.gitnexus`，init 只在 warnings 中提示手动删除，不自动迁移也不自动清理：`gitnexus clean` 只会删除注册表指向的索引。
+
+### 清除初始化产物
+
+`lm-spec clean` 撤销 `init` 生成的文件和内容，与 init 对称：默认直接删除，加 `--preview` 只输出预览；已不存在的内容自动跳过，可重复运行。范围按文件系统探测，不依赖额外记录，覆盖三类：
+
+- **项目 `.spec` 目录**：连同 `config.yaml`、`user.yaml`、`flows/`、`templates/` 整体递归删除。
+- **`AGENTS.md` 的 lm-spec 标记段**：标记配对时只移除 `<!-- lm-spec:begin/end -->` 之间内容并保留用户其余文字，移除后为空则删文件；文件逐字等于 init 模板时判定为纯 init 新建并整删；标记不完整或顺序异常时拒绝并提示手工修复，绝不猜删（与 init 的注入校验一致）。
+- **项目外公共技能 `~/.agents/skills/lm-spec`**：位于用户目录、影响本机所有 lm-spec 项目，默认删除并在预览显著提示；`--keep-shared` 可只清项目内、保留公共技能。
+
+删除 `.spec` 时若其中存在 `.gitnexus` 索引，clean 会先从 GitNexus 全局注册表 `~/.gitnexus/registry.json`（或 `GITNEXUS_HOME`）按仓库绝对路径注销本仓库条目，避免留下指向已删目录的悬空记录；其余仓库条目原样保留。clean 不处理 `docs/`（其中多为 `start`/`task` 之后的真实文档）、`.git/info/exclude` 与项目根 `.gitnexus`；如需清理 GitNexus 索引本体，使用 `gitnexus clean`。
+
 
 GitNexus 1.6.12 声明的 Node.js 版本要求为 `^22.18.0 || >=24.11.0`；项目能运行 lm-spec 不代表当前 Node.js 一定满足 GitNexus 的要求。资源清单中新生成的 GitNexus MCP 配置也固定使用 1.6.12，已有的宿主配置不会自动改写。
 
@@ -209,22 +226,24 @@ GitNexus 1.6.12 声明的 Node.js 版本要求为 `^22.18.0 || >=24.11.0`；项�
 
 MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CLI 代为写入宿主配置**：来源明确且不需要凭据才为 `true`（如 `npm` 类的 `gitnexus`）。`http` 记服务地址并说明是否需要凭据，`local-gateway` 由外部工具接入，`bundled` 随宿主分发，`unknown` 表示来源待核实，这几类为 `false`，只给人工指引。清单不保存凭据，也不固化随安装或版本漂移的本机网关地址与运行时路径。
 
-默认清单只收录流程可能声明的服务（当前为 `gitnexus`、`yunxiao`、`figma`、`swagger`），不抄录某台机器上恰好配了什么。由外部工具或宿主自身管理的服务（`local-gateway` / `bundled`，例如某个本机网关或宿主内置运行时）无法由 `lm-spec` 准备，需要时由项目写进 `.spec/catalog.yaml`；代码仍支持这两类并给出对应人工指引。
+默认清单只收录流程可能声明的服务（当前为 `gitnexus`、`yunxiao`、`figma`、`lm-swagger`），不抄录某台机器上恰好配了什么。由外部工具或宿主自身管理的服务（`local-gateway` / `bundled`，例如某个本机网关或宿主内置运行时）无法由 `lm-spec` 准备，需要时由项目写进 `.spec/catalog.yaml`；代码仍支持这两类并给出对应人工指引。
 
 缺失 MCP 可由 `lm-spec mcp config <名> --agent <id> --scope project|shared` 写入配置：`--agent` 决定写哪个客户端，可用 id 由宿主清单登记（默认 `copilot`、`codex`、`dsh`、`cursor`，见 §4.2 与 `lm-spec agents`）；`--scope` 决定项目级还是用户级，默认 `copilot` + `project`。内置四个宿主的机制并不相同，下表是清单当前登记的内容：
 
 | agent | project | shared | 写法 |
 | --- | --- | --- | --- |
-| `copilot` | `.vscode/mcp.json` | `%APPDATA%/Code/User/mcp.json` | 顶层 `servers` 键下新增服务 |
+| `copilot` | `.vscode/mcp.json` | `%APPDATA%/Code/User/mcp.json` 或所选 profile 的 `profiles/<id>/mcp.json` | 顶层 `servers` 键下新增服务 |
 | `codex` | 不支持 | `~/.codex/config.toml` | 追加 `[mcp_servers.<名>]` 段 |
 | `dsh` | 不支持 | `~/.dsh/profiles/<profile>/cordis.patch.yml` | 追加 `insert` 的 `@deepseek-ai/dsh-mcp-client` 插件实例 |
 | `cursor` | `.cursor/mcp.json` | `~/.cursor/mcp.json` | 顶层 `mcpServers` 键下新增服务 |
 
 `codex` 与 `dsh` 在清单中没有 `project` 位置，`--scope project` 直接报错并提示改用 `shared` 或换宿主。DSH 的 MCP 是 profile 内的插件实例而非独立服务表，用 `--profile` 指定 profile（默认取清单的 `defaultProfile`，即 `headless`）；`stdio` 服务写 `transport: stdio` 加 `command`/`args`，`http` 服务写 `transport: streamable-http` 加 `url`，与 DSH MCP 客户端文档一致。探测按清单的 `probeGlob` 扫描各 profile 的 `cordis.patch.yml`，按 `config.serverName` 判定是否已配置。`cursor` 的位置按通用 `mcpServers` 约定登记，未在本机实测。
 
-写入前先预览目标文件与拟写入内容，加 `--yes` 才落盘；已配置的服务不重复写入，原文件其余内容（含注释与格式）逐字保留，预览之后文件被改动则拒绝写入。需要凭据、由外部工具接入或来源待核实的服务只输出人工步骤，不生成配置。配置写好后重新 `init`，该声明即被保留。
+初始化需要配置 MCP 时，交互向导先让用户多选 Agent 工具（默认来自宿主清单），再为每个所选工具选择项目级或用户级位置；Copilot 的用户级配置在存在多个 profile 时单独选择 profile，DSH 用户级配置询问 profile。同一缺失 MCP 会按这些目标逐个生成预览并确认写入；没有选择 Agent 工具时跳过配置写入。检测范围仍覆盖项目与用户级配置；用户级 Copilot 目标对应的 profile 记录到 `user.yaml`，供 `doctor` 继续使用。非交互初始化遇到多个 profile 时，使用 `--vscode-profile default|<profile-id>` 指定目标。只有检测到服务名，并不代表已经连接或可以调用工具。需要凭据或来源待核实的 MCP 仍需按提示自行配置。
 
-`skill install` 的来源按顺序确定：给了 `--from` 就只读该本地目录（可指向单个技能目录或技能库根目录），全程不联网；未指定时先按清单 `path` 在 `LM_SPEC_SKILL_SOURCE_DIR` 指向的本地技能库中查找，再浅克隆清单登记的远程来源到系统临时目录取用，用完即删。克隆先试 `url`，不可达时回退 `sshUrl`（部分网络下 HTTPS 不通而 SSH 可用），两者都失败才报错并给出改用 `--from` 的提示。清单未收录该技能时，退回按名字在 `LM_SPEC_SKILL_SOURCE` 与默认来源 `TomorrowLM/lm-skill` 中查找；`bundledSkills` 中的技能直接说明由哪个应用提供，不尝试联网。安装只写目标技能目录，已存在的同名文件一律跳过，写入前先预览目标绝对路径、命中来源与文件清单，加 `--yes` 才落盘；`--to shared` 的目标在项目工作区之外，预览会明确提示。`lm-spec skill list` 列出两处目录下含 `SKILL.md` 的技能。
+默认直接落盘，加 `--preview` 只预览目标文件与拟写入内容；已配置的服务不重复写入，原文件其余内容（含注释与格式）逐字保留，预览之后文件被改动则拒绝写入。需要凭据、由外部工具接入或来源待核实的服务只输出人工步骤，不生成配置。配置写好后重新 `init`，该声明即被保留。
+
+`skill install` 的来源按顺序确定：给了 `--from` 就只读该本地目录（可指向单个技能目录或技能库根目录），全程不联网；未指定时先按清单 `path` 在 `LM_SPEC_SKILL_SOURCE_DIR` 指向的本地技能库中查找，再浅克隆清单登记的远程来源到系统临时目录取用，用完即删。克隆先试 `url`，不可达时回退 `sshUrl`（部分网络下 HTTPS 不通而 SSH 可用），两者都失败才报错并给出改用 `--from` 的提示。清单未收录该技能时，退回按名字在 `LM_SPEC_SKILL_SOURCE` 与默认来源 `TomorrowLM/lm-skill` 中查找；`bundledSkills` 中的技能直接说明由哪个应用提供，不尝试联网。安装只写目标技能目录，已存在的同名文件一律跳过，默认直接落盘，`--preview` 只预览目标绝对路径、命中来源与文件清单；`--to shared` 的目标在项目工作区之外，预览会明确提示。`lm-spec skill list` 列出两处目录下含 `SKILL.md` 的技能。
 
 探测位置可用环境变量覆盖，便于多机与测试隔离：`LM_SPEC_SHARED_SKILLS` 指定公共技能目录，`LM_SPEC_MCP_CONFIG` 追加一个 MCP 配置文件，`LM_SPEC_AGENTS` 指定另一份宿主清单。
 
@@ -352,7 +371,7 @@ initialization:
   docsRoot: docs
   flows: [standard, front-end]
   skills: [brainstorming]
-  mcps: [swagger]
+  mcps: [lm-swagger]
 
 features:
   mode: page # 用户确认的当前模式：page 或 module
@@ -362,7 +381,7 @@ flowResources:
     nodes:
       p2-design:
         skills: [api-contract]
-        mcp: [swagger]
+        mcp: [lm-swagger]
 ```
 
 例如：项目启用 `standard` 或 `front-end` 时，分别使用 [standard.yaml](./assets/flows/standard.yaml) 或 [front-end.yaml](./assets/flows/front-end.yaml) 作为内置模板；如果项目存在同名 `.spec/flows/*.yaml`，则选用项目版本。`init`、`sync` 与配置解析已实现：优先读项目 `.spec/flows/`，缺失时回退包内同名模板。
@@ -523,7 +542,7 @@ nodes:
 | `agent` | `executor`、`prerequisites`、`instructions`、`taskSplit`、`batches`、`forbidParallel`、`mergeChecks`、`sources`、`maxAttempts`、`onFail` | `submit` 回写结构化结论 | 结论合法且结果文件非空才 `completed` |
 | `approval` | `prompt`、`evidence`、`onReject` | `confirm` 或 `reject` | 人工决定，无自动通过路径 |
 | `check` | `commands`、`evidence` | `submit` 回写结论，命令由执行者在项目内运行 | 结论合法且证据文件非空；`evidence` 自动计入必需产出，CLI 不代为执行 `commands`，也不读取退出码 |
-| `doc` | `targets`、`source`、`confirmRequired` | `feature preview` 后由你确认 `feature apply --yes` | 确认后才写入功能说明；未确认不写入 |
+| `doc` | `targets`、`source`、`confirmRequired` | `feature preview` 后由你确认 `feature apply` | 确认后才写入功能说明；未确认不写入 |
 
 首版对 `check` 节点的处理是：与 `agent` 一样可以 `task add` / `dispatch` / `submit` / `review`，把 `commands` 写进简报并提示「按节点声明执行检查并把结果写入 evidence」，执行与退出码由执行者负责。节点声明的 `evidence` 会自动计入必需产出，缺失或为空时 `submit` 拒绝、`check` 报告。自动执行命令并据退出码判定尚未实现，不能把它当作已有能力。
 
@@ -555,7 +574,7 @@ nodes:
 | `taskSplit: fromPlan` | 未实现：需由主 Agent 按计划逐条 `task add` |
 | `forbidParallel` | 未实现：声明保留在 YAML 中，派发前不做资源冲突检查 |
 | `onFail` | 未实现：失败与阻塞一律交主 Agent 判断，不触发自动返工 |
-| `confirmRequired` / `targets` / `source` | 未实现自动校验：`doc` 节点的落库仍由 `feature preview` / `apply --yes` 的确认把关 |
+| `confirmRequired` / `targets` / `source` | 未实现自动校验：`doc` 节点的落库仍由 `feature preview` / `apply` 的确认把关 |
 
 未实现的字段仍可写在 YAML 中作为团队约定，但 CLI 不会据此阻断，不能视为已生效的门禁。
 
@@ -861,18 +880,20 @@ lm-spec init                                                  # 交互终端进�
 lm-spec init --flows a,b --default-flow a --features-mode page|module \
              --docs-root docs [--page-source-root src/pages] [--skills x,y] [--mcps a,b] \
              [--skill-install project|shared|skip] \
-             [--agents-md use-existing|create|skip] [--templates copy|skip] \
-             [--gitnexus-index yes|no] [--gitnexus-download yes|no] [--yes]  # 先预览，--yes 才写入；已有文件不覆盖
+             [--agents-md use-existing|inject|create|skip] [--templates copy|skip] \
+             [--gitnexus-index yes|no] [--gitnexus-download yes|no] \
+             [--gitnexus-storage <项目内相对路径>] [--preview]  # 默认直接写入，--preview 只预览；已有文件不覆盖；索引目录默认 GitNexus 原生 .gitnexus
+lm-spec clean [--preview] [--keep-shared]                      # 清除 init 生成的 .spec、AGENTS.md 标记段与公共技能；默认直接删除
 lm-spec doctor                                                # 配置、模式、资源存在性（L06）、适配器与宿主检查
-lm-spec sync [--flow <name>] [--yes]                           # 流程 YAML → user.yaml 的 flowResources
-lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--yes]  # 补装缺失技能，已有文件不覆盖
+lm-spec sync [--flow <name>] [--preview]                       # 流程 YAML → user.yaml 的 flowResources；默认直接写入
+lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--preview]  # 补装缺失技能，已有文件不覆盖
 lm-spec skill list                                            # 列出项目与公共目录下含 SKILL.md 的技能
 lm-spec catalog                                               # 列出技能与 MCP 的来源映射
 lm-spec catalog <name>                                        # 查看单个资源的来源与在来源中的路径
 lm-spec agents                                                # 列出执行宿主及其 MCP 配置位置与格式
 lm-spec agents <id>                                           # 查看单个宿主的路径模板与写法
-lm-spec mcp config <name> --agent <id> [--scope project|shared] [--profile <name>] [--yes]
-                                                              # 把缺失 MCP 写入指定宿主配置；先预览，--yes 才写入
+lm-spec mcp config <name> --agent <id> [--scope project|shared] [--profile <name>] [--preview]
+                                                              # 把缺失 MCP 写入指定宿主配置；默认直接写入，--preview 只预览
 lm-spec template [<name>] [--var k=v,..] [--json]              # 列出模板来源或取文档骨架（见 §5.5）
 lm-spec runtime                                              # 前台常驻运行进程；一般由命令按需拉起，空闲后自退
 lm-spec runtime stop                                         # 停止本工作区的运行进程；无进程时提示并正常退出
@@ -899,7 +920,7 @@ lm-spec resume <taskId> --note "..."                          # blocked 补齐�
 # 文档同步
 lm-spec feature preview --module <m> [--feature <f>] --content "..." | --file <f>
 lm-spec feature preview --page <pagePath> --content "..."
-lm-spec feature apply --yes
+lm-spec feature apply
 lm-spec archive                                              # 输出归档目标路径与计划，不自动移动文件
 ```
 

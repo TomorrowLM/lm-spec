@@ -287,12 +287,14 @@ test('需要凭据或来源不明的服务只给人工指引，不写配置', as
   const { root, project, hostFile } = await sandbox();
   try {
     await writeFile(hostFile, JSON.stringify({ servers: {} }));
-    for (const [name, pattern] of [['yunxiao', /凭据/], ['figma', /来源待核实/], ['never-listed', /未收录/]]) {
+    for (const [name, pattern] of [['yunxiao', /凭据/], ['never-listed', /未收录/]]) {
       const preview = await previewMcpConfig(project, name, 'copilot', 'project');
       assert.equal(preview.content, null, `${name} 不应生成可写内容`);
       assert.match(preview.manual ?? '', pattern);
       await assert.rejects(() => applyMcpConfig(project, preview), /凭据|无法|不支持|未收录/);
     }
+    const builtin = await previewMcpConfig(project, 'lm-swagger', 'copilot', 'project');
+    assert.ok(builtin.content, '内置 lm-swagger 应生成可写内容');
     assert.equal(await readFile(path.join(project, '.vscode', 'mcp.json'), 'utf8').catch(() => null), null, '被拒绝的预览不应创建文件');
   } finally {
     restore(previous);

@@ -23,7 +23,7 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
     const registry = path.join(root, 'agents.yaml');
     await writeFile(registry, 'version: 1\nagents: {}\n');
     const mcps = path.join(root, 'mcps.json');
-    await writeFile(mcps, JSON.stringify({ servers: { yunxiao: {}, swagger: {} } }));
+    await writeFile(mcps, JSON.stringify({ servers: { yunxiao: {}, 'lm-swagger': {}, swagger: {} } }));
     process.env.LM_SPEC_SHARED_SKILLS = shared;
     process.env.LM_SPEC_MCP_CONFIG = mcps;
     process.env.LM_SPEC_AGENTS = registry;
@@ -36,7 +36,7 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
     assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
     assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'], { skills: [], mcp: [] });
     assert.ok(preview.removed.some(item => item.name === 'api-contract' && /未选择/.test(item.reason)));
-    assert.ok(preview.removed.some(item => item.name === 'swagger' && /未选择/.test(item.reason)));
+    assert.ok(preview.removed.some(item => item.name === 'lm-swagger' && /未选择/.test(item.reason)));
     assert.ok(!preview.actions.some(item => item.includes('api-contract')), '未选择的资源不应提示补装');
     await applyInit(project, preview);
     const flow = parse(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
@@ -46,6 +46,18 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
     const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
     assert.deepEqual(user.initialization.skills, ['brainstorming']);
     assert.deepEqual(user.initialization.mcps, ['yunxiao']);
+
+    const swaggerProject = path.join(root, 'selected-swagger');
+    await mkdir(swaggerProject, { recursive: true });
+    const swaggerPreview = await previewInit(swaggerProject, {
+      ...selection,
+      selectedResources: { skills: ['brainstorming'], mcps: ['lm-swagger'] },
+    });
+    assert.deepEqual(swaggerPreview.flowResources['front-end'].nodes['p2-design'].mcp, ['lm-swagger']);
+    assert.ok(!swaggerPreview.removed.some(item => item.name === 'lm-swagger'));
+    await applyInit(swaggerProject, swaggerPreview);
+    const swaggerFlow = parse(await readFile(path.join(swaggerProject, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
+    assert.equal(swaggerFlow.nodes.find(node => node.id === 'p2-design').prerequisites.mcp[0].server, 'lm-swagger');
 
     const original = 'name: custom\nvariables: { skill: api-contract, server: swagger }\nnodes:\n  - id: a\n    type: agent\n    prerequisites:\n      skills: ["{flow.skill}"]\n      mcp: ["{flow.server}"]\n';
     const existingFlow = path.join(existing, '.spec', 'flows', 'custom.yaml');

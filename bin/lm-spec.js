@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const commands = ['init', 'doctor', 'sync', 'skill', 'catalog', 'agents', 'mcp', 'start', 'status', 'next', 'confirm', 'reject', 'task', 'dispatch', 'submit', 'review', 'rework', 'resume', 'feature', 'check', 'archive', 'template', 'runtime'];
+const commands = ['init', 'doctor', 'sync', 'skill', 'catalog', 'agents', 'mcp', 'clean', 'start', 'status', 'next', 'confirm', 'reject', 'task', 'dispatch', 'submit', 'review', 'rework', 'resume', 'feature', 'check', 'archive', 'template', 'runtime'];
 const args = process.argv.slice(2);
 let command;
 for (let index = 0; index < args.length; index++) {

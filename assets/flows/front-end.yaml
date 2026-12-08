@@ -62,7 +62,7 @@ nodes:
     prerequisites:
       skills: [api-contract, writing-doc, gitnexus]
       mcp:
-        - { server: swagger, tools: [get_swagger], required: false }
+        - { server: lm-swagger, tools: [get_swagger_mcp], required: false }
     sources:
       - { kind: api, required: true, record: [tool, source, result, fallbackReason] }
       - { kind: design, required: false, record: [nodeRef, referenceImage] }

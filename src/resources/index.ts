@@ -2,7 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
-import { displayPath, expandProbeGlob, expandTemplate, loadAgents } from './agents.js';
+import { assertVscodeProfile, displayPath, expandProbeGlob, expandTemplate, loadAgents, validProfileId } from './agents.js';
 import { parseJsonc } from './jsonc.js';
 
 type PlainObject = Record<string, unknown>;
@@ -74,27 +74,39 @@ export interface McpCandidate {
  * 不连接服务、不读取凭据，也不修改宿主配置。
  * 位置来自宿主清单 assets/agents.yaml，与 mcp config 的写入目标同源。
  */
-export async function mcpConfigCandidates(root: string, environment: NodeJS.ProcessEnv = process.env): Promise<McpCandidate[]> {
+export async function mcpConfigCandidates(root: string, environment: NodeJS.ProcessEnv = process.env, options: { copilotProfile?: string } = {}): Promise<McpCandidate[]> {
   const registry = await loadAgents(root, environment);
+  if (options.copilotProfile !== undefined) await assertVscodeProfile(root, options.copilotProfile, environment);
   const candidates: McpCandidate[] = [];
   const extra = environment.LM_SPEC_MCP_CONFIG;
-  if (extra) {
+  if (extra && options.copilotProfile === undefined) {
     const file = path.resolve(extra);
     candidates.push({ file, host: 'custom', display: extra, format: file.endsWith('.toml') ? 'toml' : file.endsWith('.yml') || file.endsWith('.yaml') ? 'dsh-patch' : 'json' });
   }
-  for (const fallback of registry.projectFallbacks) {
+  for (const fallback of options.copilotProfile === undefined ? registry.projectFallbacks : []) {
     const file = expandTemplate(fallback.path, root, environment);
     candidates.push({ file, host: 'project', display: displayPath(file, root, environment), format: fallback.format, container: fallback.container });
   }
   for (const definition of Object.values(registry.agents)) {
+    if (options.copilotProfile !== undefined && definition.id !== 'copilot') continue;
     if (definition.project) {
       const file = expandTemplate(definition.project, root, environment, definition.defaultProfile);
       candidates.push({ file, host: 'project', display: displayPath(file, root, environment), format: definition.format, container: definition.container, section: definition.tomlSection });
     }
     // 用户级位置带 profile 通配时展开扫描，覆盖全部 profile。
-    const glob = definition.probeGlob ?? definition.shared;
-    if (!glob) continue;
-    for (const found of await expandProbeGlob(glob, root, environment)) {
+    let locations: { file: string; label: string }[] = [];
+    if (options.copilotProfile !== undefined) {
+      const profile = options.copilotProfile;
+      if (profile !== 'default') validProfileId(profile);
+      const template = profile === 'default' ? definition.shared : definition.profilePath;
+      if (!template) throw new Error('宿主清单没有该 VS Code profile 配置位置');
+      const file = expandTemplate(template, root, environment, profile);
+      locations = [{ file, label: displayPath(file, root, environment) }];
+    } else {
+      const templates = [definition.shared && !definition.shared.includes('{profile}') ? definition.shared : undefined, definition.probeGlob ?? definition.shared].filter((item): item is string => Boolean(item));
+      for (const template of templates) locations.push(...await expandProbeGlob(template, root, environment));
+    }
+    for (const found of locations) {
       candidates.push({ file: found.file, host: definition.id, display: found.label, format: definition.format, container: definition.container, section: definition.tomlSection });
     }
   }
@@ -322,10 +334,10 @@ async function findSkill(root: string, name: string, searched: ResourceProbe['se
   return hits;
 }
 
-async function findMcp(root: string, name: string, searched: ResourceProbe['searched']): Promise<McpHit[]> {
+async function findMcp(root: string, name: string, searched: ResourceProbe['searched'], options: { copilotProfile?: string }): Promise<McpHit[]> {
   const hits: McpHit[] = [];
   const uncertain: string[] = [];
-  const candidates = await mcpConfigCandidates(root);
+  const candidates = await mcpConfigCandidates(root, process.env, options);
   for (const candidate of candidates) {
     if (!(await isFile(candidate.file))) {
       searched.push({ kind: 'mcp', location: candidate.display, exists: false });
@@ -361,7 +373,7 @@ async function findMcp(root: string, name: string, searched: ResourceProbe['sear
 }
 
 /** 探测给定技能与 MCP 是否真实存在；同名资源在多个位置命中时全部返回。 */
-export async function probeResources(root: string, skills: string[], mcps: string[]): Promise<ResourceProbe> {
+export async function probeResources(root: string, skills: string[], mcps: string[], options: { copilotProfile?: string } = {}): Promise<ResourceProbe> {
   const searched: ResourceProbe['searched'] = [];
   const skillResults = [];
   for (const name of [...new Set(skills)]) {
@@ -370,7 +382,7 @@ export async function probeResources(root: string, skills: string[], mcps: strin
   }
   const mcpResults = [];
   for (const name of [...new Set(mcps)]) {
-    const found = await findMcp(root, name, searched);
+    const found = await findMcp(root, name, searched, options);
     mcpResults.push({ name, found, missing: found.length === 0 });
   }
   return { skills: skillResults, mcps: mcpResults, searched };

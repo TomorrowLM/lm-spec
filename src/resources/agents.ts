@@ -24,6 +24,7 @@ export interface AgentDefinition {
   plugin?: string;
   /** 探测时扫描的位置模板，可含 * 匹配一层目录。 */
   probeGlob?: string;
+  profilePath?: string;
   note?: string;
 }
 
@@ -84,6 +85,8 @@ function parseRegistry(raw: string, file: string): AgentRegistry {
     if (format === 'toml' && !optionalText(item.tomlSection)) throw new Error(`宿主 ${id} 是 toml 格式，必须声明 tomlSection`);
     // 按 profile 分目录的宿主必须给出扫描模板，否则探测会把 {profile} 展开成空串，指向不存在的位置。
     const probeGlob = item.probeGlob === undefined ? undefined : pathTemplate(item.probeGlob, `宿主 ${id} 的 probeGlob`);
+    const profilePath = item.profilePath === undefined ? undefined : pathTemplate(item.profilePath, `宿主 ${id} 的 profilePath`);
+    if (profilePath && (!profilePath.includes('{profile}') || !probeGlob)) throw new Error(`宿主 ${id} 的 profilePath 必须包含 {profile} 且声明 probeGlob`);
     if (!probeGlob && [project, shared].some(template => template?.includes('{profile}'))) {
       throw new Error(`宿主 ${id} 的位置使用了 {{profile}}，必须声明 probeGlob 说明探测时扫描哪些 profile`);
     }
@@ -98,6 +101,7 @@ function parseRegistry(raw: string, file: string): AgentRegistry {
       ...(optionalText(item.defaultProfile) ? { defaultProfile: optionalText(item.defaultProfile)! } : {}),
       ...(optionalText(item.plugin) ? { plugin: optionalText(item.plugin)! } : {}),
       ...(probeGlob ? { probeGlob } : {}),
+      ...(profilePath ? { profilePath } : {}),
       ...(optionalText(item.note) ? { note: optionalText(item.note)! } : {}),
     };
   }
@@ -117,6 +121,32 @@ function parseRegistry(raw: string, file: string): AgentRegistry {
     });
   }
   return { version: 1, file, agents, projectFallbacks };
+}
+
+export function validProfileId(value: unknown): asserts value is string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value) || value === 'default') throw new Error('profile 标识无效');
+}
+
+export async function vscodeProfiles(root: string, environment: NodeJS.ProcessEnv = process.env): Promise<{ id: string; display: string }[]> {
+  const registry = await loadAgents(root, environment);
+  const definition = registry.agents.copilot;
+  if (!definition?.shared) return [];
+  const profiles = [{ id: 'default', display: `默认：${displayPath(expandTemplate(definition.shared, root, environment), root, environment)}` }];
+  if (!definition.profilePath || !definition.probeGlob) return profiles;
+  const matches = await expandProbeGlob(definition.probeGlob, root, environment);
+  for (const match of matches) {
+    const id = path.basename(path.dirname(match.file));
+    try { validProfileId(id); } catch { continue; }
+    profiles.push({ id, display: `${id}：${match.label}` });
+  }
+  return profiles;
+}
+
+export async function assertVscodeProfile(root: string, profile: string, environment: NodeJS.ProcessEnv = process.env): Promise<void> {
+  if (profile !== 'default') validProfileId(profile);
+  if (!(await vscodeProfiles(root, environment)).some(item => item.id === profile)) {
+    throw new Error(`VS Code profile ${profile} 不存在，请选择实际存在的 profile`);
+  }
 }
 
 /**

@@ -11,13 +11,32 @@ export interface ResourceSetupUi {
   log(message: string): void;
 }
 
+/** 向导预先确认的 MCP 配置目标；一条 MCP 可同时写到多个 Agent 工具。 */
+export interface AgentTarget {
+  agent: string;
+  scope: McpScope;
+  profile?: string;
+}
+
+/** 一条多 Agent MCP 配置预览及其应用结果。 */
+export interface AgentResourcePlanEntry {
+  target: { agent: string; scope: McpScope };
+  preview: Awaited<ReturnType<typeof previewMcpConfig>>;
+  result: Awaited<ReturnType<typeof applyMcpConfig>> | null;
+}
+
+/** 批量配置计划：预览阶段不写文件；apply 才逐个写目标配置。 */
+export interface AgentResourcePlan {
+  entries: AgentResourcePlanEntry[];
+}
+
 export async function setupInitResources(
   root: string,
-  selection: { skills: string[]; mcps: string[] },
+  selection: { skills: string[]; mcps: string[]; copilotProfile?: string; agentTargets?: AgentTarget[] },
   ui: ResourceSetupUi,
 ): Promise<void> {
   const catalog = await loadCatalog(root);
-  const resources = await probeResources(root, selection.skills, selection.mcps);
+  const resources = await probeResources(root, selection.skills, selection.mcps, { copilotProfile: selection.copilotProfile });
   for (const skill of resources.skills) {
     if (!skill.missing) {
       ui.log(`技能 ${skill.name} 已存在：${skill.found.map(hit => hit.display).join('、')}`);
@@ -49,14 +68,46 @@ export async function setupInitResources(
   }
 
   const registry = await loadAgents(root);
+  const credentialKey = new RegExp('token|secret|pass' + 'word|api.?key|authorization|headers|env', 'i');
+  const safeEntry = (entry: Awaited<ReturnType<typeof previewMcpConfig>>['entry']): string =>
+    JSON.stringify(entry, (key, value) => credentialKey.test(key) ? '[已隐藏]' : value);
+  const configureWithTargets = async (name: string, targets: AgentTarget[]): Promise<void> => {
+    const plan = await previewAgentResources(root, [name], targets);
+    for (const item of plan.entries) {
+      const preview = item.preview;
+      if (preview.alreadyConfigured) {
+        ui.log(`MCP ${name} 已在 ${preview.target.display} 中配置，无需重复写入。`);
+        continue;
+      }
+      if (!preview.content || !preview.entry) {
+        ui.log(preview.manual ?? `MCP ${name} 需要人工配置。`);
+        continue;
+      }
+      // 展示拟加入的服务条目；认证相关字段不回显。
+      ui.log(`MCP 配置预览：${preview.target.display}；服务 ${name}；内容 ${safeEntry(preview.entry)}`);
+      for (const warning of preview.warnings) ui.log(warning);
+      if (await ui.confirm(`确认写入 ${preview.target.display}？`)) {
+        try {
+          const result = await applyMcpConfig(root, preview);
+          ui.log(`MCP ${name} 已写入 ${result.file}；服务是否可连接需在该 Agent 中验证。`);
+        } catch (error) { ui.log(`配置 MCP ${name} 失败：${(error as Error).message}。请检查目标后重试。`); }
+      } else ui.log(`已取消写入 ${preview.target.display}。`);
+    }
+  };
   for (const mcp of resources.mcps) {
     const entry = catalog.mcps[mcp.name];
-    if (!mcp.missing) ui.log(`MCP ${mcp.name} 在以下配置中存在：${mcp.found.map(hit => hit.display).join('、')}；仅检查服务名，未验证连接。`);
-    else ui.log(`MCP ${mcp.name} 未在项目或公共配置中找到。`);
-    if (!entry || !entry.installable || entry.requiresAuth) {
-      if (mcp.missing) ui.log(mcpGuidance(catalog, mcp.name));
+    if (selection.agentTargets) {
+      if (mcp.found.length) ui.log(`MCP ${mcp.name} 在以下配置中存在：${mcp.found.map(hit => hit.display).join('、')}；仅检查服务名，未验证连接。`);
+      else ui.log(`MCP ${mcp.name} 未在项目或公共配置中找到。`);
+      await configureWithTargets(mcp.name, selection.agentTargets);
       continue;
     }
+    if (selection.copilotProfile !== undefined && mcp.found.length) {
+      ui.log(`MCP ${mcp.name} 在以下配置中存在：${mcp.found.map(hit => hit.display).join('、')}；仅检查服务名，未验证连接。`);
+      continue;
+    }
+    ui.log(`MCP ${mcp.name} 未在项目或公共配置中找到。`);
+    if (!entry || !entry.installable || entry.requiresAuth) { ui.log(mcpGuidance(catalog, mcp.name)); continue; }
     const action = await ui.choose(`是否为指定 Agent 配置 MCP ${mcp.name}？`, [
       { value: 'skip', label: '暂不配置' },
       { value: 'configure', label: '选择 Agent 与配置位置' },
@@ -75,16 +126,16 @@ export async function setupInitResources(
     const scope = await ui.choose(`选择 ${definition.display} 的配置位置`, scopes);
     if (scope !== 'project' && scope !== 'shared') throw new Error(`未知 MCP 配置位置：${scope}`);
     const template = scope === 'project' ? definition.project : definition.shared;
-    const profile = template?.includes('{profile}') ? await ui.input('DSH profile', definition.defaultProfile) : undefined;
+    const profile = agent === 'copilot' && scope === 'shared' && selection.copilotProfile
+      ? selection.copilotProfile
+      : template?.includes('{profile}') ? await ui.input('DSH profile', definition.defaultProfile) : undefined;
+    if (selection.copilotProfile !== undefined && agent !== 'copilot') ui.log('该配置不属于选定的 VS Code profile，无法满足本次流程的资源检测。');
     let preview;
     try { preview = await previewMcpConfig(root, mcp.name, agent, scope as McpScope, profile); }
     catch (error) { ui.log(`配置 MCP ${mcp.name} 失败：${(error as Error).message}。请检查目标后重试。`); continue; }
     if (preview.alreadyConfigured) { ui.log(`MCP ${mcp.name} 已在 ${preview.target.display} 中配置，无需重复写入。`); continue; }
     if (!preview.content || !preview.entry) { ui.log(preview.manual ?? `MCP ${mcp.name} 需要人工配置。`); continue; }
-    // 展示拟加入的服务条目；认证相关字段不回显。
-    const credentialKey = new RegExp('token|secret|pass' + 'word|api.?key|authorization|headers|env', 'i');
-    const safeEntry = JSON.stringify(preview.entry, (key, value) => credentialKey.test(key) ? '[已隐藏]' : value);
-    ui.log(`MCP 配置预览：${preview.target.display}；服务 ${mcp.name}；内容 ${safeEntry}`);
+    ui.log(`MCP 配置预览：${preview.target.display}；服务 ${mcp.name}；内容 ${safeEntry(preview.entry)}`);
     for (const warning of preview.warnings) ui.log(warning);
     if (await ui.confirm(`确认写入 ${preview.target.display}？`)) {
       try {
@@ -93,4 +144,46 @@ export async function setupInitResources(
       } catch (error) { ui.log(`配置 MCP ${mcp.name} 失败：${(error as Error).message}。请检查目标后重试。`); }
     } else ui.log(`已取消配置 MCP ${mcp.name}。`);
   }
+}
+
+/**
+ * 为多个 Agent 生成 MCP 配置预览；已有同名服务不覆盖。
+ * 无法自动生成的条目保留 preview 中的 manual 说明，apply 时报告原因。
+ */
+export async function previewAgentResources(
+  root: string,
+  mcps: string[],
+  targets: { agent: string; scope: McpScope; profile?: string }[],
+): Promise<AgentResourcePlan> {
+  const validTargets = targets.map(target => {
+    if (target.scope !== 'project' && target.scope !== 'shared') throw new Error(`MCP 配置位置只能是 'project' 或 'shared'`);
+    return target;
+  });
+  const entries: AgentResourcePlanEntry[] = [];
+  for (const mcp of mcps) {
+    for (const target of validTargets) {
+      const preview = await previewMcpConfig(root, mcp, target.agent, target.scope, target.profile);
+      entries.push({ target: { agent: target.agent, scope: target.scope }, preview, result: null });
+    }
+  }
+  return { entries };
+}
+
+/** 按预览逐项写配置；已有服务、无法生成或预览过期的条目不写入。 */
+export async function applyAgentResources(
+  root: string,
+  plan: AgentResourcePlan,
+): Promise<AgentResourcePlan> {
+  if (!plan || typeof plan !== 'object' || !Array.isArray(plan.entries)) throw new Error('MCP 配置计划无效，请重新预览');
+  const applied: AgentResourcePlanEntry[] = [];
+  for (const entry of plan.entries) {
+    if (!entry?.preview || typeof entry.preview !== 'object') throw new Error('MCP 配置计划缺少预览，请重新预览');
+    if (entry.preview.alreadyConfigured || !entry.preview.content) {
+      applied.push({ ...entry, result: null });
+      continue;
+    }
+    const result = await applyMcpConfig(root, entry.preview);
+    applied.push({ ...entry, preview: { ...entry.preview, alreadyConfigured: true, content: null, baseline: result.bytes > 0 ? entry.preview.content : entry.preview.baseline }, result });
+  }
+  return { entries: applied };
 }

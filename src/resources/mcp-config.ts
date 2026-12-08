@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { projectPath, validName, type PlainObject } from '../config/index.js';
+import { packageRoot, projectPath, validName, type PlainObject } from '../config/index.js';
 import { parse, parseDocument, stringify } from 'yaml';
-import { agentDefinition, displayPath, expandTemplate, loadAgents, type AgentRegistry } from './agents.js';
+import { agentDefinition, assertVscodeProfile, displayPath, expandTemplate, loadAgents, validProfileId, type AgentRegistry } from './agents.js';
 import { loadCatalog, type CatalogMcp, type ResourceCatalog } from './catalog.js';
 import { parseJsonc, stripJsonComments } from './jsonc.js';
 import { tomlServerNames } from './index.js';
@@ -67,7 +67,7 @@ export function resolveTarget(
 ): McpConfigTarget {
   if (scope !== 'project' && scope !== 'shared') throw new Error("--scope 只能是 'project' 或 'shared'");
   const definition = agentDefinition(registry, agent);
-  const template = scope === 'project' ? definition.project : definition.shared;
+  const template = scope === 'project' ? definition.project : profile && profile !== 'default' && definition.profilePath ? definition.profilePath : definition.shared;
   if (!template) {
     const other = scope === 'project' ? 'shared' : 'project';
     const hint = definition.format === 'dsh-patch' ? '，并用 --profile 指定 profile' : '';
@@ -77,7 +77,8 @@ export function resolveTarget(
   const chosenProfile = profile ?? definition.defaultProfile;
   if (usesProfile) {
     if (!chosenProfile) throw new Error(`${definition.display} 需要 --profile 指定 profile`);
-    validName(chosenProfile, 'profile 名称');
+    if (definition.profilePath && template === definition.profilePath) validProfileId(chosenProfile);
+    else validName(chosenProfile, 'profile 名称');
   }
   const file = expandTemplate(template, root, environment, chosenProfile);
   return {
@@ -119,6 +120,9 @@ function entryFor(entry: CatalogMcp): { entry: PlainObject | null; manual: strin
   }
   if (!entry.installable) {
     return { entry: null, manual: `MCP ${entry.name} 不支持代为写入配置：${entry.note ?? '来源待核实'}` };
+  }
+  if (entry.kind === 'bundled' && entry.name === 'lm-swagger' && entry.host === 'lm-spec') {
+    return { entry: { type: 'stdio', command: process.execPath, args: [path.join(packageRoot, 'bin', 'lm-spec.js'), 'mcp', 'serve', 'swagger'] }, manual: null };
   }
   if (entry.config && typeof entry.config === 'object') {
     return { entry: { ...entry.config }, manual: null };
@@ -330,6 +334,7 @@ function locateContainer(raw: string, container: string): { bodyStart: number; b
  */
 export async function previewMcpConfig(root: string, name: string, agent: McpAgent, scope: McpScope, profile?: string): Promise<McpConfigPreview> {
   validName(name, 'MCP 名称');
+  if (agent === 'copilot' && scope === 'shared' && profile) await assertVscodeProfile(root, profile);
   const registry = await loadAgents(root);
   const target = resolveTarget(registry, root, agent, scope, process.env, profile);
   if (scope === 'project') await projectPath(root, path.relative(root, target.file));
@@ -391,6 +396,7 @@ export async function applyMcpConfig(root: string, preview: McpConfigPreview): P
     throw new Error('MCP 配置预览已过期或内容变化，请重新预览后再应用');
   }
   if (preview.content === null) throw new Error(preview.manual ?? '该 MCP 无法自动写入配置，请按提示人工配置');
+  if (preview.target.agent === 'copilot' && preview.target.scope === 'shared' && preview.target.profile) await assertVscodeProfile(root, preview.target.profile);
   const registry = await loadAgents(root);
   const expected = resolveTarget(registry, root, preview.target.agent, preview.target.scope, process.env, preview.target.profile);
   if (path.resolve(preview.target.file) !== path.resolve(expected.file)) throw new Error('MCP 配置目标与当前工作区或宿主位置不一致，请重新预览');
