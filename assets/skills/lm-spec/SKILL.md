@@ -31,6 +31,8 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 4. 派发或执行任务用 `lm-spec dispatch <taskId>`；完成后必须回写结构化结论：`lm-spec submit <taskId> --status succeeded|blocked|failed --summary "..."`。
 5. 结果文件必须存在且非空；节点声明 outputs 时逐项核对，产出落在 {docsRoot} 下。
 6. 验收不通过用 `lm-spec review <taskId> --rework --note "..."`；返工按原任务迭代，文档中记录尝试历史。
+7. **账本只能经 CLI 改**：`tasks.json` 的状态、结论、审查记录一律由 submit/review/confirm 等命令写入，任何情况下不得手工编辑——submit 因环境受限（如沙箱禁止 shell）跑不了时，把情况写进结果文件并在会话里报告 blocked，交主 Agent 处理；自己改账本伪造 completed/reviewed 属违规。reviewed 只能由主 Agent 审查后给出。
+8. 需求涉及页面时（任何流程），在页面注册表登记：位置与条目格式读合并配置 `output.features.registry`（file 相对功能说明目录，entry 为骨架，children 同结构递归），design 数组关联本次需求目录；纯后端/插件/工具类需求不涉及页面则跳过。
 
 ## 文档怎么写（单一事实源）
 
