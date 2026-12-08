@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readLedger, type FlowNode, type Ledger, type Verdict } from '../ledger/index.js';
 import { createAdapter, detectHost } from '../adapters/index.js';
-import { loadFlow, projectPath, validName, type PlainObject } from '../config/index.js';
+import { loadFlow, projectPath, readLayered, readYaml, validName, type PlainObject } from '../config/index.js';
 import { hasFlag, flagValue, parseArgs, requireValue, workspaceRoot, type ParsedArgs } from './args.js';
 import { deriveFlowView, mergePlan } from './flow-state.js';
 import { runOperation } from './runtime.js';
@@ -16,10 +16,15 @@ import { applyFeature, previewFeature, type FeaturePreview } from '../features/i
 import { listSharedSkills, probeResources, projectSkillsRoot, sharedSkillsRoot, type ResourceProbe } from '../resources/index.js';
 import { previewSkillInstall, applySkillInstall, type SkillInstallApplyResult, type SkillInstallPreview, type SkillInstallTarget } from '../resources/install.js';
 import { loadCatalog } from '../resources/catalog.js';
-import { loadAgents, vscodeProfiles } from '../resources/agents.js';
+import { loadAgents, vscodeProfiles, type AgentDefinition } from '../resources/agents.js';
 import { previewMcpConfig, applyMcpConfig, type McpAgent, type McpConfigPreview, type McpConfigApplyResult, type McpScope } from '../resources/mcp-config.js';
+import { readResourceConfig, previewResourceConfig, applyResourceConfig, previewUserResources, applyUserResources, type ResourceConfigPreview } from '../resources/user-resource-config.js';
+import { refreshCache, CONFIG_CACHE_PATH, FLOW_CACHE_DIR } from '../config/cache.js';
 import { afterGitNexusInit, parseGitNexusChoice } from './gitnexus-init.js';
 import { initWizard } from './init-wizard.js';
+import { WizardCancel, runSteps, type WizardIO, type WizardStep } from './wizard-engine.js';
+import { createTextIO } from './wizard-text.js';
+import { createTuiIO } from './wizard-tui.js';
 import { applyClean, previewClean, type CleanPreview } from '../clean/index.js';
 
 function output(value: unknown): void { console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2)); }
@@ -166,7 +171,7 @@ async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
     docsRoot: flagValue(parsed.flags, 'docs-root') ?? 'docs',
     pageSourceRoot: flagValue(parsed.flags, 'page-source-root'),
     copilotProfile: flagValue(parsed.flags, 'vscode-profile'),
-    agentsMd: 'inject',
+    agentsMd: flagValue(parsed.flags, 'agents-md') ?? 'inject',
     templates: flagValue(parsed.flags, 'templates') ?? 'copy',
     skillInstall: flagValue(parsed.flags, 'skill-install') ?? 'project',
   };
@@ -177,7 +182,7 @@ async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
     if (profiles.length === 1) preview = await previewInit(root, { ...selection, copilotProfile: profiles[0].id });
   }
   if (hasFlag(parsed.flags, 'preview')) {
-    output({ message: '以下为拟写入内容：config.yaml 作为默认配置会被重写，新格式 user.yaml 保留个人定制、旧格式升级为分层，AGENTS.md 注入标记段，已存在的流程副本与模板不覆盖。resources 是资源存在性探测，removed 是将被剔除的声明，actions 是待补齐动作。去掉 --preview 即执行初始化；在交互终端运行 lm-spec init 可使用初始化向导。', ...preview });
+    output({ message: `以下为拟写入内容：config.yaml 作为团队默认配置会被重写（含本次探测的团队资源集与 flowResources，保留 variables），user.yaml 重置为个人覆盖模板（旧版资源清单自动迁移到团队层），AGENTS.md ${selection.agentsMd === 'skip' ? '不注入' : '注入标记段'}，已存在的流程副本与模板不覆盖。resources 是资源存在性探测，removed 是将被剔除的声明，actions 是待补齐动作。去掉 --preview 即执行初始化；在交互终端运行 lm-spec init 可使用初始化向导。`, ...preview });
     return;
   }
   const result: InitApplyResult = await applyInit(root, preview);
@@ -188,14 +193,16 @@ async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
 
 async function commandSync(root: string, parsed: ParsedArgs): Promise<void> {
   const preview: SyncPreview = await previewSync(root, flagValue(parsed.flags, 'flow'));
-  if (hasFlag(parsed.flags, 'preview')) { output({ message: '资源声明同步预览，仅更新 user.yaml 的 flowResources。去掉 --preview 即执行同步。', ...preview }); return; }
+  if (hasFlag(parsed.flags, 'preview')) { output({ message: '资源声明同步预览，仅更新 config.yaml 的 flowResources（团队资源索引）。去掉 --preview 即执行同步。', ...preview }); return; }
   const result: SyncApplyResult = await applySync(root, preview);
   output({ message: '同步完成', ...result });
 }
 
 async function commandSkillInstall(root: string, parsed: ParsedArgs): Promise<void> {
   const name = requirePosition(parsed, 0, 'skill install', '<技能名称>');
-  const target = (flagValue(parsed.flags, 'to') ?? 'project') as SkillInstallTarget;
+  // 保存的写入位置优先于固定默认值；显式 --to 仍然最高，多人同步时可直接复用 user config 的结果。
+  const savedSkillInstall = await readResourceConfig(root).then(config => config.skillInstall).catch(() => undefined) ?? undefined;
+  const target = (flagValue(parsed.flags, 'to') ?? savedSkillInstall ?? 'project') as SkillInstallTarget;
   const preview: SkillInstallPreview = await previewSkillInstall(root, name, target, flagValue(parsed.flags, 'from'));
   if (hasFlag(parsed.flags, 'preview')) {
     // 预览只列路径与字节数；技能全文留在 preview 里供 apply 校验，不打印到终端。
@@ -257,24 +264,56 @@ async function commandCatalog(root: string, parsed: ParsedArgs): Promise<void> {
  */
 async function commandMcpConfig(root: string, parsed: ParsedArgs): Promise<void> {
   const name = requirePosition(parsed, 0, 'mcp config', '<MCP 名称>');
-  const agent = (flagValue(parsed.flags, 'agent') ?? 'copilot') as McpAgent;
-  const scope = (flagValue(parsed.flags, 'scope') ?? 'project') as McpScope;
-  const preview: McpConfigPreview = await previewMcpConfig(root, name, agent, scope, flagValue(parsed.flags, 'profile'));
-  if (hasFlag(parsed.flags, 'preview')) {
-    output({
-      message: preview.content === null
-        ? `无法自动写入，请按 manual 说明处理。`
-        : `拟写入 ${preview.target.display}（agent=${agent}，scope=${scope}）。去掉 --preview 即执行写入。`,
-      ...preview,
-    });
-    return;
+  const explicitAgent = hasFlag(parsed.flags, 'agent');
+  const explicitScope = hasFlag(parsed.flags, 'scope');
+  const explicitProfile = hasFlag(parsed.flags, 'profile');
+  const previewOnly = hasFlag(parsed.flags, 'preview');
+  const saved = await readResourceConfig(root).catch(() => ({ mcpTargets: [] }));
+
+  /** 逐个目标预览并写入；已配置的服务不重复写入。 */
+  async function writeTargets(targets: { agent: McpAgent; scope: McpScope; profile?: string }[]): Promise<void> {
+    if (!targets.length) throw new Error('没有可写入的 MCP 配置目标；请执行 lm-spec user config 保存目标，或指定 --agent');
+    const results: unknown[] = [];
+    for (const target of targets) {
+      const preview: McpConfigPreview = await previewMcpConfig(root, name, target.agent, target.scope, target.profile);
+      if (previewOnly) {
+        output({
+          message: preview.content === null
+            ? `无法自动写入，请按 manual 说明处理。`
+            : `拟写入 ${preview.target.display}（agent=${target.agent}，scope=${target.scope}）。去掉 --preview 即执行写入。`,
+          ...preview,
+        });
+        continue;
+      }
+      if (preview.alreadyConfigured) {
+        output({ message: `MCP ${name} 已在宿主配置中，未重复写入`, file: preview.target.file, warnings: preview.warnings });
+        continue;
+      }
+      await applyMcpConfig(root, preview);
+      results.push({ message: 'MCP 配置已写入', name: preview.name, file: preview.target.file, warnings: preview.warnings, next: '重新执行 lm-spec init 让流程保留该声明，或用 lm-spec doctor 复核' });
+    }
+    if (!previewOnly) {
+      if (!results.length) output({ message: '没有写入新的 MCP 配置；所有目标均已配置或无法自动写入。' });
+      else for (const result of results) output(result);
+    } else output({ message: 'MCP 配置预览结束；已列出的目标未写盘。' });
   }
-  if (preview.alreadyConfigured) {
-    output({ message: `MCP ${name} 已在宿主配置中，未重复写入`, file: preview.target.file, warnings: preview.warnings });
-    return;
+
+  try {
+    if (explicitAgent || explicitScope) {
+      const agent = (flagValue(parsed.flags, 'agent') ?? 'copilot') as McpAgent;
+      const scope = (flagValue(parsed.flags, 'scope') ?? 'project') as McpScope;
+      const profile = flagValue(parsed.flags, 'profile');
+      if (explicitProfile && !profile) throw new Error('--profile 需要非空名称');
+      await writeTargets([{ agent, scope, ...(profile ? { profile } : {}) }]);
+      return;
+    }
+    if (saved.mcpTargets.length) {
+      await writeTargets(saved.mcpTargets);
+      return;
+    }
+    throw new Error(`MCP ${name} 未指定写入目标；先执行 lm-spec user config 保存默认目标，或使用 --agent <id> [--scope project|shared] [--profile <name>]`);
+  } finally {
   }
-  const result: McpConfigApplyResult = await applyMcpConfig(root, preview);
-  output({ message: 'MCP 配置已写入', ...result, warnings: preview.warnings, next: `重新执行 lm-spec init 让流程保留该声明，或用 lm-spec doctor 复核` });
 }
 
 /** 启动随 lm-spec 分发的内置 MCP 服务；当前只有 swagger。 */
@@ -319,6 +358,7 @@ function mcpDeclarations(node: PlainObject): { server: string; required: boolean
  */
 async function commandConfig(root: string, parsed: ParsedArgs): Promise<void> {
   const context = await loadProjectContext(root);
+  const cache = await refreshCache(root);
   const view = {
     workspace: root,
     legacy: context.legacy,
@@ -330,6 +370,7 @@ async function commandConfig(root: string, parsed: ParsedArgs): Promise<void> {
     resources: context.config.resources ?? {},
     agentsDefault: context.config.agents?.default,
     variables: context.variables,
+    cache,
   };
   if (hasFlag(parsed.flags, 'json')) { output(view); return; }
   output([
@@ -339,8 +380,22 @@ async function commandConfig(root: string, parsed: ParsedArgs): Promise<void> {
     `文档根目录：${view.docsRoot}；需求目录 ${view.changesDir}；模板目录 ${view.templatesDir}`,
     `可用技能：${(view.resources.skills as string[] | undefined)?.join('、') || '无'}；MCP：${(view.resources.mcps as string[] | undefined)?.join('、') || '无'}`,
     `默认执行宿主：${view.agentsDefault ?? '未配置'}`,
+    `缓存：${view.cache.configPath}；流程 ${view.cache.flowPaths.join('、') || '无'}`,
     ...(view.legacy ? ['提示：配置为旧单层格式，运行 lm-spec init 迁移到分层格式。'] : []),
   ].join('\n'));
+}
+
+/** user config 依赖新版分层 user.yaml；旧格式或缺失时直接提示迁移，避免向导走完才失败。 */
+async function requireVersionedUserLayer(root: string): Promise<void> {
+  const file = await projectPath(root, '.spec/user.yaml');
+  let raw: PlainObject;
+  try { raw = await readYaml(file); }
+  catch (error: any) {
+    const code = error?.code ?? error?.cause?.code;
+    if (code === 'ENOENT') throw new Error(`缺少 ${file}，请先执行 lm-spec init 完成项目初始化`);
+    throw error;
+  }
+  if (raw.version !== 2) throw new Error('.spec/user.yaml 是旧格式，请先执行 lm-spec init 迁移后保存资源位置');
 }
 
 async function commandDoctor(root: string): Promise<void> {
@@ -392,7 +447,7 @@ async function commandDoctor(root: string): Promise<void> {
     }
     if (item.kind === 'mcp' && !item.required) continue;
     const registered: string[] = context.config.flowResources?.[item.flow]?.nodes?.[item.node]?.[item.kind === 'skill' ? 'skills' : 'mcp'] ?? [];
-    if (!registered.includes(item.name)) issues.push({ level: 'warn', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 声明的${item.kind === 'skill' ? '技能' : '必需 MCP'} ${item.name} 已存在，但 user.yaml 未登记，建议 lm-spec sync --flow ${item.flow}` });
+    if (!registered.includes(item.name)) issues.push({ level: 'warn', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 声明的${item.kind === 'skill' ? '技能' : '必需 MCP'} ${item.name} 已存在，但 config.yaml 的 flowResources 未登记，建议 lm-spec sync --flow ${item.flow}` });
   }
   const adapters = { copilot: createAdapterSafe('copilot'), dsh: createAdapterSafe('dsh') };
   output({
@@ -906,6 +961,148 @@ async function commandTemplate(root: string, parsed: ParsedArgs): Promise<void> 
   }
 }
 
+/**
+ * 交互式保存技能与 MCP 的写入位置，或沿用已有配置。
+ * 只改 .spec/user.yaml，不安装技能、不写宿主配置；后续命令读取这些默认值执行。
+ */
+async function commandUserConfig(root: string): Promise<void> {
+  await requireVersionedUserLayer(root);
+  const tui = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const io: WizardIO & { close(): void } = tui ? createTuiIO(root, { stepIndex: 1, stepTotal: 1, title: '' }) : createTextIO();
+  io.log(tui
+    ? 'lm-spec user config：保存技能与 MCP 写入位置；Esc 取消。'
+    : 'lm-spec user config：按顺序回答；输入 back 回上一步、goto <编号> 跳转、steps 查看进度。');
+  const registry = await loadAgents(root);
+  const saved = await readResourceConfig(root).catch(() => ({ mcpTargets: [] }));
+
+  const steps: WizardStep[] = [
+    {
+      id: 'reuse', title: '沿用配置', active: () => true,
+      ask: async () => {
+        const merged = await readLayered(root).then(result => result.config).catch(() => null);
+        const summary = merged
+          ? `技能 ${(merged.resources?.skills as string[] | undefined)?.join('、') || '无'}；MCP ${(merged.resources?.mcps as string[] | undefined)?.join('、') || '无'}`
+          : '当前没有可用合并配置';
+        io.log(`当前合并配置：${summary}`);
+        return { reuse: await io.choose('是否直接沿用当前 config 的技能与 MCP 配置', [
+          { value: 'yes', label: '直接沿用，只保存 skillInstall 与 mcpTargets' },
+          { value: 'no', label: '不沿用，继续走 init 的技能与 MCP 流程并写入 user.yaml' },
+        ]) };
+      },
+    },
+    {
+      id: 'agents', title: 'Agent 工具', active: () => true,
+      ask: async () => {
+        const options = Object.values(registry.agents).map((item: AgentDefinition) => item.id);
+        const defaults = options.filter(item => saved.mcpTargets.some(target => target.agent === item));
+        return { agents: await io.multi('选择用于保存 MCP 写入位置的 Agent 工具', options, defaults) };
+      },
+    },
+    {
+      id: 'skillInstall', title: '技能安装位置', active: () => true,
+      ask: async (_io, state) => {
+        const savedSkill = (saved as { skillInstall?: string }).skillInstall;
+        const ordered = savedSkill === 'shared'
+          ? [{ value: 'shared', label: '安装到公共 .agents/skills' }, { value: 'project', label: '安装到项目 .agents/skills' }]
+          : [{ value: 'project', label: '安装到项目 .agents/skills' }, { value: 'shared', label: '安装到公共 .agents/skills' }];
+        return { skillInstall: await io.choose('选择技能安装位置', ordered) as SkillInstallTarget };
+      },
+    },
+    {
+      id: 'agentTargets', title: 'MCP 配置位置', active: state => Array.isArray(state.values.agents) && (state.values.agents as string[]).length > 0,
+      ask: async (_io, state) => {
+        const selections = state.values.agents as string[];
+        const targets: { agent: McpAgent; scope: McpScope; profile?: string }[] = [];
+        for (const agentId of selections) {
+          const definition = registry.agents[agentId];
+          if (!definition) continue;
+          const savedTarget = saved.mcpTargets.find(target => target.agent === agentId);
+          const scopes = [
+            ...(definition.project ? [{ value: 'project', label: `${definition.display} 项目配置` }] : []),
+            ...(definition.shared ? [{ value: 'shared', label: `${definition.display} 用户配置` }] : []),
+          ].sort((left, right) => (left.value === savedTarget?.scope ? -1 : right.value === savedTarget?.scope ? 1 : 0));
+          if (!scopes.length) { io.log(`${definition.display} 没有可用的 MCP 配置位置，请检查 agents.yaml。`); continue; }
+          const scope = await io.choose(`选择 ${definition.display} 的 MCP 配置位置`, scopes) as McpScope;
+          const template = scope === 'project' ? definition.project : definition.shared;
+          let profile: string | undefined;
+          if (scope === 'shared' && agentId === 'copilot') {
+            const profiles = await vscodeProfiles(root);
+            profile = profiles.length > 1
+              ? await io.choose('选择 Copilot 的 VS Code profile', profiles.map(item => ({ value: item.id, label: item.display })))
+              : profiles[0]?.id;
+          } else if (template?.includes('{profile}')) {
+            profile = await io.input(`${definition.display} profile`, savedTarget?.profile ?? definition.defaultProfile);
+          }
+          targets.push({ agent: agentId, scope, ...(profile ? { profile } : {}) });
+        }
+        return { targets: targets.length ? targets : saved.mcpTargets };
+      },
+    },
+    {
+      id: 'previewSelection', title: '接入资源', active: state => state.values.reuse === 'no',
+      ask: async (_io, state) => {
+        const context = await loadProjectContext(root);
+        const catalog = await loadCatalog(root);
+        const declaredSkills = new Set<string>();
+        const declaredMcps = new Set<string>();
+        for (const flowName of context.config.flows.enabled) {
+          for (const node of context.flows[flowName].nodes) {
+            for (const skill of node.prerequisites?.skills ?? []) if (typeof skill === 'string' && skill) declaredSkills.add(skill);
+            for (const mcp of mcpDeclarations(node)) declaredMcps.add(mcp.server);
+          }
+        }
+        const options = [...new Set([...declaredSkills, ...Object.keys(catalog.skills)])];
+        const mcpOptions = [...new Set([...declaredMcps, ...Object.keys(catalog.mcps)])];
+        return {
+          skills: await io.multi('选择要接入的技能', options, [...declaredSkills]),
+          mcps: await io.multi('选择要接入的 MCP', mcpOptions, [...declaredMcps]),
+        };
+      },
+    },
+    {
+      id: 'confirm', title: '预览确认', active: () => true,
+      ask: async (_io, state) => {
+        const basePreview: ResourceConfigPreview = await previewResourceConfig(root, registry.agents, {
+          skillInstall: state.values.skillInstall as SkillInstallTarget,
+          mcpTargets: state.values.targets as { agent: McpAgent; scope: McpScope; profile?: string }[],
+        });
+        const resourcePreview = state.values.reuse === 'no'
+          ? await previewUserResources(root, { skills: state.values.skills as string[], mcps: state.values.mcps as string[] })
+          : null;
+        const preview = resourcePreview
+          ? { ...resourcePreview, config: basePreview.config, selectedResources: { ...resourcePreview.selectedResources, mcpTargets: basePreview.config.mcpTargets } }
+          : basePreview;
+        io.log('\nuser config 预览（不安装技能、不写宿主配置）：');
+        io.log(JSON.stringify({ file: preview.path, skillInstall: basePreview.config.skillInstall, mcpTargets: basePreview.config.mcpTargets, selectedResources: resourcePreview?.selectedResources ?? null, changes: preview.changes, warnings: preview.warnings }, null, 2));
+        return { preview, confirmed: await io.confirm('是否保存资源写入位置') };
+      },
+    },
+  ];
+
+  try {
+    const state = await runSteps(steps, io);
+    if (state.values.confirmed !== true) { io.log('已取消保存；资源写入位置保持不变。'); return; }
+    const chosenPreview = state.values.preview as ResourceConfigPreview;
+    const result = chosenPreview.selectedResources.skills !== null || chosenPreview.selectedResources.mcps !== null
+      ? await applyUserResources(root, chosenPreview)
+      : await applyResourceConfig(root, chosenPreview);
+    const basePreview: ResourceConfigPreview = await previewResourceConfig(root, registry.agents, {
+      skillInstall: chosenPreview.config.skillInstall,
+      mcpTargets: chosenPreview.config.mcpTargets,
+    });
+    await applyResourceConfig(root, basePreview);
+    const cache = state.values.reuse === 'no'
+      ? await refreshCache(root)
+      : await refreshCache(root, { cacheFlow: await loadProjectContext(root).then(context => context.config.flows.default) });
+    output({ message: '资源写入位置已保存', ...result, skillInstall: (state.values.skillInstall as SkillInstallTarget), mcpTargets: (state.values.targets as { agent: string; scope: string; profile?: string }[]), cache });
+  } catch (error) {
+    if (error instanceof WizardCancel) { io.log('已取消保存；资源写入位置保持不变。'); return; }
+    throw error;
+  } finally {
+    io.close();
+  }
+}
+
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
   init: commandInit,
   config: commandConfig,
@@ -934,6 +1131,11 @@ const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<voi
   check: commandCheck,
   archive: commandArchive,
   template: commandTemplate,
+  user: async (root, parsed) => {
+    const sub = parsed.positional.shift();
+    if (sub === 'config') { await commandUserConfig(root); return; }
+    throw new Error('user 需要 config');
+  },
 };
 
 const COMMAND_USAGE: Record<string, string[]> = {
@@ -943,11 +1145,11 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '             [--page-source-root src/pages] [--skills x,y] [--mcps a,b]',
     '             [--skill-install project|shared|skip]',
     '             [--vscode-profile default|<profile-id>]',
-    '             [--templates copy|skip] [--preview]',
+    '             [--agents-md inject|skip] [--templates copy|skip] [--preview]',
     '             [--gitnexus-index yes|no] [--gitnexus-download yes|no] [--gitnexus-storage <项目内相对路径>] [--interactive]',
     '',
     '默认直接写入；加 --preview 只展示拟写入内容而不落盘。config.yaml 作为默认配置会被重写（保留 variables）；新格式 user.yaml 保留个人定制，旧格式升级为分层；AGENTS.md、流程副本与模板已存在时不覆盖。',
-    'AGENTS.md 固定使用 lm-spec 管理段：已有文件注入指引，不存在时创建；已有的 lm-spec 管理段保持幂等。',
+    'AGENTS.md 默认注入 lm-spec 管理段：已有文件注入指引，不存在时创建；已有的管理段保持幂等。--agents-md skip 可完全不改 AGENTS.md。',
     '--vscode-profile 指定 VS Code 默认配置或 profile ID，用于限定 MCP 检测范围。',
     '技能与 MCP 逐项探测真实存在性：resources 是查过的位置，removed 是将被剔除的声明，actions 是待补齐动作。',
     '缺失的技能与 MCP 一律从项目流程副本剔除。--skill-install 指定缺失技能补装到哪里：project 装到项目 .agents/skills（默认），shared 装到公共 ~/.agents/skills，skip 不补装；补装用 lm-spec skill install。',
@@ -1043,6 +1245,15 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '默认输出 Markdown 骨架，元信息走 stderr；--json 输出结构化结果。',
     '项目 templates.dir 下的同名文件覆盖内置模板。',
   ],
+  user: [
+    'lm-spec user config',
+    '',
+    '交互保存技能与 MCP 的默认写入位置到 .spec/user.yaml 的 resources 字段；同时生成 .spec/.cache/config 与 .spec/.cache/flow。',
+    '先选择是否沿用当前合并 config：沿用时只保存 skillInstall 与 mcpTargets，并重建默认流程缓存；不沿用时继续 init 的技能与 MCP 选择，确认后整体替换 user.yaml 的 resources.skills/mcps。',
+    '后续流程：多选 Agent 工具，选技能安装位置，再为每个 Agent 选择 MCP 配置位置；Copilot 用户配置时选择 VS Code profile，DSH 输入 profile。',
+    '本命令不安装技能、不写宿主配置；lm-spec skill install 与 mcp config 后续按这些默认值执行。',
+    'mcp config 不带 --agent/--scope 时按全部已保存目标逐个写入；带任一参数时只写显式指定目标。',
+  ],
   runtime: [
     'lm-spec runtime          前台常驻运行进程，Ctrl+C 退出',
     'lm-spec runtime stop     停止本工作区的运行进程',
@@ -1103,3 +1314,5 @@ export async function main(argv: string[]): Promise<void> {
   if (!handler) throw new Error(`未知命令：${name}`);
   await handler(root, parsed);
 }
+
+

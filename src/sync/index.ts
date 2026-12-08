@@ -26,9 +26,9 @@ export interface SyncPreview {
   flows: string[];
   /** 同步后 flowResources 的完整目标内容（仅范围内流程，其余流程不在这里出现）。 */
   flowResources: Record<string, FlowResourceEntry>;
-  /** 应用后要写入的 user.yaml 全文。 */
+  /** 应用后要写入的 config.yaml 全文。 */
   content: string;
-  /** 预览时 user.yaml 原文，用于应用前的基线校验。 */
+  /** 预览时 config.yaml 原文，用于应用前的基线校验。 */
   baseline: string;
   /** 参与本次同步的流程文件及其内容校验值。 */
   sources: SyncSource[];
@@ -212,8 +212,9 @@ async function enabledFlows(root: string): Promise<{ enabled: string[]; variable
   return { enabled: [...new Set(flows.enabled as string[])], variables: object(raw.variables ?? {}, 'variables') };
 }
 
-async function userFile(root: string): Promise<string> {
-  const file = await projectPath(root, '.spec/user.yaml');
+async function configFile(root: string): Promise<string> {
+  // flowResources 现在写在团队层 config.yaml；同步的基线与写回目标随之改为该文件。
+  const file = await projectPath(root, '.spec/config.yaml');
   try {
     return await readFile(file, 'utf8');
   } catch (error) {
@@ -231,20 +232,20 @@ function describe(entry: FlowResourceEntry | undefined, name: string): string {
 }
 
 /**
- * 预览「实际生效流程 YAML → .spec/user.yaml 的 flowResources」的单向同步。
- * flowName 省略时同步 flows.enabled 的全部流程；指定未启用流程时报错。
+ * 预览「实际生效流程 YAML → .spec/config.yaml 的 flowResources」的单向同步。
+ * flowResources 属团队资源索引，写在进 Git 的 config.yaml；flowName 省略时同步 flows.enabled 的全部流程，指定未启用流程时报错。
  */
 export async function previewSync(root: string, flowName?: string): Promise<SyncPreview> {
   if (flowName !== undefined && flowName !== null) validName(flowName, '流程名称');
   const { enabled, variables } = await enabledFlows(root);
   if (flowName !== undefined && !enabled.includes(flowName)) throw new Error(`流程 ${flowName} 当前未启用，请先在 .spec/config.yaml 的 flows.enabled 中加入该流程再同步`);
   const flows = flowName !== undefined ? [flowName] : enabled;
-  const baseline = await userFile(root);
+  const baseline = await configFile(root);
 
   const document = parseDocument(baseline, { uniqueKeys: true });
-  if (document.errors.length) throw new Error(`无法解析 .spec/user.yaml：${document.errors[0].message}`);
-  const current = object(document.toJS() ?? {}, '.spec/user.yaml');
-  const existing = current.flowResources === undefined || current.flowResources === null ? {} : object(current.flowResources, '.spec/user.yaml 的 flowResources');
+  if (document.errors.length) throw new Error(`无法解析 .spec/config.yaml：${document.errors[0].message}`);
+  const current = object(document.toJS() ?? {}, '.spec/config.yaml');
+  const existing = current.flowResources === undefined || current.flowResources === null ? {} : object(current.flowResources, '.spec/config.yaml 的 flowResources');
   if (current.flowResources === null) document.setIn(['flowResources'], document.createNode({}));
   const warnings: string[] = [];
   for (const key of Object.keys(existing)) if (!enabled.includes(key)) warnings.push(`flowResources.${key} 不属于本次同步范围，保持不变`);
@@ -271,11 +272,11 @@ function assertPreview(preview: SyncPreviewInput): void {
   }
 }
 
-/** 先全量校验 user.yaml 与流程文件仍是预览时的基线，再一次性写入。 */
+/** 先全量校验 config.yaml 与流程文件仍是预览时的基线，再一次性写入。 */
 export async function applySync(root: string, preview: SyncPreview | SyncPreviewInput): Promise<SyncApplyResult> {
   assertPreview(preview);
   const { flows, content, baseline, sources } = preview as SyncPreview;
-  const file = await projectPath(root, '.spec/user.yaml');
+  const file = await projectPath(root, '.spec/config.yaml');
   let current: string;
   try {
     current = await readFile(file, 'utf8');
@@ -295,7 +296,7 @@ export async function applySync(root: string, preview: SyncPreview | SyncPreview
     if (digest(raw) !== source.hash) throw new Error(`流程文件 ${source.path} 在预览之后已变化，请重新执行同步预览`);
   }
   await writeFile(file, content, 'utf8');
-  return { path: '.spec/user.yaml', flows, bytes: Buffer.byteLength(content, 'utf8') };
+  return { path: '.spec/config.yaml', flows, bytes: Buffer.byteLength(content, 'utf8') };
 }
 
 function sourcePath(root: string, source: SyncSource): Promise<string> {

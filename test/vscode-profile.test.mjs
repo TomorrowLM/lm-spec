@@ -51,13 +51,13 @@ test('初始化向导选择 profile 后，检测和最终流程使用同一个�
     await mkdir(profile, { recursive: true });
     await writeFile(path.join(profile, 'mcp.json'), JSON.stringify({ servers: { figma: {} } }));
     const env = { ...process.env, APPDATA: appdata, USERPROFILE: path.join(temp, 'home'), LM_SPEC_SHARED_SKILLS: path.join(temp, 'skills') };
-    const input = ['copilot', '2', 'none', 'figma', 'module', 'docs', 'project', 'none', 'shared', '2', 'figma', 'yes'].join('\n');
+    const input = ['copilot', '2', 'none', 'figma', 'module', 'docs', 'inject', 'project', 'none', 'shared', '2', 'figma', 'yes'].join('\n');
     const result = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/lm-spec.js', import.meta.url)), 'init', '--cwd', project, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /选择 Copilot 的 VS Code profile/);
-    const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
-    assert.equal(user.resources.copilotProfile, '-464ae2bb');
-    assert.deepEqual(user.resources.mcps, ['figma']);
+    const config = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
+    assert.equal(config.resources.copilotProfile, '-464ae2bb');
+    assert.deepEqual(config.resources.mcps, ['figma']);
     assert.match(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'), /server: figma/);
   } finally { await rm(temp, { recursive: true, force: true }); }
 });

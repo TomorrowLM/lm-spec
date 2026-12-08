@@ -23,8 +23,8 @@ test('初始化重写 config.yaml 默认配置，保留已有 AGENTS.md 与个�
     const agents = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
     assert.match(agents, /原有规则/);
     assert.match(agents, /lm-spec:begin/);
-    // 个人层写入本机 profile，第二次 init 应原样保留。
-    await writeFile(path.join(root, '.spec', 'user.yaml'), 'version: 2\nresources:\n  skills: []\n  mcps: []\n  copilotProfile: mine\nflowResources: {}\n', 'utf8');
+    // 新版个人层只放真正的个人覆盖；第二次 init 应原样保留。
+    await writeFile(path.join(root, '.spec', 'user.yaml'), 'version: 2\nresources:\n  copilotProfile: mine\n', 'utf8');
 
     const second = await previewInit(root, {
       flows: ['front-end'], defaultFlow: 'front-end', skills: [], mcps: [],
@@ -46,17 +46,18 @@ test('同步已启用流程的技能和 MCP 名称，不修改其他选择或流
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-sync-'));
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'config.yaml'), 'flows:\n  enabled: [custom]\n  default: custom\n');
-    await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: page\ninitialization:\n  template: original\nflowResources:\n  other:\n    nodes: {}\n');
+    await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 2\nflows:\n  enabled: [custom]\n  default: custom\nfeatures:\n  mode: page\nflowResources:\n  other:\n    nodes: {}\n');
+    const userBefore = '# 个人注释保留\nversion: 2\n';
+    await writeFile(path.join(root, '.spec', 'user.yaml'), userBefore);
     const flow = 'name: custom\nnodes:\n  - id: design\n    type: agent\n    prerequisites:\n      skills: [api-contract]\n      mcp:\n        - server: swagger\n          tools: [get_swagger]\n          required: true\n';
     await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), flow);
     const preview = await previewSync(root, 'custom');
     await applySync(root, preview);
-    const user = parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
-    assert.equal(user.features.mode, 'page');
-    assert.equal(user.initialization.template, 'original');
-    assert.deepEqual(user.flowResources.other, { nodes: {} });
-    assert.deepEqual(user.flowResources.custom.nodes.design, { skills: ['api-contract'], mcp: ['swagger'] });
+    const config = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
+    assert.equal(config.features.mode, 'page');
+    assert.deepEqual(config.flowResources.other, { nodes: {} });
+    assert.deepEqual(config.flowResources.custom.nodes.design, { skills: ['api-contract'], mcp: ['swagger'] });
+    assert.equal(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'), userBefore);
     assert.equal(await readFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'utf8'), flow);
     await assert.rejects(() => previewSync(root, 'disabled'), /未启用/);
   } finally { await rm(root, { recursive: true, force: true }); }

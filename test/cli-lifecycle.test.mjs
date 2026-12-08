@@ -197,9 +197,9 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     ].join('\n'));
     const synced = cli(root, 'sync', '--flow', 'front-end');
     assert.equal(synced.status, 0, synced.text);
-    const user = await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8');
-    assert.match(user, /skills:\s*\n\s*- brainstorming/);
-    assert.match(user, /mcp:\s*\n\s*- yunxiao/);
+    const teamConfig = await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8');
+    assert.match(teamConfig, /skills:\s*\n\s*- brainstorming/);
+    assert.match(teamConfig, /mcp:\s*\n\s*- yunxiao/);
 
     cli(root, 'start', 'page', '--title', '订单页', '--flow', 'front-end');
     const id = await changeId(root);

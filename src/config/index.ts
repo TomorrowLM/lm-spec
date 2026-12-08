@@ -3,6 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
+export * from './cache.js';
+
 export type PlainObject = Record<string, any>;
 export type FeatureMode = 'page' | 'module';
 export interface ProjectConfig extends PlainObject {

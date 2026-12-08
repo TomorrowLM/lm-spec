@@ -43,9 +43,9 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
     const design = flow.nodes.find(node => node.id === 'p2-design');
     assert.deepEqual(design.prerequisites?.skills ?? [], []);
     assert.deepEqual(design.prerequisites?.mcp ?? [], []);
-    const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
-    assert.deepEqual(user.resources.skills, ['brainstorming']);
-    assert.deepEqual(user.resources.mcps, ['yunxiao']);
+    const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
+    assert.deepEqual(teamConfig.resources.skills, ['brainstorming']);
+    assert.deepEqual(teamConfig.resources.mcps, ['yunxiao']);
 
     const swaggerProject = path.join(root, 'selected-swagger');
     await mkdir(swaggerProject, { recursive: true });
@@ -67,8 +67,8 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
     assert.deepEqual(conflict.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
     await applyInit(existing, conflict);
     assert.equal(await readFile(existingFlow, 'utf8'), original);
-    const existingUser = parse(await readFile(path.join(existing, '.spec', 'user.yaml'), 'utf8'));
-    assert.deepEqual(existingUser.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
+    const existingConfig = parse(await readFile(path.join(existing, '.spec', 'config.yaml'), 'utf8'));
+    assert.deepEqual(existingConfig.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
   } finally {
     for (const [key, value] of Object.entries(previous)) value === undefined ? delete process.env[key] : process.env[key] = value;
     await cleanupWorkspace(root);

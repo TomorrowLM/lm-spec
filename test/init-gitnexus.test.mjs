@@ -132,10 +132,10 @@ test('只有实际选择 GitNexus 才提供解析，缺失资源时不执行', a
     const flow = run(flowProject, ['--flows', 'front-end', '--default-flow', 'front-end']);
     assert.equal(flow.status, 0, flow.stderr);
     assert.equal(JSON.parse(flow.stdout).gitnexus.status, 'pending');
-    // 已有实际流程仍生效，即使下次命令使用默认 standard。
+    // config.yaml 按本次选择重写为 standard；未启用的 front-end 副本不再参与 GitNexus 判断。
     const existing = run(flowProject, []);
     assert.equal(existing.status, 0, existing.stderr);
-    assert.equal(JSON.parse(existing.stdout).gitnexus.status, 'pending');
+    assert.equal(JSON.parse(existing.stdout).gitnexus, undefined);
   } finally {
     await cleanupWorkspace(root);
   }

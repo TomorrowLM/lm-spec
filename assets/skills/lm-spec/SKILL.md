@@ -1,6 +1,6 @@
 ---
 name: lm-spec
-description: 使用 lm-spec 流程完成需求、方案、任务、验收与返工；先用 lm-spec config 获取生效配置，再按流程节点执行。
+description: 使用 lm-spec 流程完成需求、方案、任务、验收与返工；直接读取 .spec/.cache/config 与 .spec/.cache/flow。
 ---
 
 # lm-spec 流程技能
@@ -9,11 +9,11 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 ## 配置怎么读
 
-`.spec/config.yaml` 是团队公共层，`.spec/user.yaml` 是个人覆盖层，两者由 CLI 合并成生效配置。**需要生效配置时运行 `lm-spec config` 直接取合并结果，不要自己读两个文件手工合并**（合并是 CLI 的职责，重复读算既慢又易错）。`lm-spec dispatch` 生成的任务简报已带齐该任务的产出路径与资源声明，执行任务时按简报即可，无需再查配置。
+`.spec/.cache/config.yaml` 是 CLI 合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按合并配置中的 `resources.skills` 与 `resources.mcps` 过滤节点声明。**Agent 优先读这两个缓存文件，不要自己合并 config/user，也不要再按原始 flow 推断可用资源。** 只在缓存缺失、需要复核生成过程或修改配置时，才回读 `.spec/config.yaml` 与 `.spec/user.yaml`；需要重新生成缓存时运行 `lm-spec config` 或重新执行 `lm-spec init`。`lm-spec dispatch` 生成的任务简报已带齐该任务的产出路径与资源声明，执行任务时按简报即可。
 
 ## 使用步骤
 
-1. 需要确认生效的流程、默认流程、文档目录或资源声明时，运行 `lm-spec config`，以它的输出为准。
+1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec config` 重建，不要手工编辑 `.spec/.cache`。
 2. 需求开发先建 change：`lm-spec start <slug> --title "..." --flow <flow>`（省略 `--flow` 时使用 {defaultFlow}）；已有 change 用 `lm-spec status` 查看状态。
 3. 按当前节点要求读取技能、MCP 与上游产物；缺失的必需资源按 blocked 回传，不编造资料。
 4. 派发或执行任务用 `lm-spec dispatch <taskId>`；完成后必须回写结构化结论：`lm-spec submit <taskId> --status succeeded|blocked|failed --summary "..."`。
@@ -22,6 +22,6 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 ## 边界
 
-- 不改 `.spec` 配置和流程 YAML，除非需求明确要求；初始化不覆盖已有文件。
+- 不改 `.spec` 配置和流程 YAML，除非需求明确要求；init 会重写团队默认 `config.yaml`，新格式 `user.yaml`、已有流程副本与模板不覆盖。
 - 需要用户确认的节点先确认再继续。
 - 无法确认的事实标注为未验证，不替换为猜测。

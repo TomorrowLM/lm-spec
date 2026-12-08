@@ -64,7 +64,7 @@ test('技能按项目与公共目录判定存在，MCP 按宿主配置的服务�
   }
 });
 
-test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，不登记到 user.yaml', async () => {
+test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团队资源集登记在 config.yaml', async () => {
   const previous = { APPDATA: process.env.APPDATA, LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG };
   const { root, shared, mcpConfig } = await sandbox();
   try {
@@ -106,10 +106,10 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，不
     assert.deepEqual(discovery.prerequisites.mcp.map(item => item.server), ['yunxiao']);
     assert.equal(parsed.nodes.find(node => node.id === 'p2-design').prerequisites, undefined, '清空后的 prerequisites 不留空壳');
     assert.ok(written.includes('#'), '剔除应保留原文件注释');
-    const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
-    assert.deepEqual(user.resources.skills, ['brainstorming']);
-    assert.deepEqual(user.resources.mcps, ['yunxiao']);
-    assert.deepEqual(user.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
+    const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
+    assert.deepEqual(teamConfig.resources.skills, ['brainstorming']);
+    assert.deepEqual(teamConfig.resources.mcps, ['yunxiao']);
+    assert.deepEqual(teamConfig.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
   } finally {
     restore(previous);
     await cleanupWorkspace(root);
@@ -156,10 +156,10 @@ test('项目已有流程副本时不覆盖，但缺失资源不登记且提示�
 
     await applyInit(project, preview);
     assert.equal(await readFile(path.join(project, '.spec', 'flows', 'custom.yaml'), 'utf8'), flow, '已有副本必须原样保留');
-    const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
-    assert.ok(!user.resources.skills.includes('absent-skill'));
-    assert.ok(!user.resources.mcps.includes('absent-mcp'));
-    assert.deepEqual(user.flowResources.custom.nodes.design, { skills: ['present-skill'], mcp: ['present-mcp'] });
+    const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
+    assert.ok(!teamConfig.resources.skills.includes('absent-skill'));
+    assert.ok(!teamConfig.resources.mcps.includes('absent-mcp'));
+    assert.deepEqual(teamConfig.flowResources.custom.nodes.design, { skills: ['present-skill'], mcp: ['present-mcp'] });
   } finally {
     restore(previous);
     await cleanupWorkspace(root);

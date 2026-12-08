@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
-import { packageRoot, projectPath, readLayered, readYaml, validName, type FeatureMode, type PlainObject } from '../config/index.js';
+import { packageRoot, projectPath, readLayered, readYaml, validName, type FeatureMode, type PlainObject, refreshCache } from '../config/index.js';
 import { BUILTIN_TEMPLATE_NAMES, builtinTemplatePath, renderTemplate } from '../templates/index.js';
 import { copySkillFiles, listSharedSkills, probeResources, sharedSkillsRoot, type ResourceProbe } from '../resources/index.js';
 import { loadCatalog, mcpGuidance, skillGuidance, type ResourceCatalog } from '../resources/catalog.js';
@@ -10,7 +10,8 @@ import { pruneFlowResources, type PrunedDeclaration } from '../resources/prune.j
 import { collectFlowResources, collectFlowResourcesFromContent } from '../sync/index.js';
 import { validProfileId } from '../resources/agents.js';
 
-export type AgentsMdChoice = 'use-existing' | 'create' | 'skip' | 'inject';
+/** AGENTS.md 只保留两种实验期选项：注入受管指引，或完全不改动。 */
+export type AgentsMdChoice = 'inject' | 'skip';
 /** 文档模板落地方式：copy 复制到项目模板目录，skip 表示只用包内内置版本。 */
 export type TemplatesChoice = 'copy' | 'skip';
 /**
@@ -152,7 +153,8 @@ function assertSelection(selection: unknown): InitSelection {
   validName(input.defaultFlow, '默认流程');
   if (!flows.includes(input.defaultFlow)) throw new Error(`默认流程 ${input.defaultFlow} 必须包含在 flows 中`);
   if (input.featuresMode !== 'page' && input.featuresMode !== 'module') throw new Error('featuresMode 只能是 page 或 module');
-  const agentsMd = 'inject' as AgentsMdChoice;
+  const agentsMd = (input.agentsMd ?? 'inject') as AgentsMdChoice;
+  if (!['inject', 'skip'].includes(agentsMd)) throw new Error("agentsMd 只能是 'inject' 或 'skip'");
   const templates = (input.templates ?? 'copy') as TemplatesChoice;
   if (!['copy', 'skip'].includes(templates)) throw new Error("templates 只能是 'copy' 或 'skip'");
   const skillInstall = (input.skillInstall ?? 'project') as SkillInstallChoice;
@@ -182,14 +184,17 @@ function assertSelection(selection: unknown): InitSelection {
   };
 }
 
-function configDocument(selection: InitSelection, variables: PlainObject = {}): PlainObject {
+function configDocument(selection: InitSelection, variables: PlainObject = {}, resources: PlainObject = { skills: [], mcps: [] }, flowResources: InitPreview['flowResources'] = {}): PlainObject {
   const pageSourceRoot = selection.pageSourceRoot ?? (selection.featuresMode === 'page' ? DEFAULTS.pageSourceRoot : DEFAULTS.pageSourceRoot);
   return {
     // 团队公共配置层，进 Git；个人差异写在 .spec/user.yaml 的同名键覆盖（该层不进 Git）。
     version: 2,
     flows: { enabled: selection.flows, default: selection.defaultFlow },
     features: { mode: selection.featuresMode },
-    resources: { skills: [], mcps: [] },
+    // 团队资源集与流程资源索引都落在团队层：B clone 即继承，无需重复 init。
+    // copilotProfile 作为团队默认写入，个人可在 user.yaml 覆盖。
+    resources,
+    flowResources,
     // 覆盖重写时保留原有项目变量，流程里的 {project.x} 才不会失效。
     ...(Object.keys(variables).length ? { variables } : {}),
     output: {
@@ -220,25 +225,22 @@ function configDocument(selection: InitSelection, variables: PlainObject = {}): 
 
 /**
  * 个人覆盖层 user.yaml（带注释头）：同名键覆盖 .spec/config.yaml，未写的沿用公共值。
- * 只放本机相关与 sync 派生内容；features.mode 属团队默认写入 config，个人可在本文件覆盖。
+ * 团队资源集（resources.skills/mcps、flowResources、copilotProfile 默认）现在都落在 config.yaml；
+ * 本文件默认几乎为空，只在个人需要定制时取消注释填写——例如整体重写 resources.skills 精简掉不想要的技能。
  */
-function userDocument(selection: InitSelection, flowResources: InitPreview['flowResources'], available: { skills: string[]; mcps: string[] }): string {
-  const body = stringify({
-    version: 2,
-    resources: {
-      skills: available.skills,
-      mcps: available.mcps,
-      ...(selection.copilotProfile ? { copilotProfile: selection.copilotProfile } : {}),
-    },
-    flowResources,
-  }, { lineWidth: 0, indent: 2 });
+function userDocument(): string {
   return [
-    '# lm-spec 个人配置层：同名键覆盖 .spec/config.yaml 的团队默认值，未写的沿用公共配置。',
-    '# 本文件属于个人定制，不建议提交 Git；建议将 .spec/user.yaml 加入 .gitignore。',
-    '# 可覆盖任意项，例如 features.mode、flows.default、output.root、agents.default。',
-    '# resources.skills / resources.mcps 与 flowResources 由 init 探测、sync 维护；copilotProfile 是本机 VS Code profile。',
+    '# lm-spec 个人配置层：同名键覆盖 .spec/config.yaml 的团队默认，未写的沿用公共值。',
+    '# 本文件属于个人定制，不进 Git（init 已把 .spec/user.yaml 加入 .gitignore）。',
+    '# 团队资源集与流程资源索引（resources.skills/mcps、flowResources）默认在 config.yaml；个人不想要某些技能/MCP 时，',
+    '# 取消下方注释并整体重写为自己要用的清单（数组是整体替换，不是追加）。',
+    '# resources:',
+    '#   skills: [an-ui, brainstorming]   # 只保留你要的技能，去掉即豁免',
+    '#   mcps: [gitnexus]                 # 只保留你要的 MCP',
+    '#   copilotProfile: "<你的 profile>"  # 本机 VS Code profile 与团队默认不同时才填',
+    '# resources.skillInstall / resources.mcpTargets 由 lm-spec user config 保存，供 skill install 与 mcp config 使用默认位置。',
     '',
-    body,
+    'version: 2',
   ].join('\n');
 }
 
@@ -354,8 +356,6 @@ interface ExistingState {
   conflicts: string[];
   /** 已有 user.yaml 的判定结果与保留内容。 */
   userLayer: { action: 'create' | 'skip-existing' | 'overwrite'; kept: PlainObject; note: string | null };
-  /** 个人层已记录的 VS Code profile；本次未显式选择时沿用。 */
-  keptCopilotProfile?: string;
   /** config.yaml 存在但无法解析，本次保留原文件不覆盖。 */
   configUnreadable?: boolean;
 }
@@ -363,8 +363,10 @@ interface ExistingState {
 /**
  * 读取已有个人覆盖层，决定 user.yaml 本次动作并给出说明。
  * - 不存在：create。
- * - 新分层格式（version 2 且无 initialization）：保留个人定制（skip-existing），返回其内容参与生效合并。
- * - 旧单层格式：升级重写为新的个人层文档（overwrite），resources/flowResources 由本次 init 重新探测生成。
+ * - 新分层格式（version 2、无 initialization 且不含 flowResources）：保留个人定制（skip-existing），返回其内容参与生效合并。
+ * - 旧版分层格式（version 2 但把 resources/flowResources 写在个人层）：迁移为新的空模板（overwrite），
+ *   资源清单由本次 init 重新生成写入 config.yaml 团队层，个人层不再保留这些机器相关的旧值。
+ * - 旧单层格式（含 initialization）：升级为分层文档（overwrite），资源声明由本次探测写入 config。
  * - 无法解析：保留原文件不动，只记冲突，绝不覆盖。
  */
 async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-existing' | 'overwrite'; kept: PlainObject; note: string | null }> {
@@ -376,13 +378,19 @@ async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-e
   } catch (error) {
     return { action: 'skip-existing', kept: {}, note: `.spec/user.yaml 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}` };
   }
-  if (parsed.version === 2 && parsed.initialization === undefined) return { action: 'skip-existing', kept: parsed, note: null };
-  // 旧单层格式：升级为分层文档，但保留本机 copilotProfile（个人标识，不该被探测值覆盖）。
-  const legacyProfile = isRecord(parsed.initialization) && typeof parsed.initialization.copilotProfile === 'string' ? parsed.initialization.copilotProfile : undefined;
+  if (parsed.version === 2) {
+    // 旧版把 resources/flowResources 写在个人层：检测到 flowResources 即迁移，个人层重置为空模板（kept={}），
+    // 资源清单改由本次 init 写入 config.yaml；个人真正需要的覆盖项在迁移后由用户自行按需填写。
+    if (parsed.initialization !== undefined || parsed.flowResources !== undefined) {
+      return { action: 'overwrite', kept: {}, note: '.spec/user.yaml 原把资源清单（resources/flowResources）写在个人层，本次已迁移到 config.yaml 团队层；个人层重置为空模板，如需个人豁免请在新版 user.yaml 整体重写 resources.skills/mcps。' };
+    }
+    return { action: 'skip-existing', kept: parsed, note: null };
+  }
+  // 旧单层格式：升级为分层文档；资源声明由本次探测写入 config，不再保留 initialization 里的机器相关记录。
   return {
     action: 'overwrite',
-    kept: legacyProfile ? { resources: { copilotProfile: legacyProfile } } : {},
-    note: '.spec/user.yaml 为旧单层格式，本次已升级为分层格式（保留本机 copilotProfile；原 initialization 其他记录字段不再保留，资源声明按本次探测重新生成）',
+    kept: {},
+    note: '.spec/user.yaml 为旧格式，本次已升级为空模板：团队资源集写入 config.yaml，个人层只保留真正想覆盖的内容（如需个人豁免请整体重写 resources.skills/mcps）。',
   };
 }
 
@@ -418,8 +426,6 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   if (typeof keptTemplates.dir === 'string' && keptTemplates.dir) state.templatesDir = keptTemplates.dir;
   if (typeof keptOutput.root === 'string' && keptOutput.root) state.docsRoot = keptOutput.root;
   const keptVariables = isRecord(userLayer.kept.variables) ? userLayer.kept.variables : {};
-  const keptResources = isRecord(userLayer.kept.resources) ? userLayer.kept.resources : {};
-  state.keptCopilotProfile = typeof keptResources.copilotProfile === 'string' ? keptResources.copilotProfile : undefined;
 
   // 已存在的 config.yaml：解析成功则保留其 variables（覆盖重写时不丢项目变量），解析失败则保留原文件不覆盖。
   let configVariables: PlainObject = {};
@@ -531,7 +537,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     }
     warnings.push(`流程资源存在 ${removed.length} 项拟剔除声明（未选择或不可用），详见 removed 与 actions；已有流程文件不覆盖`);
   }
-  // user.yaml 只记录探测命中的资源，缺失项既不登记也不留在流程声明里。
+  // 团队资源集只记录探测命中的资源，缺失项既不登记也不留在流程声明里；现在写入 config.yaml 团队层。
   const available = {
     skills: [...declaredSkills].filter((name) => !missingSkills.has(name)),
     mcps: [...declaredMcps].filter((name) => !missingMcps.has(name)),
@@ -542,8 +548,16 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   }
   if (chosen.featuresMode === 'page' && chosen.pageSourceRoot === undefined) warnings.push(`未指定 pageSourceRoot，按默认值 ${DEFAULTS.pageSourceRoot} 写入 output.features.pageSourceRoot，请按项目实际页面目录确认`);
 
-  // config.yaml 是 init 生成的默认配置：已存在时直接重写为本次选择（保留 variables）；无法解析才保留不动。
-  const configContent = stringify(configDocument(chosen, existing.configVariables), { lineWidth: 0, indent: 2 });
+  // copilotProfile 团队默认取本次探测/选择结果；个人差异留在 user.yaml 由 deepMerge 覆盖。
+  const teamProfile = chosen.copilotProfile;
+  const resourcesForConfig: PlainObject = {
+    skills: available.skills,
+    mcps: available.mcps,
+    ...(teamProfile ? { copilotProfile: teamProfile } : {}),
+  };
+
+  // config.yaml 是 init 生成的默认配置：已存在时直接重写为本次选择（保留 variables），并承载团队资源集与 flowResources；无法解析才保留不动。
+  const configContent = stringify(configDocument(chosen, existing.configVariables, resourcesForConfig, flowResources), { lineWidth: 0, indent: 2 });
   const configAbsolute = await projectPath(root, '.spec/config.yaml');
   if (existing.configUnreadable) {
     files.push({ path: '.spec/config.yaml', content: configContent, action: 'skip-existing' });
@@ -554,10 +568,9 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     files.push({ path: '.spec/config.yaml', content: configContent, action: 'create' });
   }
 
-  // user.yaml 按个人层判定处理：新格式保留，旧格式升级重写，不存在则新建。
+  // user.yaml 按个人层判定处理：新格式保留个人覆盖键，旧格式/旧版分层迁移为空模板，不存在则新建。
   const userLayer = existing.userLayer;
-  const resolvedProfile = chosen.copilotProfile ?? existing.keptCopilotProfile;
-  const userContent = userDocument({ ...chosen, ...(resolvedProfile ? { copilotProfile: resolvedProfile } : {}) }, flowResources, available);
+  const userContent = userDocument();
   if (userLayer.action === 'skip-existing') {
     files.push({ path: '.spec/user.yaml', content: userContent, action: 'skip-existing' });
     skipped.push('.spec/user.yaml');
@@ -567,14 +580,16 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     files.push({ path: '.spec/user.yaml', content: userContent, action: 'create' });
   }
 
-  // 个人覆盖层不进 Git：把 .spec/user.yaml 追加到项目 .gitignore（已有则不重复，保留原内容与注释）。
+  // 个人覆盖层与合并缓存不进 Git：把 .spec/user.yaml 与 .spec/.cache/ 追加到项目 .gitignore（已有则不重复，保留原内容与注释）。
   const gitignoreFile = await projectPath(root, '.gitignore');
   const gitignoreExists = await exists(gitignoreFile);
   const gitignoreOriginal = gitignoreExists ? await readFile(gitignoreFile, 'utf8') : null;
-  const ignoreEntry = '.spec/user.yaml';
-  const alreadyIgnored = gitignoreOriginal !== null && gitignoreOriginal.split(/\r?\n/).some(line => line.trim() === ignoreEntry);
-  if (!alreadyIgnored) {
-    const merged = gitignoreOriginal === null ? `${ignoreEntry}\n` : `${gitignoreOriginal.replace(/\s*$/, '')}\n\n# lm-spec 个人配置层，不提交\n${ignoreEntry}\n`;
+  const ignoreEntries = ['.spec/user.yaml', '.spec/.cache/'];
+  const existingLines = gitignoreOriginal === null ? [] : gitignoreOriginal.split(/\r?\n/).map(line => line.trim());
+  const missingEntries = ignoreEntries.filter(entry => !existingLines.includes(entry));
+  if (missingEntries.length) {
+    const block = `# lm-spec 个人配置层与合并缓存，不提交\n${missingEntries.join('\n')}\n`;
+    const merged = gitignoreOriginal === null ? block : `${gitignoreOriginal.replace(/\s*$/, '')}\n\n${block}`;
     files.push({ path: '.gitignore', content: merged, action: gitignoreExists ? 'merge' : 'create', ...(gitignoreExists ? { baseline: gitignoreOriginal } : {}) });
   } else {
     skipped.push('.gitignore');
@@ -584,14 +599,8 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   const agentsFile = await projectPath(root, 'AGENTS.md');
   const agentsExists = await exists(agentsFile);
   const originalAgents = agentsExists ? await readFile(agentsFile, 'utf8') : null;
-  // AGENTS.md 本体：create 写模板，use-existing 沿用，skip 不动；inject 交给下方标记段处理。
-  if (chosen.agentsMd === 'create') {
-    if (agentsExists) { skipped.push('AGENTS.md'); warnings.push('AGENTS.md 已存在，按不覆盖原则沿用原文件'); }
-    else files.push({ path: 'AGENTS.md', content: agentsMdTemplate(), action: 'create' });
-  } else if (chosen.agentsMd === 'use-existing') {
-    if (agentsExists) skipped.push('AGENTS.md');
-    else warnings.push('AGENTS.md 不存在，本次选择沿用已有文件，因此未生成');
-  } else if (chosen.agentsMd === 'skip') {
+  // AGENTS.md 本体：skip 保持不动；inject 交给下方标记段处理。
+  if (chosen.agentsMd === 'skip') {
     if (agentsExists) skipped.push('AGENTS.md');
     else warnings.push('已选择跳过 AGENTS.md，项目指令需由宿主或人工准备');
   }
@@ -708,5 +717,7 @@ export async function applyInit(root: string, preview: InitPreview | InitPreview
       created.push(`shared:${preview.sharedSkill.name}/${file.path}`);
     }
   }
+  const cache = await refreshCache(root);
+  created.push(cache.configPath, ...cache.flowPaths);
   return { created, overwritten, directories: madeDirectories, skipped };
 }
