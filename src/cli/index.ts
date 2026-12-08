@@ -166,7 +166,7 @@ async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
     docsRoot: flagValue(parsed.flags, 'docs-root') ?? 'docs',
     pageSourceRoot: flagValue(parsed.flags, 'page-source-root'),
     copilotProfile: flagValue(parsed.flags, 'vscode-profile'),
-    agentsMd: flagValue(parsed.flags, 'agents-md') ?? 'use-existing',
+    agentsMd: 'inject',
     templates: flagValue(parsed.flags, 'templates') ?? 'copy',
     skillInstall: flagValue(parsed.flags, 'skill-install') ?? 'project',
   };
@@ -177,7 +177,7 @@ async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
     if (profiles.length === 1) preview = await previewInit(root, { ...selection, copilotProfile: profiles[0].id });
   }
   if (hasFlag(parsed.flags, 'preview')) {
-    output({ message: '以下为拟创建内容，已存在的文件不会被修改。resources 是资源存在性探测，removed 是将被剔除的声明，actions 是待补齐动作。去掉 --preview 即执行初始化；在交互终端运行 lm-spec init 可使用初始化向导。', ...preview });
+    output({ message: '以下为拟写入内容：config.yaml 作为默认配置会被重写，新格式 user.yaml 保留个人定制、旧格式升级为分层，AGENTS.md 注入标记段，已存在的流程副本与模板不覆盖。resources 是资源存在性探测，removed 是将被剔除的声明，actions 是待补齐动作。去掉 --preview 即执行初始化；在交互终端运行 lm-spec init 可使用初始化向导。', ...preview });
     return;
   }
   const result: InitApplyResult = await applyInit(root, preview);
@@ -313,16 +313,47 @@ function mcpDeclarations(node: PlainObject): { server: string; required: boolean
   return declarations;
 }
 
+/**
+ * 输出分层合并后的生效配置：config.yaml 被 user.yaml 覆盖后的结果。
+ * 只做配置解析，不探测技能、MCP 与适配器（那是 doctor 的职责），供 AI 直接取用而不必自己读两个文件合并。
+ */
+async function commandConfig(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await loadProjectContext(root);
+  const view = {
+    workspace: root,
+    legacy: context.legacy,
+    flows: context.config.flows,
+    features: { mode: context.config.features?.mode, dir: context.featuresDir },
+    docsRoot: context.docsRoot,
+    changesDir: context.changesDir,
+    templatesDir: context.templatesDir,
+    resources: context.config.resources ?? {},
+    agentsDefault: context.config.agents?.default,
+    variables: context.variables,
+  };
+  if (hasFlag(parsed.flags, 'json')) { output(view); return; }
+  output([
+    `工作区：${root}`,
+    `启用流程：${view.flows.enabled.join('、')}（默认 ${view.flows.default}）`,
+    `功能说明：${view.features.mode}，目录 ${view.features.dir}`,
+    `文档根目录：${view.docsRoot}；需求目录 ${view.changesDir}；模板目录 ${view.templatesDir}`,
+    `可用技能：${(view.resources.skills as string[] | undefined)?.join('、') || '无'}；MCP：${(view.resources.mcps as string[] | undefined)?.join('、') || '无'}`,
+    `默认执行宿主：${view.agentsDefault ?? '未配置'}`,
+    ...(view.legacy ? ['提示：配置为旧单层格式，运行 lm-spec init 迁移到分层格式。'] : []),
+  ].join('\n'));
+}
+
 async function commandDoctor(root: string): Promise<void> {
   const issues: { level: 'error' | 'warn'; code: string; message: string }[] = [];
   let context: Awaited<ReturnType<typeof loadProjectContext>>;
   try { context = await loadProjectContext(root); }
   catch (error: any) { output({ healthy: false, issues: [{ level: 'error', code: 'L01', message: error.message }] }); process.exitCode = 1; return; }
-  if (!['page', 'module'].includes(context.user.features?.mode)) issues.push({ level: 'error', code: 'L01', message: 'user.yaml 缺少 features.mode，请重新初始化或确认文档组织方式' });
+  if (context.config.features?.mode !== 'page' && context.config.features?.mode !== 'module') issues.push({ level: 'error', code: 'L01', message: '生效配置缺少 features.mode，请重新初始化或确认文档组织方式' });
   const pageSourceRoot = context.config.output.features.pageSourceRoot;
-  if (context.user.features?.mode === 'page' && pageSourceRoot) {
+  if (context.config.features?.mode === 'page' && pageSourceRoot) {
     try { await projectPath(root, pageSourceRoot); } catch (error: any) { issues.push({ level: 'error', code: 'L01', message: `页面源码根目录无效: ${error.message}` }); }
   }
+  if (context.legacy) issues.push({ level: 'warn', code: 'L01', message: '配置为旧单层格式，建议运行 lm-spec init 迁移到分层格式（config.yaml 团队公共 + user.yaml 个人覆盖，user.yaml 不进 Git）' });
   const host = detectHost();
   const declaredSkills = new Set<string>();
   const declaredMcps = new Set<string>();
@@ -341,8 +372,8 @@ async function commandDoctor(root: string): Promise<void> {
       }
     }
   }
-  const initialization = context.user.initialization as PlainObject | undefined;
-  const copilotProfile = typeof initialization?.copilotProfile === 'string' ? initialization.copilotProfile : undefined;
+  const resourcesConfig = (context.config.resources ?? {}) as PlainObject;
+  const copilotProfile = typeof resourcesConfig.copilotProfile === 'string' ? resourcesConfig.copilotProfile : undefined;
   const resources: ResourceProbe = await probeResources(root, [...declaredSkills], [...declaredMcps], { copilotProfile });
   const missingSkills = new Set(resources.skills.filter(item => item.missing).map(item => item.name));
   const missingMcps = new Set(resources.mcps.filter(item => item.missing).map(item => item.name));
@@ -360,7 +391,7 @@ async function commandDoctor(root: string): Promise<void> {
       continue;
     }
     if (item.kind === 'mcp' && !item.required) continue;
-    const registered: string[] = context.user.flowResources?.[item.flow]?.nodes?.[item.node]?.[item.kind === 'skill' ? 'skills' : 'mcp'] ?? [];
+    const registered: string[] = context.config.flowResources?.[item.flow]?.nodes?.[item.node]?.[item.kind === 'skill' ? 'skills' : 'mcp'] ?? [];
     if (!registered.includes(item.name)) issues.push({ level: 'warn', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 声明的${item.kind === 'skill' ? '技能' : '必需 MCP'} ${item.name} 已存在，但 user.yaml 未登记，建议 lm-spec sync --flow ${item.flow}` });
   }
   const adapters = { copilot: createAdapterSafe('copilot'), dsh: createAdapterSafe('dsh') };
@@ -370,7 +401,7 @@ async function commandDoctor(root: string): Promise<void> {
     host,
     flows: context.config.flows,
     docsRoot: context.docsRoot,
-    features: { mode: context.user.features?.mode, dir: context.featuresDir },
+    features: { mode: context.config.features?.mode, dir: context.featuresDir },
     resources,
     adapters,
     issues,
@@ -877,6 +908,7 @@ async function commandTemplate(root: string, parsed: ParsedArgs): Promise<void> 
 
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
   init: commandInit,
+  config: commandConfig,
   doctor: root => commandDoctor(root),
   sync: commandSync,
   catalog: commandCatalog,
@@ -911,10 +943,11 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '             [--page-source-root src/pages] [--skills x,y] [--mcps a,b]',
     '             [--skill-install project|shared|skip]',
     '             [--vscode-profile default|<profile-id>]',
-    '             [--agents-md use-existing|inject|create|skip] [--templates copy|skip] [--preview]',
+    '             [--templates copy|skip] [--preview]',
     '             [--gitnexus-index yes|no] [--gitnexus-download yes|no] [--gitnexus-storage <项目内相对路径>] [--interactive]',
     '',
-    '默认直接写入；加 --preview 只展示拟创建内容而不落盘。已存在的文件一律保留。',
+    '默认直接写入；加 --preview 只展示拟写入内容而不落盘。config.yaml 作为默认配置会被重写（保留 variables）；新格式 user.yaml 保留个人定制，旧格式升级为分层；AGENTS.md、流程副本与模板已存在时不覆盖。',
+    'AGENTS.md 固定使用 lm-spec 管理段：已有文件注入指引，不存在时创建；已有的 lm-spec 管理段保持幂等。',
     '--vscode-profile 指定 VS Code 默认配置或 profile ID，用于限定 MCP 检测范围。',
     '技能与 MCP 逐项探测真实存在性：resources 是查过的位置，removed 是将被剔除的声明，actions 是待补齐动作。',
     '缺失的技能与 MCP 一律从项目流程副本剔除。--skill-install 指定缺失技能补装到哪里：project 装到项目 .agents/skills（默认），shared 装到公共 ~/.agents/skills，skip 不补装；补装用 lm-spec skill install。',
@@ -925,7 +958,8 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '改过位置后项目根若残留旧 .gitnexus，init 只提示手动删除，不自动迁移；注册表在用户主目录，换机器需重新 init。',
     'GitNexus 项目解析期间可能自行联网获取数据库扩展，与 npm 下载选项分开。',
   ],
-  doctor: ['lm-spec doctor', '', '检查配置、功能说明模式、流程声明的技能与 MCP 是否真实存在（L06 error）、user.yaml 是否漏登记（L06 warn）与两个适配器的能力声明；resources 列出实际查过的位置。'],
+  config: ['lm-spec config [--json]', '', '输出 .spec/config.yaml 被 .spec/user.yaml 覆盖后的生效配置（流程、功能说明模式、文档目录、可用资源、默认宿主）。', '只解析配置，不探测技能、MCP 与适配器；需要这些用 doctor。默认输出可读文本，--json 输出结构化结果。'],
+  doctor: ['lm-spec doctor', '', '检查配置、功能说明模式、流程声明的技能与 MCP 是否真实存在（L06 error）、flowResources 是否漏登记（L06 warn）、旧单层格式是否需迁移，与两个适配器的能力声明；resources 列出实际查过的位置。'],
   clean: [
     'lm-spec clean [--preview] [--keep-shared]',
     '',

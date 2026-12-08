@@ -22,7 +22,7 @@ test('init 后 GitNexus 解析必须单独选择，并区分跳过、执行和�
     if (process.platform === 'win32') {
       await writeFile(path.join(fakebin, 'npx.cmd'), '@echo off\r\nsetlocal enabledelayedexpansion\r\necho %*>> "%LM_TEST_NPX_LOG%"\r\necho STORAGE=!GITNEXUS_STORAGE_PATH!>> "%LM_TEST_NPX_LOG%"\r\nif "%LM_TEST_NPX_MODE%"=="download-fails" exit /b 7\r\nif "%LM_TEST_NPX_MODE%"=="analysis-fails" if "%3"=="analyze" exit /b 7\r\nif "%LM_TEST_NPX_MODE%"=="fts-missing" if "%3"=="analyze" echo FTS extension unavailable; full-text/BM25 search is disabled\r\nexit /b 0\r\n');
     } else {
-      await writeFile(path.join(fakebin, 'npx'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LM_TEST_NPX_LOG"\nprintf "STORAGE=%s\\n" "$GITNEXUS_STORAGE_PATH" >> "$LM_TEST_NPX_LOG"\n[ "$LM_TEST_NPX_MODE" = download-fails ] && exit 7\n[ "$LM_TEST_NPX_MODE" = analysis-fails ] && [ "$3" = analyze ] && exit 7\n[ "$LM_TEST_NPX_MODE" = fts-missing ] && [ "$3" = analyze ] && echo "FTS extension unavailable; full-text/BM25 search is disabled"\nexit 0\n', { mode: 0o755 });
+      await writeFile(path.join(fakebin, 'npx'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LM_TEST_NPX_LOG"\nprintf "STORAGE=%s\\n" "$GITNEXUS_STORAGE_PATH" >> "$LM_TEST_NPX_LOG"\n[ "$LM_TEST_NPX_MODE" = download-fails ] && exit 7\n[ "$LM_TEST_NPX_MODE" = analysis-fails ] && [ "$3" = analyze ] && exit 7\n[ "$LM_TEST_NPX_MODE" = fts-missing ] && [ "$3" = analyze ] && echo "FTS extension unavailable; full-text/BM25 search is disabled"\n[ "$LM_TEST_NPX_MODE" = noisy-ok ] && [ "$3" = analyze ] && echo \'{"level":40,"msg":"diagnostic"}\'\nexit 0\n', { mode: 0o755 });
     }
     const env = { ...process.env, APPDATA: path.join(root, 'appdata'), PATH: `${fakebin}${path.delimiter}${process.env.PATH}`, LM_TEST_NPX_LOG: log,
       LM_TEST_NPX_MODE: 'ok', LM_SPEC_SHARED_SKILLS: path.join(root, 'shared') };
@@ -46,7 +46,9 @@ test('init 后 GitNexus 解析必须单独选择，并区分跳过、执行和�
     const executedJson = JSON.parse(executed.stdout);
     assert.equal(executedJson.gitnexus.status, 'succeeded');
     assert.match(await readFile(log, 'utf8'), /--no-install\s+gitnexus@1\.6\.12\s+analyze\s+--index-only/);
-    assert.equal(await readFile(path.join(project, 'AGENTS.md'), 'utf8'), '已有指令\n');
+    const agents = await readFile(path.join(project, 'AGENTS.md'), 'utf8');
+    assert.match(agents, /已有指令/);
+    assert.match(agents, /lm-spec:begin/);
     // 默认沿用 GitNexus 原生位置：不注入 GITNEXUS_STORAGE_PATH，报告给出 <root>/.gitnexus。
     assert.equal(path.resolve(executedJson.gitnexus.storagePath), path.resolve(project, '.gitnexus'));
     const executedLog = await readFile(log, 'utf8');
@@ -83,6 +85,13 @@ test('init 后 GitNexus 解析必须单独选择，并区分跳过、执行和�
     assert.equal(JSON.parse(noSearch.stdout).gitnexus.status, 'succeeded');
     assert.match(JSON.parse(noSearch.stdout).warnings.join(' '), /全文|BM25/);
 
+    // 成功结果只保留状态与索引位置；GitNexus 大量诊断输出不放进 init JSON。
+    const noisy = run(['--gitnexus-index', 'yes'], { ...env, LM_TEST_NPX_MODE: 'noisy-ok' });
+    assert.equal(noisy.status, 0, noisy.stderr);
+    const noisyJson = JSON.parse(noisy.stdout).gitnexus;
+    assert.equal(noisyJson.status, 'succeeded');
+    assert.equal(noisyJson.detail, undefined);
+
     const failed = run(['--gitnexus-index', 'yes', '--gitnexus-download', 'yes'], { ...env, LM_TEST_NPX_MODE: 'analysis-fails' });
     assert.notEqual(failed.status, 0);
     assert.equal(JSON.parse(failed.stdout).gitnexus.status, 'failed');
@@ -112,7 +121,8 @@ test('只有实际选择 GitNexus 才提供解析，缺失资源时不执行', a
     assert.equal(JSON.parse(plain.stdout).gitnexus, undefined);
     const notApplied = run(noSelection, ['--flows', 'front-end', '--default-flow', 'front-end']);
     assert.equal(notApplied.status, 0, notApplied.stderr);
-    assert.equal(JSON.parse(notApplied.stdout).gitnexus, undefined, '已有 standard 配置未被覆盖，未应用的页面流程不能触发解析');
+    // config.yaml 按本次选择重写，front-end 流程生效并声明 gitnexus；该目录无 gitnexus 技能 → 资源不可用，不执行解析。
+    assert.equal(JSON.parse(notApplied.stdout).gitnexus.status, 'unavailable', '覆盖后的 front-end 流程声明 gitnexus，技能缺失应报不可用');
     const absent = run(missing, ['--skills', 'gitnexus', '--gitnexus-index', 'yes']);
     assert.equal(absent.status, 0, absent.stderr);
     assert.equal(JSON.parse(absent.stdout).gitnexus.status, 'unavailable');

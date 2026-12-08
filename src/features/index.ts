@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { projectPath, readYaml, type FeatureMode, type PlainObject } from '../config/index.js';
+import { projectPath, readLayered, type FeatureMode, type PlainObject } from '../config/index.js';
 
 export type { FeatureMode };
 
@@ -44,7 +44,7 @@ const DEFAULT_TEMPLATES: Record<'page' | 'module' | 'feature', string> = {
   module: '{module}/README.md',
   feature: '{module}/{feature}.md',
 };
-const MODE_CONFIRM_HINT = '请在 .spec/user.yaml 的 features.mode 中确认使用 page 或 module，未确认时不做猜测';
+const MODE_CONFIRM_HINT = '请在 .spec/config.yaml（团队默认）或 .spec/user.yaml（个人覆盖）的 features.mode 中确认使用 page 或 module，未确认时不做猜测';
 
 function isRecord(value: unknown): value is PlainObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -156,16 +156,17 @@ interface FeatureLocations {
 }
 
 async function readLocations(root: string): Promise<FeatureLocations> {
-  const config = await readYaml(await projectPath(root, '.spec/config.yaml'));
-  let user: PlainObject;
+  // 走分层合并视图：features.mode 与 output 都取生效值（config 被 user 覆盖后）。
+  let merged: { config: PlainObject };
   try {
-    user = await readYaml(await projectPath(root, '.spec/user.yaml'));
+    merged = await readLayered(root);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code ?? (error as { cause?: NodeJS.ErrnoException })?.cause?.code;
-    if (code !== 'ENOENT') throw error;
-    throw new Error(`无法读取 .spec/user.yaml，因此无法确定功能说明模式。${MODE_CONFIRM_HINT}`, { cause: error });
+    if (code === 'ENOENT') throw new Error(`缺少 .spec/config.yaml 或 .spec/user.yaml，无法确定功能说明模式。${MODE_CONFIRM_HINT}`, { cause: error });
+    throw error;
   }
-  const mode = section(user.features, 'user.yaml features').mode;
+  const config = merged.config;
+  const mode = section(config.features, 'features').mode;
   if (mode !== 'page' && mode !== 'module') throw new Error(`功能说明模式缺失或无效（当前为 ${JSON.stringify(mode) ?? '未设置'}）。${MODE_CONFIRM_HINT}`);
   const output = section(config.output, 'output');
   const features = section(output.features, 'output.features');

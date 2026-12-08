@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { loadAgents, agentDefinition, expandProbeGlob } from '../dist/resources/agents.js';
+import { vscodeProfiles } from '../dist/resources/agents.js';
 import { mcpConfigCandidates, probeResources } from '../dist/resources/index.js';
 import { mcpConfigTarget } from '../dist/resources/mcp-config.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
@@ -112,6 +113,29 @@ test('probeGlob 的一层通配展开为全部 profile 的 patch 文件', async 
     assert.equal(probe.mcps[0].missing, false, '非默认 profile 的服务也应探测到');
     // 目录不存在时返回空，不抛错。
     assert.deepEqual(await expandProbeGlob('{home}/.missing/*/x.yml', project), []);
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
+
+test('VS Code profile 显示用户名称，缺失名称时回退目录 ID', async () => {
+  const { root, project, home, previous } = await sandbox();
+  try {
+    const userRoot = path.join(home, 'AppData', 'Roaming', 'Code', 'User');
+    const named = path.join(userRoot, 'profiles', '-464ae2bb');
+    const unnamed = path.join(userRoot, 'profiles', 'other');
+    await mkdir(named, { recursive: true });
+    await mkdir(unnamed, { recursive: true });
+    await writeFile(path.join(named, 'mcp.json'), '{}');
+    await writeFile(path.join(unnamed, 'mcp.json'), '{}');
+    await mkdir(path.join(userRoot, 'globalStorage'), { recursive: true });
+    await writeFile(path.join(userRoot, 'globalStorage', 'storage.json'), JSON.stringify({
+      userDataProfiles: [{ location: '-464ae2bb', name: '前端开发' }],
+    }));
+    const profiles = await vscodeProfiles(project);
+    assert.ok(profiles.some(item => item.id === '-464ae2bb' && item.display.startsWith('前端开发：')));
+    assert.ok(profiles.some(item => item.id === 'other' && item.display.startsWith('other：')));
   } finally {
     restore(previous);
     await cleanupWorkspace(root);

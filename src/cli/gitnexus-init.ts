@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline/promises';
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 import type { InitPreview } from '../init/index.js';
-import { projectPath, readYaml } from '../config/index.js';
+import { projectPath, readLayered } from '../config/index.js';
 import { collectFlowResources } from '../sync/index.js';
 import { probeResources } from '../resources/index.js';
 
@@ -105,10 +105,10 @@ export async function afterGitNexusInit(
   let skills = preview.selection.skills.includes('gitnexus');
   let mcps = preview.selection.mcps.includes('gitnexus');
   try {
-    const config = await readYaml(path.join(root, '.spec', 'config.yaml'));
-    const user = await readYaml(path.join(root, '.spec', 'user.yaml'));
-    skills ||= Array.isArray(user.initialization?.skills) && user.initialization.skills.includes('gitnexus');
-    mcps ||= Array.isArray(user.initialization?.mcps) && user.initialization.mcps.includes('gitnexus');
+    const { config } = await readLayered(root);
+    const resources = (config.resources ?? {}) as { skills?: unknown; mcps?: unknown };
+    skills ||= Array.isArray(resources.skills) && resources.skills.includes('gitnexus');
+    mcps ||= Array.isArray(resources.mcps) && resources.mcps.includes('gitnexus');
     const flows: string[] = Array.isArray(config.flows?.enabled) ? config.flows.enabled : [];
     const scan = await collectFlowResources(root, flows, config.variables ?? {});
     for (const flow of Object.values(scan.flowResources)) {
@@ -171,5 +171,6 @@ export async function afterGitNexusInit(
     ? ['GitNexus 全文 / BM25 搜索不可用：数据库 FTS 扩展未能加载，请检查解析详情或运行 gitnexus doctor。'] : [];
   const stale = storagePath ? await staleLocalStorageWarning(root, storagePath) : undefined;
   if (stale) warnings.push(stale);
-  return { status: 'succeeded', message: `GitNexus 项目解析完成，索引目录 ${effectiveStorage}。`, ...(outcome.detail ? { detail: outcome.detail } : {}), storagePath: effectiveStorage, ...(warnings.length ? { warnings } : {}) };
+  // 成功时省略 GitNexus 的完整诊断输出；init 只报告结果和索引位置，避免 detail 刷屏。
+  return { status: 'succeeded', message: `GitNexus 项目解析完成，索引目录 ${effectiveStorage}。`, storagePath: effectiveStorage, ...(warnings.length ? { warnings } : {}) };
 }

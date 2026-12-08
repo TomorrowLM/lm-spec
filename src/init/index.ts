@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
-import { packageRoot, projectPath, readYaml, validName, type FeatureMode, type PlainObject } from '../config/index.js';
-import { BUILTIN_TEMPLATE_NAMES, builtinTemplatePath } from '../templates/index.js';
+import { packageRoot, projectPath, readLayered, readYaml, validName, type FeatureMode, type PlainObject } from '../config/index.js';
+import { BUILTIN_TEMPLATE_NAMES, builtinTemplatePath, renderTemplate } from '../templates/index.js';
 import { copySkillFiles, listSharedSkills, probeResources, sharedSkillsRoot, type ResourceProbe } from '../resources/index.js';
 import { loadCatalog, mcpGuidance, skillGuidance, type ResourceCatalog } from '../resources/catalog.js';
 import { pruneFlowResources, type PrunedDeclaration } from '../resources/prune.js';
@@ -60,8 +60,9 @@ export interface InitFile {
   /** 相对项目根目录的路径，使用正斜杠。 */
   path: string;
   content: string;
-  action: 'create' | 'skip-existing' | 'merge';
-  /** merge 动作校验预览时读到的原文，防止应用前被他人改动。 */
+  /** overwrite：init 直接重写已存在的受管文件（config.yaml / 旧格式 user.yaml）。 */
+  action: 'create' | 'skip-existing' | 'merge' | 'overwrite';
+  /** merge/overwrite 校验预览时读到的原文，防止应用前被他人改动。 */
   baseline?: string | null;
 }
 
@@ -98,6 +99,8 @@ export interface InitPreviewInput {
 
 export interface InitApplyResult {
   created: string[];
+  /** init 直接重写的受管文件（config.yaml、旧格式 user.yaml）。 */
+  overwritten: string[];
   directories: string[];
   skipped: string[];
 }
@@ -149,8 +152,7 @@ function assertSelection(selection: unknown): InitSelection {
   validName(input.defaultFlow, '默认流程');
   if (!flows.includes(input.defaultFlow)) throw new Error(`默认流程 ${input.defaultFlow} 必须包含在 flows 中`);
   if (input.featuresMode !== 'page' && input.featuresMode !== 'module') throw new Error('featuresMode 只能是 page 或 module');
-  const agentsMd = input.agentsMd as AgentsMdChoice;
-  if (!['use-existing', 'create', 'skip', 'inject'].includes(agentsMd)) throw new Error("agentsMd 只能是 'use-existing'、'create'、'skip' 或 'inject'");
+  const agentsMd = 'inject' as AgentsMdChoice;
   const templates = (input.templates ?? 'copy') as TemplatesChoice;
   if (!['copy', 'skip'].includes(templates)) throw new Error("templates 只能是 'copy' 或 'skip'");
   const skillInstall = (input.skillInstall ?? 'project') as SkillInstallChoice;
@@ -180,11 +182,16 @@ function assertSelection(selection: unknown): InitSelection {
   };
 }
 
-function configDocument(selection: InitSelection): PlainObject {
+function configDocument(selection: InitSelection, variables: PlainObject = {}): PlainObject {
   const pageSourceRoot = selection.pageSourceRoot ?? (selection.featuresMode === 'page' ? DEFAULTS.pageSourceRoot : DEFAULTS.pageSourceRoot);
   return {
-    version: 1,
+    // 团队公共配置层，进 Git；个人差异写在 .spec/user.yaml 的同名键覆盖（该层不进 Git）。
+    version: 2,
     flows: { enabled: selection.flows, default: selection.defaultFlow },
+    features: { mode: selection.featuresMode },
+    resources: { skills: [], mcps: [] },
+    // 覆盖重写时保留原有项目变量，流程里的 {project.x} 才不会失效。
+    ...(Object.keys(variables).length ? { variables } : {}),
     output: {
       root: selection.docsRoot,
       features: {
@@ -211,22 +218,28 @@ function configDocument(selection: InitSelection): PlainObject {
   };
 }
 
-function userDocument(selection: InitSelection, flowResources: InitPreview['flowResources'], available: { skills: string[]; mcps: string[] }): PlainObject {
-  return {
-    initialization: {
-      template: selection.defaultFlow,
-      agentsMd: selection.agentsMd,
-      templates: selection.templates,
-      skillInstall: selection.skillInstall,
-      docsRoot: selection.docsRoot,
-      flows: selection.flows,
+/**
+ * 个人覆盖层 user.yaml（带注释头）：同名键覆盖 .spec/config.yaml，未写的沿用公共值。
+ * 只放本机相关与 sync 派生内容；features.mode 属团队默认写入 config，个人可在本文件覆盖。
+ */
+function userDocument(selection: InitSelection, flowResources: InitPreview['flowResources'], available: { skills: string[]; mcps: string[] }): string {
+  const body = stringify({
+    version: 2,
+    resources: {
       skills: available.skills,
       mcps: available.mcps,
       ...(selection.copilotProfile ? { copilotProfile: selection.copilotProfile } : {}),
     },
-    features: { mode: selection.featuresMode },
     flowResources,
-  };
+  }, { lineWidth: 0, indent: 2 });
+  return [
+    '# lm-spec 个人配置层：同名键覆盖 .spec/config.yaml 的团队默认值，未写的沿用公共配置。',
+    '# 本文件属于个人定制，不建议提交 Git；建议将 .spec/user.yaml 加入 .gitignore。',
+    '# 可覆盖任意项，例如 features.mode、flows.default、output.root、agents.default。',
+    '# resources.skills / resources.mcps 与 flowResources 由 init 探测、sync 维护；copilotProfile 是本机 VS Code profile。',
+    '',
+    body,
+  ].join('\n');
 }
 
 export function agentsMdTemplate(): string {
@@ -247,33 +260,38 @@ export const AGENTS_MD_END = '<!-- lm-spec:end -->';
 /** 旧版只写了 begin 标记；识别为不完整，避免误当作普通文本再追加一整套管理段。 */
 export const AGENTS_MD_LEGACY_BEGIN = '<!-- lm-spec:begin -->';
 
-/** 公共 lm-spec 技能：init 注入方案时安装，已有文件不覆盖。 */
-const LMSPEC_SKILL_FILES: Record<string, string> = {
-  'SKILL.md': [
-    '---',
-    'name: lm-spec',
-    'description: 使用 lm-spec 流程完成需求、方案、任务、验收与返工；先读项目 .spec 配置，再按流程节点执行。',
-    '---',
-    '',
-    '# lm-spec 流程技能',
-    '',
-    '## 使用步骤',
-    '',
-    '1. 读取项目 `.spec/config.yaml` 与 `.spec/user.yaml`，确认启用流程、默认流程与资源声明。',
-    '2. 需求开发先建 change：`lm-spec start <slug> --title "..." --flow <flow>`；已有 change 用 `lm-spec status` 查看状态。',
-    '3. 按当前节点要求读取技能、MCP 与上游产物；缺失的必需资源按 blocked 回传，不编造资料。',
-    '4. 派发或执行任务用 `lm-spec dispatch <taskId>`；完成后必须回写结构化结论：`lm-spec submit <taskId> --status succeeded|blocked|failed --summary "..."`。',
-    '5. 结果文件必须存在且非空；节点声明 outputs 时逐项核对。',
-    '6. 验收不通过用 `lm-spec review <taskId> --rework --note "..."`；返工按原任务迭代，文档中记录尝试历史。',
-    '',
-    '## 边界',
-    '',
-    '- 不改 `.spec` 配置和流程 YAML，除非需求明确要求；初始化不覆盖已有文件。',
-    '- 需要用户确认的节点先确认再继续。',
-    '- 无法确认的事实标注为未验证，不替换为猜测。',
-    '',
-  ].join('\n'),
-};
+/** 公共 lm-spec 技能随包分发在 assets/skills/lm-spec/，文案不再硬编码在源码里。 */
+function builtinSkillFilePath(name: string): string {
+  return path.join(packageRoot, 'assets', 'skills', 'lm-spec', name);
+}
+
+/**
+ * 按本次初始化的用户选择渲染技能文案：流程名、默认流程、文档目录、
+ * 功能说明模式与已登记资源会代入模板占位符。
+ * 模板缺失返回 null 由调用方降级；存在未定义占位符说明模板与代码不同步，直接报错。
+ */
+async function lmSpecSkillContent(selection: InitSelection, available: { skills: string[]; mcps: string[] }): Promise<string | null> {
+  let raw: string;
+  try {
+    raw = await readFile(builtinSkillFilePath('SKILL.md'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+    return null;
+  }
+  const listed = [
+    available.skills.length ? `技能 ${available.skills.join('、')}` : '',
+    available.mcps.length ? `MCP ${available.mcps.join('、')}` : '',
+  ].filter(Boolean);
+  const { text, unresolved } = renderTemplate(raw, {
+    flows: selection.flows.join('、'),
+    defaultFlow: selection.defaultFlow,
+    docsRoot: selection.docsRoot,
+    featuresModeLabel: selection.featuresMode === 'page' ? '按页面组织' : '按模块或能力组织',
+    resourceLine: listed.length ? `已登记可用${listed.join('、')}。` : '未登记额外技能与 MCP。',
+  });
+  if (unresolved.length) throw new Error(`公共技能模板存在未定义占位符：${unresolved.join('、')}`);
+  return text;
+}
 
 /** 受管理段落：重复注入不重复追加；标记被手工改坏时拒绝，不猜原意。 */
 function injectAgentsMdSection(original: string | null): string {
@@ -281,7 +299,7 @@ function injectAgentsMdSection(original: string | null): string {
     AGENTS_MD_BEGIN,
     '以下内容由 lm-spec 初始化管理，请勿在标记内手工修改。',
     '',
-    '- 需求、方案、任务与验收按 lm-spec 流程执行；先读取并遵循公共技能 lm-spec 的说明。',
+    '- 需求、方案、任务与验收按 lm-spec 技能的流程执行。',
     '- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。',
     '',
     AGENTS_MD_END,
@@ -293,7 +311,7 @@ function injectAgentsMdSection(original: string | null): string {
   if (original.includes(AGENTS_MD_BEGIN) || original.includes(AGENTS_MD_END)) {
     if (begin < 0 || end < 0 || end < begin) throw new Error('AGENTS.md 中的 lm-spec 标记不完整，请手工修复后再注入');
     const managed = original.slice(begin, end + AGENTS_MD_END.length).trim();
-    const expected = `${AGENTS_MD_BEGIN}\n以下内容由 lm-spec 初始化管理，请勿在标记内手工修改。\n\n- 需求、方案、任务与验收按 lm-spec 流程执行；先读取并遵循公共技能 lm-spec 的说明。\n- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。\n${AGENTS_MD_END}`.trim();
+    const expected = `${AGENTS_MD_BEGIN}\n以下内容由 lm-spec 初始化管理，请勿在标记内手工修改。\n\n- 需求、方案、任务与验收按 lm-spec 技能的流程执行。\n- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。\n${AGENTS_MD_END}`.trim();
     if (managed !== expected) {
       // 标记仍配对但内容被人工调整时按幂等处理：段落所有权已明确，不覆盖用户补充内容。
       if (!managed.startsWith(AGENTS_MD_BEGIN) || !managed.endsWith(AGENTS_MD_END)) {
@@ -325,19 +343,54 @@ function previewHash(preview: InitPreviewInput): string {
 }
 
 interface ExistingState {
-  /** 已有配置决定的生效目录与项目变量；无配置时沿用本次选择。 */
+  /** 本次 init 后的生效目录与项目变量；config 被覆盖，个人层保留项参与合并。 */
   docsRoot: string;
   featuresDir: string;
   changesDir: string;
   templatesDir: string;
   variables: PlainObject;
+  /** 仅公共层 config.yaml 原有变量；覆盖重写时原样保留，不混入个人层。 */
+  configVariables: PlainObject;
   conflicts: string[];
+  /** 已有 user.yaml 的判定结果与保留内容。 */
+  userLayer: { action: 'create' | 'skip-existing' | 'overwrite'; kept: PlainObject; note: string | null };
+  /** 个人层已记录的 VS Code profile；本次未显式选择时沿用。 */
+  keptCopilotProfile?: string;
+  /** config.yaml 存在但无法解析，本次保留原文件不覆盖。 */
+  configUnreadable?: boolean;
 }
 
 /**
- * 读取已有同名配置：这些文件不会被写入或追加修改，
- * 这里只收集与本次选择冲突的说明，并按已有配置算出生效的文档目录，
- * 避免为未被应用的选择不必要地建立目录。
+ * 读取已有个人覆盖层，决定 user.yaml 本次动作并给出说明。
+ * - 不存在：create。
+ * - 新分层格式（version 2 且无 initialization）：保留个人定制（skip-existing），返回其内容参与生效合并。
+ * - 旧单层格式：升级重写为新的个人层文档（overwrite），resources/flowResources 由本次 init 重新探测生成。
+ * - 无法解析：保留原文件不动，只记冲突，绝不覆盖。
+ */
+async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-existing' | 'overwrite'; kept: PlainObject; note: string | null }> {
+  const userFile = await projectPath(root, '.spec/user.yaml');
+  if (!(await exists(userFile))) return { action: 'create', kept: {}, note: null };
+  let parsed: PlainObject;
+  try {
+    parsed = await readYaml(userFile);
+  } catch (error) {
+    return { action: 'skip-existing', kept: {}, note: `.spec/user.yaml 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}` };
+  }
+  if (parsed.version === 2 && parsed.initialization === undefined) return { action: 'skip-existing', kept: parsed, note: null };
+  // 旧单层格式：升级为分层文档，但保留本机 copilotProfile（个人标识，不该被探测值覆盖）。
+  const legacyProfile = isRecord(parsed.initialization) && typeof parsed.initialization.copilotProfile === 'string' ? parsed.initialization.copilotProfile : undefined;
+  return {
+    action: 'overwrite',
+    kept: legacyProfile ? { resources: { copilotProfile: legacyProfile } } : {},
+    note: '.spec/user.yaml 为旧单层格式，本次已升级为分层格式（保留本机 copilotProfile；原 initialization 其他记录字段不再保留，资源声明按本次探测重新生成）',
+  };
+}
+
+/**
+ * 读取已有配置，算出本次 init 后的生效目录与个人覆盖层动作。
+ * - config.yaml 是 init 生成的默认配置：本次选择会直接覆盖它，因此生效值取本次选择。
+ * - user.yaml 保留个人定制：新分层格式原样保留并参与生效合并；旧单层格式升级为新的个人层。
+ * - 无法解析的文件保留不动，只记冲突说明。
  */
 async function readExistingState(root: string, selection: InitSelection): Promise<ExistingState> {
   const state: ExistingState = {
@@ -346,54 +399,44 @@ async function readExistingState(root: string, selection: InitSelection): Promis
     changesDir: DEFAULTS.changesDir,
     templatesDir: DEFAULTS.templatesDir,
     variables: {},
+    configVariables: {},
     conflicts: [],
+    userLayer: { action: 'create', kept: {}, note: null },
   };
   const configFile = await projectPath(root, '.spec/config.yaml');
-  if (!(await exists(configFile))) return state;
-  let config: PlainObject;
-  try {
-    config = await readYaml(configFile);
-  } catch (error) {
-    state.conflicts.push(`.spec/config.yaml 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}`);
-    return state;
-  }
-  if (config.flows !== undefined) {
-    const flows = object(config.flows, '.spec/config.yaml 的 flows');
-    const enabled = Array.isArray(flows.enabled) ? flows.enabled.filter((name: unknown): name is string => typeof name === 'string') : [];
-    if (enabled.join(',') !== selection.flows.join(',')) state.conflicts.push(`.spec/config.yaml 的 flows.enabled 保持 ${JSON.stringify(enabled)}，本次选择 ${JSON.stringify(selection.flows)} 未应用`);
-    if (typeof flows.default === 'string' && flows.default !== selection.defaultFlow) state.conflicts.push(`.spec/config.yaml 的 flows.default 保持 ${JSON.stringify(flows.default)}，本次选择 ${JSON.stringify(selection.defaultFlow)} 未应用`);
-  }
-  if (config.output !== undefined) {
-    const output = object(config.output, '.spec/config.yaml 的 output');
-    if (typeof output.root === 'string' && output.root) {
-      state.docsRoot = output.root;
-      if (output.root !== selection.docsRoot) state.conflicts.push(`.spec/config.yaml 的 output.root 保持 ${JSON.stringify(output.root)}，本次选择 ${JSON.stringify(selection.docsRoot)} 未应用`);
-    }
-    if (output.features !== undefined) {
-      const features = object(output.features, '.spec/config.yaml 的 output.features');
-      if (typeof features.dir === 'string' && features.dir) state.featuresDir = features.dir;
-    }
-    if (output.changes !== undefined) {
-      const changes = object(output.changes, '.spec/config.yaml 的 output.changes');
-      if (typeof changes.dir === 'string' && changes.dir) state.changesDir = changes.dir;
-    }
-  }
-  if (config.templates !== undefined) {
-    const templates = object(config.templates, '.spec/config.yaml 的 templates');
-    if (typeof templates.dir === 'string' && templates.dir) state.templatesDir = templates.dir;
-  }
-  state.variables = object(config.variables ?? {}, '.spec/config.yaml 的 variables');
-  const userFile = await projectPath(root, '.spec/user.yaml');
-  if (await exists(userFile)) {
+  // 生效目录 = 本次选择（config 将被覆盖）被保留的个人层覆盖后的结果。
+  const userLayer = await readUserLayer(root);
+  state.userLayer = userLayer;
+  if (userLayer.note) state.conflicts.push(userLayer.note);
+  const keptFeatures = isRecord(userLayer.kept.features) ? userLayer.kept.features : {};
+  const keptOutput = isRecord(userLayer.kept.output) ? userLayer.kept.output : {};
+  const keptOutputFeatures = isRecord(keptOutput.features) ? keptOutput.features : {};
+  const keptOutputChanges = isRecord(keptOutput.changes) ? keptOutput.changes : {};
+  const keptTemplates = isRecord(userLayer.kept.templates) ? userLayer.kept.templates : {};
+  if (typeof keptFeatures.dir === 'string' && keptFeatures.dir) state.featuresDir = keptFeatures.dir;
+  if (typeof keptOutputChanges.dir === 'string' && keptOutputChanges.dir) state.changesDir = keptOutputChanges.dir;
+  if (typeof keptTemplates.dir === 'string' && keptTemplates.dir) state.templatesDir = keptTemplates.dir;
+  if (typeof keptOutput.root === 'string' && keptOutput.root) state.docsRoot = keptOutput.root;
+  const keptVariables = isRecord(userLayer.kept.variables) ? userLayer.kept.variables : {};
+  const keptResources = isRecord(userLayer.kept.resources) ? userLayer.kept.resources : {};
+  state.keptCopilotProfile = typeof keptResources.copilotProfile === 'string' ? keptResources.copilotProfile : undefined;
+
+  // 已存在的 config.yaml：解析成功则保留其 variables（覆盖重写时不丢项目变量），解析失败则保留原文件不覆盖。
+  let configVariables: PlainObject = {};
+  if (await exists(configFile)) {
     try {
-      const user = await readYaml(userFile);
-      const mode = user.features === undefined ? undefined : object(user.features, '.spec/user.yaml 的 features').mode;
-      if (mode !== undefined && mode !== selection.featuresMode) state.conflicts.push(`.spec/user.yaml 的 features.mode 保持 ${JSON.stringify(mode)}，本次选择 ${JSON.stringify(selection.featuresMode)} 未应用；模式切换需另行确认，初始化不自动改写`);
-      const currentProfile = user.initialization === undefined ? undefined : object(user.initialization, '.spec/user.yaml 的 initialization').copilotProfile;
-      if (selection.copilotProfile !== undefined && currentProfile !== selection.copilotProfile) state.conflicts.push(`.spec/user.yaml 已存在，本次选择的 VS Code profile ${selection.copilotProfile} 未写入；doctor 将按已有记录检查，请手动更新 initialization.copilotProfile`);
+      const existingConfig = await readYaml(configFile);
+      configVariables = isRecord(existingConfig.variables) ? existingConfig.variables : {};
     } catch (error) {
-      state.conflicts.push(`.spec/user.yaml 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}`);
+      state.conflicts.push(`.spec/config.yaml 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}`);
+      state.configUnreadable = true;
     }
+  }
+  // 个人层的 variables 覆盖公共层同名键参与生效解析；写回 config 只用公共层原有变量，避免把个人定制并入团队层。
+  state.variables = { ...configVariables, ...keptVariables };
+  state.configVariables = configVariables;
+  if (typeof keptFeatures.mode === 'string' && keptFeatures.mode !== selection.featuresMode) {
+    state.conflicts.push(`个人层 user.yaml 的 features.mode 保持 ${JSON.stringify(keptFeatures.mode)}，本次选择 ${JSON.stringify(selection.featuresMode)} 只写入 config.yaml 团队默认，生效值仍以个人层为准`);
   }
   return state;
 }
@@ -499,13 +542,42 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   }
   if (chosen.featuresMode === 'page' && chosen.pageSourceRoot === undefined) warnings.push(`未指定 pageSourceRoot，按默认值 ${DEFAULTS.pageSourceRoot} 写入 output.features.pageSourceRoot，请按项目实际页面目录确认`);
 
-  for (const candidate of [
-    { path: '.spec/config.yaml', content: stringify(configDocument(chosen), { lineWidth: 0, indent: 2 }) },
-    { path: '.spec/user.yaml', content: stringify(userDocument(chosen, flowResources, available), { lineWidth: 0, indent: 2 }) },
-  ]) {
-    const already = await exists(await projectPath(root, candidate.path));
-    files.push({ path: candidate.path, content: candidate.content, action: already ? 'skip-existing' : 'create' });
-    if (already) skipped.push(candidate.path);
+  // config.yaml 是 init 生成的默认配置：已存在时直接重写为本次选择（保留 variables）；无法解析才保留不动。
+  const configContent = stringify(configDocument(chosen, existing.configVariables), { lineWidth: 0, indent: 2 });
+  const configAbsolute = await projectPath(root, '.spec/config.yaml');
+  if (existing.configUnreadable) {
+    files.push({ path: '.spec/config.yaml', content: configContent, action: 'skip-existing' });
+    skipped.push('.spec/config.yaml');
+  } else if (await exists(configAbsolute)) {
+    files.push({ path: '.spec/config.yaml', content: configContent, action: 'overwrite', baseline: await readFile(configAbsolute, 'utf8') });
+  } else {
+    files.push({ path: '.spec/config.yaml', content: configContent, action: 'create' });
+  }
+
+  // user.yaml 按个人层判定处理：新格式保留，旧格式升级重写，不存在则新建。
+  const userLayer = existing.userLayer;
+  const resolvedProfile = chosen.copilotProfile ?? existing.keptCopilotProfile;
+  const userContent = userDocument({ ...chosen, ...(resolvedProfile ? { copilotProfile: resolvedProfile } : {}) }, flowResources, available);
+  if (userLayer.action === 'skip-existing') {
+    files.push({ path: '.spec/user.yaml', content: userContent, action: 'skip-existing' });
+    skipped.push('.spec/user.yaml');
+  } else if (userLayer.action === 'overwrite') {
+    files.push({ path: '.spec/user.yaml', content: userContent, action: 'overwrite', baseline: await readFile(await projectPath(root, '.spec/user.yaml'), 'utf8') });
+  } else {
+    files.push({ path: '.spec/user.yaml', content: userContent, action: 'create' });
+  }
+
+  // 个人覆盖层不进 Git：把 .spec/user.yaml 追加到项目 .gitignore（已有则不重复，保留原内容与注释）。
+  const gitignoreFile = await projectPath(root, '.gitignore');
+  const gitignoreExists = await exists(gitignoreFile);
+  const gitignoreOriginal = gitignoreExists ? await readFile(gitignoreFile, 'utf8') : null;
+  const ignoreEntry = '.spec/user.yaml';
+  const alreadyIgnored = gitignoreOriginal !== null && gitignoreOriginal.split(/\r?\n/).some(line => line.trim() === ignoreEntry);
+  if (!alreadyIgnored) {
+    const merged = gitignoreOriginal === null ? `${ignoreEntry}\n` : `${gitignoreOriginal.replace(/\s*$/, '')}\n\n# lm-spec 个人配置层，不提交\n${ignoreEntry}\n`;
+    files.push({ path: '.gitignore', content: merged, action: gitignoreExists ? 'merge' : 'create', ...(gitignoreExists ? { baseline: gitignoreOriginal } : {}) });
+  } else {
+    skipped.push('.gitignore');
   }
   warnings.push(...existing.conflicts);
 
@@ -524,15 +596,15 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     else warnings.push('已选择跳过 AGENTS.md，项目指令需由宿主或人工准备');
   }
 
-  // 公共技能 lm-spec 总是安装（幂等：已存在不覆盖）；与 AGENTS.md 标记段解耦。
+  // 公共技能 lm-spec 是包内生成的受管资源，init 按当前项目选择覆盖；普通技能安装仍不覆盖。
   let sharedSkill: InitPreview['sharedSkill'] = null;
   const targetDir = path.join(sharedSkillsRoot(), 'lm-spec');
-  const filesToWrite: { path: string; content: string }[] = [];
-  for (const relative of ['SKILL.md']) {
-    if (!(await exists(path.join(targetDir, relative)))) filesToWrite.push({ path: relative, content: LMSPEC_SKILL_FILES[relative] });
+  const skillContent = await lmSpecSkillContent(chosen, available);
+  if (skillContent === null) {
+    warnings.push('包内公共技能模板 assets/skills/lm-spec/SKILL.md 缺失，本次未安装公共技能，请确认 lm-spec 安装完整');
+  } else {
+    sharedSkill = { name: 'lm-spec', targetDir, files: [{ path: 'SKILL.md', content: skillContent }] };
   }
-  if (!filesToWrite.length) warnings.push(`公共技能 lm-spec 已存在于 ${targetDir}，本次不覆盖`);
-  else sharedSkill = { name: 'lm-spec', targetDir, files: filesToWrite };
 
   // 标记段注入只在 agentsMd === 'inject' 时进行：不存在则创建，已存在则合并（带原文校验）。
   if (chosen.agentsMd === 'inject') {
@@ -577,18 +649,23 @@ function assertPreview(preview: InitPreviewInput): void {
   if (!isRecord(preview)) throw new Error('初始化预览无效，请重新预览');
   if (!Array.isArray(preview.files) || !Array.isArray(preview.directories) || !Array.isArray(preview.skipped) || !Array.isArray(preview.warnings)) throw new Error('初始化预览缺少文件、目录或未应用项，请重新预览');
   for (const file of preview.files) {
-    if (!isRecord(file) || typeof file.path !== 'string' || typeof file.content !== 'string' || !['create', 'skip-existing', 'merge'].includes(file.action ?? '')) throw new Error(`初始化预览中的 ${file?.path ?? '未知路径'} 记录不完整，请重新预览`);
-    if (file.action === 'merge' && typeof file.baseline !== 'string') throw new Error(`初始化预览中的 ${file.path} 缺少原文校验值，请重新预览`);
+    if (!isRecord(file) || typeof file.path !== 'string' || typeof file.content !== 'string' || !['create', 'skip-existing', 'merge', 'overwrite'].includes(file.action ?? '')) throw new Error(`初始化预览中的 ${file?.path ?? '未知路径'} 记录不完整，请重新预览`);
+    if ((file.action === 'merge' || file.action === 'overwrite') && typeof file.baseline !== 'string') throw new Error(`初始化预览中的 ${file.path} 缺少原文校验值，请重新预览`);
   }
   if (typeof preview.hash !== 'string' || !preview.hash) throw new Error('初始化预览缺少校验值，请重新预览');
   if (previewHash(preview) !== preview.hash) throw new Error('初始化预览已过期或内容变化，请重新预览后再应用');
 }
 
-/** 只写入 action 为 create 的文件与缺失目录；已存在目标一律保留原内容。 */
+/**
+ * 写入 action 为 create / merge / overwrite 的文件与缺失目录。
+ * create 用 wx 标志拒写已出现的目标；merge/overwrite 先校验原文基线，预览后被改动则中止。
+ */
 export async function applyInit(root: string, preview: InitPreview | InitPreviewInput): Promise<InitApplyResult> {
   assertPreview(preview);
   const directories = preview.directories ?? [];
   const skipped = preview.skipped ?? [];
+  const created: string[] = [];
+  const overwritten: string[] = [];
   const targets: { path: string; absolute: string; content: string }[] = [];
   for (const file of preview.files) {
     if (file.action !== 'create') continue;
@@ -597,13 +674,13 @@ export async function applyInit(root: string, preview: InitPreview | InitPreview
     targets.push({ path: file.path, absolute, content: file.content });
   }
   for (const file of preview.files) {
-    if (file.action !== 'merge') continue;
+    if (file.action !== 'merge' && file.action !== 'overwrite') continue;
     const absolute = await projectPath(root, file.path);
-    if (!(await exists(absolute))) throw new Error(`目标文件在预览之后被移除，未执行合并，请重新预览：${file.path}`);
-    if (await readFile(absolute, 'utf8') !== file.baseline) throw new Error(`${file.path} 在预览之后已变化，为避免覆盖未执行合并，请重新预览`);
+    if (!(await exists(absolute))) throw new Error(`目标文件在预览之后被移除，未执行写入，请重新预览：${file.path}`);
+    if (await readFile(absolute, 'utf8') !== file.baseline) throw new Error(`${file.path} 在预览之后已变化，为避免覆盖未执行写入，请重新预览`);
     await writeFile(absolute, file.content, 'utf8');
+    if (file.action === 'overwrite') overwritten.push(file.path);
   }
-  const created: string[] = [];
   const madeDirectories: string[] = [];
   for (const directory of directories) {
     const absolute = await projectPath(root, directory);
@@ -626,11 +703,10 @@ export async function applyInit(root: string, preview: InitPreview | InitPreview
       const absolute = path.resolve(base, file.path);
       const relative = path.relative(base, absolute);
       if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error(`公共技能文件路径越界：${file.path}`);
-      if (await exists(absolute)) throw new Error(`公共技能文件在预览之后已出现，为避免覆盖未执行写入，请重新预览：${file.path}`);
       await mkdir(path.dirname(absolute), { recursive: true });
-      await writeFile(absolute, file.content, { encoding: 'utf8', flag: 'wx' });
+      await writeFile(absolute, file.content, 'utf8');
       created.push(`shared:${preview.sharedSkill.name}/${file.path}`);
     }
   }
-  return { created, directories: madeDirectories, skipped };
+  return { created, overwritten, directories: madeDirectories, skipped };
 }

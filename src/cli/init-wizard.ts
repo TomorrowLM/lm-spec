@@ -1,26 +1,23 @@
 import { createInterface } from 'node:readline';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { loadCatalog } from '../resources/catalog.js';
 import { projectSkillsRoot, sharedSkillsRoot } from '../resources/index.js';
-import { projectPath, readYaml, validName, type PlainObject } from '../config/index.js';
+import { readLayered, validName, type PlainObject } from '../config/index.js';
 import { collectFlowResources } from '../sync/index.js';
 import { previewInit, type InitPreview, type InitSelectionInput } from '../init/index.js';
 import { setupInitResources, type AgentTarget } from './init-resource-setup.js';
+import type { SkillInstallTarget } from '../resources/install.js';
 import { loadAgents, vscodeProfiles, type AgentDefinition } from '../resources/agents.js';
 
 type Option = { value: string; label: string };
 
 async function projectVariables(root: string): Promise<PlainObject> {
-  const file = await projectPath(root, '.spec/config.yaml');
-  try { await readFile(file); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw error;
-  }
+  // 走分层生效视图：个人层对 variables 的覆盖同样参与向导推荐与流程资源汇总。
   let config: PlainObject;
-  try { config = await readYaml(file); } catch { return {}; }
+  try { config = (await readLayered(root)).config; } catch { return {}; }
   const value: unknown = config.variables ?? {};
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('.spec/config.yaml 的 variables 必须是对象');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('生效配置的 variables 必须是对象');
   return value as PlainObject;
 }
 
@@ -89,8 +86,16 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
     }
   };
 
+  let agentSelections: string[] = [];
   try {
-    log('lm-spec 初始化：先选择流程，再选择需要接入的技能与 MCP。');
+    log('lm-spec 初始化：先指定 Agent 工具，再选择流程、文档规则和资源。');
+    const registry = await loadAgents(root);
+    const agentOptions = Object.values(registry.agents);
+    if (agentOptions.length) {
+      const selectedAgents = await multi('选择用于配置技能与 MCP 的 Agent 工具', agentOptions.map((item: AgentDefinition) => item.id), []);
+      agentSelections = selectedAgents;
+      if (!agentSelections.length) log('未选择 Agent 工具；后续可为技能统一选安装位置，MCP 只登记名称，不写入配置。');
+    }
     const flow = await choose('选择流程模板', [
       { value: 'standard', label: '通用开发' },
       { value: 'front-end', label: '前端开发' },
@@ -116,62 +121,56 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
     const skillOptions = [...new Set([...recommendedSkills, ...localSkills])];
     const mcpOptions = [...new Set([...recommendedMcps, ...Object.keys(catalog.mcps)])];
     log('\n推荐项对应流程已有声明；额外选择的资源会登记到项目，但不会自动分配到流程节点。');
-    const skills = await multi('选择要接入的技能', skillOptions, [...recommendedSkills]);
-    const mcps = await multi('选择要接入的 MCP', mcpOptions, [...recommendedMcps]);
     const featuresMode = await choose('功能说明按什么组织', [
       { value: 'module', label: '按模块或能力划分' },
       { value: 'page', label: '按页面划分' },
     ]);
     const docsRoot = await input('项目文档根目录', 'docs');
     const pageSourceRoot = featuresMode === 'page' ? await input('页面源码根目录', 'src/pages') : undefined;
-    const agentsMd = await choose('如何处理 AGENTS.md', [
-      { value: 'use-existing', label: '沿用现有文件' },
-      { value: 'inject', label: '注入 lm-spec 流程指引' },
-      { value: 'create', label: '不存在时创建' },
-      { value: 'skip', label: '跳过' },
-    ]);
-    const templates = await choose('如何使用内置文档模板', [
-      { value: 'copy', label: '复制缺失模板供项目定制' },
-      { value: 'skip', label: '直接使用内置模板' },
-    ]);
+    // AGENTS.md 固定使用受管理的 lm-spec 指引段：已有文件注入，不存在时创建。
+    const agentsMd = 'inject' as const;
+    // 初始化固定复制缺失模板，供项目定制；不提供“直接使用内置模板”的向导选项。
+    const templates = 'copy' as const;
 
-    const registry = await loadAgents(root);
+    const skillTarget = await choose('选择技能安装位置', [
+      { value: 'project', label: '安装到项目 .agents/skills' },
+      { value: 'shared', label: '安装到公共 .agents/skills' },
+    ]) as SkillInstallTarget;
     const agentTargets: AgentTarget[] = [];
     let copilotProfile: string | undefined;
-    if (mcps.length) {
-      const agentOptions = Object.values(registry.agents);
-      if (agentOptions.length) {
-        const selectedAgents = await multi('选择要配置 MCP 的 Agent 工具', agentOptions.map((item: AgentDefinition) => item.id), []);
-        for (const agentId of selectedAgents) {
-          const definition = registry.agents[agentId];
-          if (!definition) continue;
-          const scopes = [
-            ...(definition.project ? [{ value: 'project', label: `${definition.display} 项目配置` }] : []),
-            ...(definition.shared ? [{ value: 'shared', label: `${definition.display} 用户配置` }] : []),
-          ];
-          if (!scopes.length) { log(`${definition.display} 没有可用的 MCP 配置位置，请检查 agents.yaml。`); continue; }
-          const scope = await choose(`选择 ${definition.display} 的 MCP 配置位置`, scopes);
-          if (scope !== 'project' && scope !== 'shared') throw new Error(`未知 MCP 配置位置：${scope}`);
-          const template = scope === 'project' ? definition.project : definition.shared;
-          let profile: string | undefined;
-          if (scope === 'shared' && agentId === 'copilot') {
-            const profiles = await vscodeProfiles(root);
-            profile = profiles.length > 1
-              ? await choose('选择 Copilot 的 VS Code profile', profiles.map(item => ({ value: item.id, label: item.display })))
-              : profiles[0]?.id;
-            copilotProfile = profile;
-          } else if (template?.includes('{profile}')) {
-            profile = await input(`${definition.display} profile`, definition.defaultProfile);
-          }
-          agentTargets.push({ agent: agentId, scope, ...(profile ? { profile } : {}) });
-        }
-        if (!agentTargets.length) log('未选择可配置的 Agent 工具，跳过 MCP 配置写入。');
+
+    const skills = await multi('选择要接入的技能', skillOptions, [...recommendedSkills]);
+    // 每个 Agent 的 MCP 配置位置在技能选择后、MCP 选择前设置。
+    for (const agentId of agentSelections) {
+      const definition = registry.agents[agentId];
+      if (!definition) continue;
+      const scopes = [
+        ...(definition.project ? [{ value: 'project', label: `${definition.display} 项目配置` }] : []),
+        ...(definition.shared ? [{ value: 'shared', label: `${definition.display} 用户配置` }] : []),
+      ];
+      if (!scopes.length) { log(`${definition.display} 没有可用的 MCP 配置位置，请检查 agents.yaml。`); continue; }
+      const scope = await choose(`选择 ${definition.display} 的 MCP 配置位置`, scopes);
+      if (scope !== 'project' && scope !== 'shared') throw new Error(`未知 MCP 配置位置：${scope}`);
+      const template = scope === 'project' ? definition.project : definition.shared;
+      let profile: string | undefined;
+      if (scope === 'shared' && agentId === 'copilot') {
+        const profiles = await vscodeProfiles(root);
+        profile = profiles.length > 1
+          ? await choose('选择 Copilot 的 VS Code profile', profiles.map(item => ({ value: item.id, label: item.display })))
+          : profiles[0]?.id;
+        copilotProfile = profile;
+      } else if (template?.includes('{profile}')) {
+        profile = await input(`${definition.display} profile`, definition.defaultProfile);
       }
+      agentTargets.push({ agent: agentId, scope, ...(profile ? { profile } : {}) });
     }
+    if (!agentTargets.length && agentSelections.length) log('选中的 Agent 工具没有可用 MCP 配置位置；MCP 只登记名称，不写入配置。');
+
+    const mcps = await multi('选择要接入的 MCP', mcpOptions, [...recommendedMcps]);
 
     // Resource installation and MCP configuration each require their own explicit consent.
     log('\n接下来可单独确认安装技能或配置 MCP；这些操作确认后会立即生效，之后取消项目初始化不会回滚它们。');
-    await setupInitResources(root, { skills, mcps, copilotProfile, agentTargets }, { choose, confirm, log, input });
+    await setupInitResources(root, { skills, mcps, copilotProfile, agentTargets, skillTarget }, { choose, confirm, log, input });
     const selection: InitSelectionInput = {
       flows, defaultFlow, skills, mcps, featuresMode, docsRoot, pageSourceRoot,
       agentsMd, templates,

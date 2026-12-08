@@ -44,8 +44,8 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
     assert.deepEqual(design.prerequisites?.skills ?? [], []);
     assert.deepEqual(design.prerequisites?.mcp ?? [], []);
     const user = parse(await readFile(path.join(project, '.spec', 'user.yaml'), 'utf8'));
-    assert.deepEqual(user.initialization.skills, ['brainstorming']);
-    assert.deepEqual(user.initialization.mcps, ['yunxiao']);
+    assert.deepEqual(user.resources.skills, ['brainstorming']);
+    assert.deepEqual(user.resources.mcps, ['yunxiao']);
 
     const swaggerProject = path.join(root, 'selected-swagger');
     await mkdir(swaggerProject, { recursive: true });

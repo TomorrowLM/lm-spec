@@ -32,7 +32,7 @@ export interface AgentResourcePlan {
 
 export async function setupInitResources(
   root: string,
-  selection: { skills: string[]; mcps: string[]; copilotProfile?: string; agentTargets?: AgentTarget[] },
+  selection: { skills: string[]; mcps: string[]; copilotProfile?: string; agentTargets?: AgentTarget[]; skillTarget?: SkillInstallTarget },
   ui: ResourceSetupUi,
 ): Promise<void> {
   const catalog = await loadCatalog(root);
@@ -44,7 +44,8 @@ export async function setupInitResources(
     }
     ui.log(`技能 ${skill.name} 缺失。${skillGuidance(catalog, skill.name)}`);
     if (catalog.bundledSkills[skill.name]) continue;
-    const target = await ui.choose(`是否获取技能 ${skill.name}？选择目标后会按清单读取来源，可能联网。`, [
+    // 技能安装位置由向导统一选择；这里只保留“是否安装”的决定。
+    const target = selection.skillTarget ?? await ui.choose(`是否获取技能 ${skill.name}？选择目标后会按清单读取来源，可能联网。`, [
       { value: 'skip', label: '暂不安装' },
       { value: 'project', label: '安装到项目 .agents/skills' },
       { value: 'shared', label: '安装到公共 .agents/skills' },

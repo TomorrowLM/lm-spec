@@ -7,28 +7,38 @@ import { parse } from 'yaml';
 import { previewInit, applyInit } from '../dist/init/index.js';
 import { previewSync, applySync } from '../dist/sync/index.js';
 
-test('初始化只创建已确认的缺失文件，保留已有 AGENTS.md 和配置', async () => {
+test('初始化重写 config.yaml 默认配置，保留已有 AGENTS.md 与个人层 user.yaml', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-init-'));
   try {
     await writeFile(path.join(root, 'AGENTS.md'), '原有规则\n');
     const preview = await previewInit(root, {
       flows: ['standard'], defaultFlow: 'standard', skills: [], mcps: [],
-      featuresMode: 'module', docsRoot: 'docs', agentsMd: 'use-existing',
+      featuresMode: 'module', docsRoot: 'docs', agentsMd: 'inject',
     });
-    assert.equal(await readFile(path.join(root, 'AGENTS.md'), 'utf8'), '原有规则\n');
+    assert.match(await readFile(path.join(root, 'AGENTS.md'), 'utf8'), /原有规则/);
     await applyInit(root, preview);
     const config = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
-    const user = parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
     assert.deepEqual(config.flows, { enabled: ['standard'], default: 'standard' });
-    assert.equal(user.features.mode, 'module');
-    assert.equal(await readFile(path.join(root, 'AGENTS.md'), 'utf8'), '原有规则\n');
+    assert.equal(config.features.mode, 'module');
+    const agents = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
+    assert.match(agents, /原有规则/);
+    assert.match(agents, /lm-spec:begin/);
+    // 个人层写入本机 profile，第二次 init 应原样保留。
+    await writeFile(path.join(root, '.spec', 'user.yaml'), 'version: 2\nresources:\n  skills: []\n  mcps: []\n  copilotProfile: mine\nflowResources: {}\n', 'utf8');
+
     const second = await previewInit(root, {
       flows: ['front-end'], defaultFlow: 'front-end', skills: [], mcps: [],
-      featuresMode: 'page', docsRoot: 'other', agentsMd: 'use-existing',
+      featuresMode: 'page', docsRoot: 'other', agentsMd: 'inject',
     });
     await applyInit(root, second);
-    assert.deepEqual(parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8')).flows, config.flows);
-    assert.equal(parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8')).features.mode, 'module');
+    // config.yaml 是默认配置，直接按本次选择重写。
+    const config2 = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
+    assert.deepEqual(config2.flows, { enabled: ['front-end'], default: 'front-end' });
+    assert.equal(config2.features.mode, 'page');
+    assert.equal(config2.output.root, 'other');
+    // user.yaml 新格式保留，个人 profile 不被抹掉。
+    const user2 = parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
+    assert.equal(user2.resources.copilotProfile, 'mine');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

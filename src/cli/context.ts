@@ -7,6 +7,8 @@ export interface ChangeContext {
   config: ProjectConfig;
   user: UserConfig;
   flows: Record<string, FlowDefinition>;
+  /** 旧单层格式（无 version:2 或含 initialization），需提示迁移到分层格式。 */
+  legacy: boolean;
   docsRoot: string;
   featuresDir: string;
   changesDir: string;
@@ -26,6 +28,8 @@ export interface ProjectContext {
   config: ProjectConfig;
   user: UserConfig;
   flows: Record<string, FlowDefinition>;
+  /** 旧单层格式标记，见 ChangeContext.legacy。 */
+  legacy: boolean;
   docsRoot: string;
   featuresDir: string;
   changesDir: string;

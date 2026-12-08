@@ -48,7 +48,7 @@
 | 3 | 适用范围 | 提供通用 `standard` 和前端专项 `front-end` 流程模板 | 覆盖前端、后端、插件、Windows 应用工具；由用户选择启用 |
 | 4 | 复杂度处理 | 按任务复杂度分级 | 完整需求走全部门禁，小改动走精简记录，避免流程成本压过收益 |
 | 5 | 使用方式 | AI 主导，人也可用 CLI | 自然语言驱动为主，命令行保证可核查与可恢复 |
-| 6 | CLI 定位 | 项目文档开发用 | `init` 提供 `AGENTS.md`、内置流程、技能和文档模板，由用户选择并确认 |
+| 6 | CLI 定位 | 项目文档开发用 | `init` 提供 `AGENTS.md` 管理段、内置流程、技能和文档模板，由用户选择并确认 |
 | 7 | 文档组织 | 双轨：长期功能说明 + 单次需求过程 | 需求完成后需要沉淀「现在系统是什么样」，而不只留下过程记录 |
 | 8 | 任务编排 | 内置到 CLI | `tasks.json` 由 CLI 管理，去掉 MCP 强依赖 |
 | 9 | Copilot 多窗口 | 可由 CLI 实现 | CLI 直接调用 `code chat`，与原 MCP 的启动方式等价 |
@@ -65,12 +65,12 @@
 | 20 | 宿主信息 | 各执行宿主的 MCP 配置位置与写法记录在独立的 `assets/agents.yaml` | 写入与探测读同一份事实；新增宿主或位置变化改 YAML，不改代码 |
 | 20 | 返工迭代 | 沿用任务 ID，记录每次迭代，确认能恢复原会话才继续 | 无法确认时暂停并提示，不自动新建会话 |
 | 21 | 首版与初始化 | 首版包含 Copilot、DSH 执行及返工；已有项目文件直接使用，不覆盖 | 保留已有配置和内容 |
-| 22 | 初始化资源选择 | 用户选择并确认内置流程、技能、文档模板及 `AGENTS.md` 处理方式 | 避免不适用的资源自动进入项目 |
+| 22 | 初始化资源选择 | 用户选择并确认流程、技能、文档放置与 MCP；`AGENTS.md` 固定使用 lm-spec 管理段，已有文件注入，不存在时创建 | 避免不适用的资源自动进入项目，同时保证每次开发可读取 lm-spec 指引 |
 | 23 | 流程资源同步 | 用户手动编辑可定制的流程 YAML，主动执行同步命令，将文件中的技能和 MCP 声明同步到 `user.yaml` | 以实际流程文件为准，不通过新增依赖命令改写模板 |
-| 24 | 初始化与资源记录 | `.spec/user.yaml` 保存初始化选择及剔除缺失后真实可用的流程资源声明 | 缺失资源不进入项目流程副本；不保存个人身份信息或 MCP 凭据 |
+| 24 | 初始化与资源记录 | `.spec/config.yaml` 保存团队公共配置（进 Git），`.spec/user.yaml` 保存个人覆盖与本机资源记录（不进 Git） | 个人层同名键覆盖公共层；缺失资源不进入项目流程副本；不保存个人身份信息或 MCP 凭据 |
 | 25 | 公共变量 | 支持项目级及流程级变量，使用不同前缀引用 | 在多个流程或同一流程中复用配置，避免同名歧义 |
 | 26 | 文档根目录 | 初始化时配置项目生成文档的统一根目录 | 需求、功能说明及验收等文档按该目录组织 |
-| 27 | 功能说明组织模式 | 初始化时由用户选择按页面或按模块组织，当前模式记录在 `user.yaml` | 适应页面项目和后端、插件、桌面工具等不同项目 |
+| 27 | 功能说明组织模式 | 初始化时由用户选择按页面或按模块组织，团队默认写入 `config.yaml`，个人可在 `user.yaml` 覆盖 | 适应页面项目和后端、插件、桌面工具等不同项目 |
 
 ## 3. 技术架构
 
@@ -89,7 +89,7 @@ flowchart TB
     Init -->|核对服务名，缺失则剔除声明| MCP["MCP 资源<br/>宿主配置中的服务名"]
     Hosts["宿主清单 agents.yaml<br/>各宿主 MCP 位置与写法"] -->|决定查哪些位置| MCP
     Hosts -->|决定写哪个文件| MCPWrite["mcp config<br/>预览确认后写入宿主配置"]
-    Init -->|用户确认处理方式| AgentsFile["AGENTS.md<br/>沿用已有、注入、生成或暂不生成"]
+    Init -->|固定写入管理段| AgentsFile["AGENTS.md<br/>已有文件注入，不存在时创建"]
     Init -->|建立缺失配置| Config["项目配置<br/>路径、流程选择与可选覆盖"]
     Runner -->|读取| Config
     Runner -->|选用流程等资源| Builtins
@@ -111,7 +111,7 @@ flowchart TB
     FutureUI["后续可视化界面"] -.-> Runner
 ```
 
-图从上到下分为入口、初始化与调度、节点执行和产物。初始化时由用户选择并确认内置资源和 `AGENTS.md` 的处理方式；内置资源包含 `front-end` 等流程模板，项目配置也可以引用同名项目覆盖。箭头表示职责关系，不代表执行结束即可通过审查。运行进程承载流程中控：CLI 按需启动它（Windows 命名管道、Unix domain socket，按工作区路径哈希定位端点，`.spec/runtime.lock` 抢占唯一所有权），命令进程连接后立即断开，账本读写在运行进程内串行执行；运行进程连续空闲后自行退出（见 §7.4）。
+图从上到下分为入口、初始化与调度、节点执行和产物。初始化时由用户选择并确认内置资源；`AGENTS.md` 固定写入 lm-spec 管理段。内置资源包含 `front-end` 等流程模板，项目配置也可以引用同名项目覆盖。箭头表示职责关系，不代表执行结束即可通过审查。运行进程承载流程中控：CLI 按需启动它（Windows 命名管道、Unix domain socket，按工作区路径哈希定位端点，`.spec/runtime.lock` 抢占唯一所有权），命令进程连接后立即断开，账本读写在运行进程内串行执行；运行进程连续空闲后自行退出（见 §7.4）。
 
 ### 3.1 分层职责
 
@@ -119,7 +119,7 @@ flowchart TB
 | --- | --- |
 | CLI 入口 | 提供初始化、需求、流程、任务、确认、检查命令；人和 Agent 使用同一套命令 |
 | 运行进程 | 按需启动，接收命令请求并推进流程；CLI 命令结束后可继续运行。端点按工作区派生，lock 文件记录 pid 与 token，重复启动会被拒绝 |
-| 项目初始化 | 展示内置资源及 `AGENTS.md` 方案，由用户选择确认；按选择接入，为缺失的项目配置建立骨架 |
+| 项目初始化 | 展示内置资源并由用户选择确认；固定接入 `AGENTS.md` 管理段，为缺失的项目配置建立骨架 |
 | 配置解析 | 合并内置默认与项目覆盖，解析输出路径、命名格式与适配器参数 |
 | 文档管理 | 创建需求目录、维护功能说明、记录验收证据、提供文档定位与互链 |
 | 流程中控 | 判断依赖是否满足、派发节点、收集结果、检查完成条件、推进或挂起流程 |
@@ -183,10 +183,10 @@ flowchart TB
 `lm-spec init` 在业务项目内完成：
 
 1. 检查已有 `AGENTS.md`、项目配置、技能与模板，展示可用的内置默认模板。
-2. 用户先选择内置模板（例如 `front-end`），再从模板建议的流程、技能、文档模板及已配置 MCP 中选择要接入的资源。
+2. 用户先选择内置模板（例如 `front-end`），再从模板建议的流程、技能及 MCP 中选择要接入的资源。
 3. 汇总「流程声明 + 用户选择」的技能与 MCP，逐项探测真实存在性；预览输出 `resources`（查过哪些位置）、`removed`（将被剔除的声明）和 `actions`（需要用户做什么）。缺失资源不进入项目流程副本。
-4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并决定 `AGENTS.md` 的处理方式。处理方式包含沿用已有文件、注入 lm-spec 流程指引、不存在时创建或暂不生成。init 总会把公共技能 `lm-spec` 写入公共技能目录（已存在不覆盖，与 AGENTS.md 处理方式解耦）；仅选择注入时，才在 `AGENTS.md` 前后标记之间追加流程指引，标记内不覆盖用户内容，重复注入不重复追加，已存在文件通过预览合并确认后才改写。
-5. 展示拟生成内容、目标路径和沿用的已有文件，等待用户确认；确认后按选择接入资源、建立缺失配置，并将已应用选择记录到 `.spec/user.yaml`。
+4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织。`AGENTS.md` 固定使用受管理的 lm-spec 流程指引：已有文件注入标记段，不存在时创建；不提供沿用、跳过或其他处理方式。init 总会把公共技能 `lm-spec` 按当前项目选择覆盖写入公共技能目录；这是包内生成的受管资源，普通技能安装仍遵守已有文件不覆盖。技能文案随包分发在 `assets/skills/lm-spec/SKILL.md`，安装时按本次用户选择渲染占位符（启用流程、默认流程、文档根目录、功能说明模式与已登记资源），因此不同项目初始化后公共技能会反映最后一次 init 的配置。注入在 `AGENTS.md` 前后标记之间追加流程指引，标记内不覆盖用户内容，重复注入不重复追加；已存在文件通过预览合并确认后才改写。
+5. 展示拟生成内容、目标路径和沿用的已有文件，等待用户确认；确认后按选择接入资源、建立缺失配置，团队公共配置写入 `.spec/config.yaml`，本机资源与覆盖写入 `.spec/user.yaml`。
 6. 建立所需的缺失文档目录，探测可用执行宿主（VS Code CLI、`dsh`），并报告初始化结果和未接入项。
 
 如果已选择并可用的资源包含 GitNexus 技能或 MCP，初始化完成后单独选择是否解析项目。交互终端会询问；非交互调用使用 `--gitnexus-index yes|no`，未选择时返回待处理状态。`init` 默认执行初始化，但 `--gitnexus-index` 未显式传 `yes` 时不会解析。所选 GitNexus 资源缺失时，先按提示补齐，再重新选择。
@@ -249,11 +249,11 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 剔除通过生成项目级 `.spec/flows/<name>.yaml` 副本实现：就地删除对应声明，保留注释与其余结构，不修改 `lm-spec` 包内的内置模板。项目副本已存在时不覆盖，warn 会列出仍在文件中的缺失声明并提示手工删除后执行 `sync --flow`；此时 `user.yaml` 仍不登记这些缺失项，`doctor` 会因流程文件仍含缺失声明报 error 级 `L06`。`user.yaml` 的 `flowResources` 只登记真实可用的资源。
 
-初始化时，已有 `AGENTS.md`、技能、模板、配置及选择记录均不覆盖、不追加修改；重复初始化沿用已有内容。用户后续可主动同步流程资源声明到 `user.yaml`，不因此改写流程或 `AGENTS.md`。`doctor` 检查配置有效性、`features.mode`、页面源码根目录、流程声明的技能与 MCP 是否真实存在（缺失为 error 级 L06）、资源已存在但 `user.yaml` 漏登记（warn 级 L06，提示 `sync --flow`）及两个适配器的能力声明，并在 `resources` 字段给出实际查过的位置；探测结果不覆盖已有配置，`--fix` 未实现。
+初始化时，已有技能、模板、配置及选择记录均不覆盖、不追加修改；重复初始化沿用已有内容。`AGENTS.md` 的用户内容同样保留，但 lm-spec 管理段按幂等注入规则维护。用户后续可主动同步流程资源声明到 `user.yaml`，不因此改写流程文件。`doctor` 检查配置有效性、`features.mode`、页面源码根目录、流程声明的技能与 MCP 是否真实存在（缺失为 error 级 L06）、资源已存在但 `user.yaml` 漏登记（warn 级 L06，提示 `sync --flow`）及两个适配器的能力声明，并在 `resources` 字段给出实际查过的位置；探测结果不覆盖已有配置，`--fix` 未实现。
 
 如果项目已有配置，初始化保留原内容，不静默改动默认流程或资源选择；用户的新选择与已有配置冲突时，报告未应用的内容。非交互场景应由调用方明确提供选择和确认，无法确定时暂停并提示，不把预选项当作已确认。
 
-内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。交互终端直接运行 `lm-spec init`，按提示选择流程、技能和 MCP、功能说明模式、文档目录、`AGENTS.md` 与文档模板；缺失资源可按提示选择补齐，最后预览并确认初始化。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。用户无需同时启用两个流程；项目需要定制时，可在 `.spec/flows/` 创建同名 YAML 作为覆盖，已有同名文件保留。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
+内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。交互终端直接运行 `lm-spec init`，按提示选择 Agent 工具、流程、功能说明模式与文档目录、技能放置与技能、MCP 放置与 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`AGENTS.md` 固定注入 lm-spec 指引，缺失模板固定复制供项目定制，不作为独立向导问题。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。用户无需同时启用两个流程；项目需要定制时，可在 `.spec/flows/` 创建同名 YAML 作为覆盖，已有同名文件保留。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
 
 用户需要新增或修改节点依赖时，直接编辑项目中可定制的流程 YAML；不提供新增依赖或新增场景模板的命令。之后用户主动执行同步命令，CLI 读取项目实际生效的流程文件（包括项目同名覆盖），提取节点声明的技能和 MCP，预览对 `user.yaml` 的变更，经确认后更新记录。
 
@@ -302,8 +302,8 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 ├── .agents/skills/
 │   └── <技能>/SKILL.md              # 项目已有的技能，或 skill install --to project 补装的技能
 ├── .spec/
-│   ├── config.yaml                  # 选择默认流程等项目配置
-│   ├── user.yaml                    # 已确认并应用的初始化选择
+│   ├── config.yaml                  # 团队公共配置（流程、路径、默认模式、宿主），进 Git
+│   ├── user.yaml                    # 个人覆盖层（同名键覆盖 config），不进 Git
 │   ├── agents.yaml                  # 可选：整份覆盖内置宿主清单（见 §4.2）
 │   ├── catalog.yaml                 # 可选：整份覆盖内置资源清单（见 §4.1）
 │   ├── runtime.lock                 # 运行进程持有时写入，记录 pid、token 与 reclaimed
@@ -350,51 +350,61 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 ## 5. 配置模型
 
-### 5.1 覆盖优先级
+### 5.1 配置分层与覆盖优先级
+
+配置分两层，同名键由个人层覆盖公共层（对象递归合并，数组与标量整体替换，个人层显式 `null` 删除该键）：
 
 ```text
 内置默认（工具自带）
-  → 项目 config.yaml（选择场景、路径、命名）
-    → 项目 flows/<name>.yaml（同名覆盖内置流程）
-      → 项目 .spec/templates/<name>.md（同名覆盖内置模板，目录由 templates.dir 配置）
+  → 项目 .spec/config.yaml（团队公共：流程、路径、命名、默认 features.mode、执行宿主）  进 Git
+    → 项目 .spec/user.yaml（个人覆盖：本机相关与 sync 派生，可覆盖任意同名键）  不进 Git
+      → 项目 flows/<name>.yaml（同名覆盖内置流程）
+        → 项目 .spec/templates/<name>.md（同名覆盖内置模板，目录由 templates.dir 配置）
 ```
 
-已选用的资源中，未被覆盖的部分使用内置版本；未选择的资源不因存在内置版本而自动接入项目。工具升级时保留项目定制文件；内置模板发生变化时提示差异，由项目决定是否采纳。
+`config.yaml` 是团队共享基线，被视为 init 生成的默认配置：重跑 `lm-spec init` 会按本次选择直接重写它（`variables` 原样保留，避免流程里的 `{project.x}` 失效），再由人手工编辑并提交。`user.yaml` 是个人定制层：已是新分层格式（`version: 2` 且无 `initialization`）时 init 原样保留、不覆盖个人定制；仍是旧单层格式时 init 升级重写为分层文档并保留本机 `copilotProfile`；无法解析时保留原文件不动。init 同时把 `.spec/user.yaml` 追加到项目 `.gitignore`（已有则不重复）。个人可在 `user.yaml` 写任意同名键覆盖公共值，例如 `features: { mode: module }` 只改自己的功能说明组织方式，或 `flows: { default: front-end }` 改个人默认流程；未写的键沿用团队配置。
 
-`.spec/user.yaml` 记录已确认的初始化选择（如所选模板和 `AGENTS.md` 处理方式）、当前功能说明模式，以及从实际生效流程文件读取的技能名称和 MCP 服务名称。当前功能说明模式以该文件为准；资源同步只更新流程资源声明，不修改模式。资源记录保留所属流程和节点，并与初始化选择区分；MCP 的具体工具和必需或可选条件不写入 `user.yaml`，节点执行时仍从实际生效的流程 YAML 读取。`init` 写入的 `flowResources` 只含探测后真实可用、未被剔除的资源；`sync` 之后按当前流程文件重新登记名称，名称本身不证明仍然可用，可用性由 `doctor` 的 L06 检查。同步不应覆盖无关选择，不保存姓名等个人身份信息或 MCP 密钥。实际写入结构如下（`initialization` 记录已确认选择，`flowResources` 由 `init` 写入、`sync` 维护）：
+`user.yaml` 的个人内容：`resources`（`skills`/`mcps` 为 init 探测后可用资源，`copilotProfile` 为本机 VS Code profile）、`flowResources`（`sync` 维护）。团队默认 `features.mode` 写入 `config.yaml`，个人可在 `user.yaml` 覆盖。MCP 的具体工具和必需/可选条件不写入配置，节点执行时仍从实际生效的流程 YAML 读取。`init` 写入的 `flowResources` 只含探测后真实可用、未被剔除的资源；`sync` 之后按当前流程文件重新登记名称，名称本身不证明仍然可用，可用性由 `doctor` 的 L06 检查。同步用定点改写只更新 `flowResources`，不覆盖个人层其他定制，不保存姓名等个人身份信息或 MCP 密钥。实际结构如下：
 
 ```yaml
-initialization:
-  template: front-end
-  agentsMd: use-existing
-  templates: copy # 内置文档模板是否复制到项目模板目录，skip 表示只用包内版本
-  docsRoot: docs
-  flows: [standard, front-end]
+# .spec/config.yaml（团队公共，进 Git）
+version: 2
+flows: { enabled: [standard, front-end], default: standard }
+features: { mode: page }        # 团队默认，个人可在 user.yaml 覆盖
+resources: { skills: [], mcps: [] }
+output: { ... }
+
+# .spec/user.yaml（个人覆盖，不进 Git；文件头带注释说明）
+version: 2
+resources:
   skills: [brainstorming]
   mcps: [lm-swagger]
-
-features:
-  mode: page # 用户确认的当前模式：page 或 module
-
+  copilotProfile: -464ae2bb
 flowResources:
   front-end:
     nodes:
       p2-design:
         skills: [api-contract]
         mcp: [lm-swagger]
+# 个人还可加任意覆盖，例如：
+# features: { mode: module }
 ```
+
+旧单层格式（`config.yaml` 无 `version: 2` 或 `user.yaml` 含 `initialization`）仍可读：`loadProject` 自动识别并把 `user.initialization`/`features`/`flowResources` 映射为生效视图，`doctor` 给出 warn 提示运行 `lm-spec init` 迁移。重跑 `lm-spec init` 即完成迁移：`config.yaml` 重写为 version 2 分层格式，旧 `user.yaml` 升级为个人层并保留 `copilotProfile`。
 
 例如：项目启用 `standard` 或 `front-end` 时，分别使用 [standard.yaml](./assets/flows/standard.yaml) 或 [front-end.yaml](./assets/flows/front-end.yaml) 作为内置模板；如果项目存在同名 `.spec/flows/*.yaml`，则选用项目版本。`init`、`sync` 与配置解析已实现：优先读项目 `.spec/flows/`，缺失时回退包内同名模板。
 
 ### 5.2 `config.yaml`
 
-项目级配置负责「输出到哪里、叫什么名字、用什么执行」，不负责描述流程步骤。
+项目级配置负责「输出到哪里、叫什么名字、用什么执行」，不负责描述流程步骤。以下为团队公共层，个人可在 `.spec/user.yaml` 用同名键覆盖。
 
 ```yaml
-version: 1
+version: 2
 flows:
   enabled: [standard]
   default: standard # 必须包含在 enabled 中；也可以改为启用 front-end
+features:
+  mode: module # 团队默认功能说明模式，个人可在 user.yaml 覆盖
 
 output:
   root: docs # 项目生成文档的统一根目录，可由用户配置
@@ -432,7 +442,7 @@ agents:
 
 `output.root` 是生成项目文档的统一根目录，由用户在初始化时确定；示例为项目内的 `docs`。`features.dir` 和 `changes.dir` 相对于该根目录，分别得到 `docs/features` 和 `docs/design`。需求过程中的方案、任务结果、返工和验收证据继续相对于各需求目录解析。项目级 `AGENTS.md` 和 `.spec/` 配置遵循各自的位置约定。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.changes.folder` 必须是单个目录名。
 
-`user.yaml` 的 `features.mode` 决定功能说明的归属方式，不自动决定使用哪种研发流程。选择 `page` 时由用户在项目配置中指定页面源码根目录并依据项目实际页面路径定位；选择 `module` 时按确认后的模块和功能名称定位。用户确认的模式缺失或无法读取时应提示确认，不得猜测。两个取值已实现；非标准项目需按实际目录覆盖 `output.features` 的命名模板。
+生效配置的 `features.mode`（config 默认被 user 覆盖后的值）决定功能说明的归属方式，不自动决定使用哪种研发流程。选择 `page` 时由用户在项目配置中指定页面源码根目录并依据项目实际页面路径定位；选择 `module` 时按确认后的模块和功能名称定位。用户确认的模式缺失或无法读取时应提示确认，不得猜测。两个取值已实现；非标准项目需按实际目录覆盖 `output.features` 的命名模板。
 
 支持在项目配置和流程文件中定义公共变量，`{project.x}` 与 `{flow.x}` 的解析已实现（加载流程时替换，未定义变量直接报错，不支持嵌套引用）：
 
@@ -880,10 +890,11 @@ lm-spec init                                                  # 交互终端进�
 lm-spec init --flows a,b --default-flow a --features-mode page|module \
              --docs-root docs [--page-source-root src/pages] [--skills x,y] [--mcps a,b] \
              [--skill-install project|shared|skip] \
-             [--agents-md use-existing|inject|create|skip] [--templates copy|skip] \
+             [--templates copy|skip] \
              [--gitnexus-index yes|no] [--gitnexus-download yes|no] \
-             [--gitnexus-storage <项目内相对路径>] [--preview]  # 默认直接写入，--preview 只预览；已有文件不覆盖；索引目录默认 GitNexus 原生 .gitnexus
+             [--gitnexus-storage <项目内相对路径>] [--preview]  # 默认直接写入，--preview 只预览；config.yaml 作为默认配置会被重写，新格式 user.yaml 保留个人定制；索引目录默认 GitNexus 原生 .gitnexus
 lm-spec clean [--preview] [--keep-shared]                      # 清除 init 生成的 .spec、AGENTS.md 标记段与公共技能；默认直接删除
+lm-spec config [--json]                                       # 输出 config.yaml 被 user.yaml 覆盖后的生效配置（AI 取配置用它，不自己合并）
 lm-spec doctor                                                # 配置、模式、资源存在性（L06）、适配器与宿主检查
 lm-spec sync [--flow <name>] [--preview]                       # 流程 YAML → user.yaml 的 flowResources；默认直接写入
 lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--preview]  # 补装缺失技能，已有文件不覆盖

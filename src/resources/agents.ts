@@ -127,17 +127,50 @@ export function validProfileId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value) || value === 'default') throw new Error('profile 标识无效');
 }
 
+/**
+ * VS Code 把用户可见的 profile 名称保存在 globalStorage/storage.json；
+ * 这里只读名称映射，读不到或格式变化时回退用 profile 目录 ID 展示。
+ */
+async function vscodeProfileNames(environment: NodeJS.ProcessEnv): Promise<Map<string, string>> {
+  const appData = environment.APPDATA || path.join(homedir(), 'AppData', 'Roaming');
+  const file = path.join(appData, 'Code', 'User', 'globalStorage', 'storage.json');
+  const names = new Map<string, string>();
+  let raw: string;
+  try { raw = await readFile(file, 'utf8'); }
+  catch { return names; }
+  let document: unknown;
+  try { document = JSON.parse(raw); }
+  catch { return names; }
+  if (!document || typeof document !== 'object' || Array.isArray(document)) return names;
+  const entries = (document as PlainObject).userDataProfiles;
+  if (!Array.isArray(entries)) return names;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const item = entry as PlainObject;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const location = typeof item.location === 'string' ? item.location.trim() : '';
+    if (!name || !location) continue;
+    names.set(location, name);
+    // 内置 profile 的 location 可能是 builtin/agents，而目录名是 builtin；保留首段作为目录映射。
+    const segment = location.split('/')[0];
+    if (segment && segment !== location) names.set(segment, name);
+  }
+  return names;
+}
+
 export async function vscodeProfiles(root: string, environment: NodeJS.ProcessEnv = process.env): Promise<{ id: string; display: string }[]> {
   const registry = await loadAgents(root, environment);
   const definition = registry.agents.copilot;
   if (!definition?.shared) return [];
+  const names = await vscodeProfileNames(environment);
   const profiles = [{ id: 'default', display: `默认：${displayPath(expandTemplate(definition.shared, root, environment), root, environment)}` }];
   if (!definition.profilePath || !definition.probeGlob) return profiles;
   const matches = await expandProbeGlob(definition.probeGlob, root, environment);
   for (const match of matches) {
     const id = path.basename(path.dirname(match.file));
     try { validProfileId(id); } catch { continue; }
-    profiles.push({ id, display: `${id}：${match.label}` });
+    const name = names.get(id) ?? id;
+    profiles.push({ id, display: `${name}：${match.label}` });
   }
   return profiles;
 }

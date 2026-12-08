@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
-import { loadFlow, packageRoot, projectPath, readYaml, resolveVariables, validName, type PlainObject } from '../config/index.js';
+import { loadFlow, packageRoot, projectPath, readLayered, readYaml, resolveVariables, validName, type PlainObject } from '../config/index.js';
 
 export interface FlowNodeResources {
   skills: string[];
@@ -199,16 +199,16 @@ export function collectFlowResourcesFromContent(
 }
 
 async function enabledFlows(root: string): Promise<{ enabled: string[]; variables: PlainObject }> {
-  const configFile = await projectPath(root, '.spec/config.yaml');
+  // 走分层生效视图：user.yaml 对 flows.enabled / variables 的覆盖同样影响同步范围。
   let raw: PlainObject;
   try {
-    raw = await readYaml(configFile);
+    raw = (await readLayered(root)).config;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT' || (error as Error).message.includes('ENOENT')) throw new Error(`缺少 ${configFile}，请先执行 lm-spec init 完成项目初始化`, { cause: error });
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT' || (error as Error).message.includes('ENOENT')) throw new Error(`缺少 .spec/config.yaml，请先执行 lm-spec init 完成项目初始化`, { cause: error });
     throw error;
   }
-  const flows = object(raw.flows, `${configFile} 的 flows`);
-  if (!Array.isArray(flows.enabled) || flows.enabled.some((name: unknown) => typeof name !== 'string') || !flows.enabled.length) throw new Error('.spec/config.yaml 的 flows.enabled 必须是非空的流程名称列表');
+  const flows = object(raw.flows, '生效配置的 flows');
+  if (!Array.isArray(flows.enabled) || flows.enabled.some((name: unknown) => typeof name !== 'string') || !flows.enabled.length) throw new Error('flows.enabled 必须是非空的流程名称列表');
   return { enabled: [...new Set(flows.enabled as string[])], variables: object(raw.variables ?? {}, 'variables') };
 }
 
