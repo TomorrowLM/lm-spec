@@ -11,6 +11,15 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 `.spec/.cache/config.yaml` 是 CLI 合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按合并配置中的 `resources.skills` 与 `resources.mcps` 过滤节点声明。**Agent 优先读这两个缓存文件，不要自己合并 config/user，也不要再按原始 flow 推断可用资源。** 只在缓存缺失、需要复核生成过程或修改配置时，才回读 `.spec/config.yaml` 与 `.spec/user.yaml`；需要重新生成缓存时运行 `lm-spec config` 或重新执行 `lm-spec init`。`lm-spec dispatch` 生成的任务简报已带齐该任务的产出路径与资源声明，执行任务时按简报即可。
 
+## MCP 怎么用
+
+看合并配置的 `resources.mcpMode`：
+
+- `local`（默认）：MCP 服务由宿主自己配置，按宿主原有工具名直接调用；缺失时按 doctor 提示补齐宿主配置（`lm-spec mcp config <名>`）。
+- `gateway`：宿主只配一条 `lm-spec` 聚合网关服务，所有 MCP 工具经网关取得，工具名为 `服务名__工具名`。其他技能提到的裸工具名按此规则加前缀：如技能说 lm-swagger 的 `get_swagger_mcp`，实际调 `lm-swagger__get_swagger_mcp`。凭据缺失的服务会保留 `<服务>__status` 工具并说明修复命令（`lm-spec credentials login <服务>`，用户级凭据全项目共用）；不要把凭据写进项目文件或宿主配置。
+
+多人协作：clone 项目后先执行 `lm-spec setup`——缺技能自动装公共 `.agents/skills`；gateway 模式补写宿主网关服务并提示缺凭据；local 模式提示缺失的宿主配置。完成后缓存自动重建。
+
 ## 使用步骤
 
 1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec config` 重建，不要手工编辑 `.spec/.cache`。

@@ -16,11 +16,14 @@ export async function logSwagger(
   data?: unknown,
   level: "debug" | "info" | "warning" | "error" = "info",
 ): Promise<void> {
-  await server.sendLoggingMessage({
-    level,
-    logger: "swagger",
-    data: data !== undefined ? { message, ...toDataObj(data) } : { message },
-  });
+  // 网关进程内挂载时 server 未连接 transport，发送日志会抛错；此时静默降级。
+  try {
+    await server.sendLoggingMessage({
+      level,
+      logger: "swagger",
+      data: data !== undefined ? { message, ...toDataObj(data) } : { message },
+    });
+  } catch { /* 未连接（聚合网关内嵌调用）时忽略日志 */ }
 }
 
 function toDataObj(data: unknown): Record<string, unknown> {

@@ -68,6 +68,9 @@ mcps:
     package: gitnexus
     installable: true
     host: any
+    proxy: stdio
+    command: npx
+    args: [gitnexus@1.6.12, mcp]
     config:
       type: stdio
       command: npx
@@ -80,10 +83,21 @@ mcps:
     installable: false
     host: any
     requiresAuth: true
+    proxy: http
+    authHeader: x-yunxiao-token
+    credentials:
+      keys: [YUNXIAO_TOKEN]
+      verify: { kind: yunxiao-mcp }
+      obtainUrl: https://devops.aliyun.com
+      obtainSteps:
+        - 登录云效工作台，点击右上角头像 → 个人设置 → 个人访问令牌
+        - 新建访问令牌：按最小化原则勾选工作项、项目等所需 API 权限，设置到期时间
+        - 令牌仅创建时可见，立即复制并粘贴到本命令（输入不回显）
+        - 官方说明 https://help.aliyun.com/zh/yunxiao/developer-reference/obtain-personal-access-token
     config:
       type: http
       url: https://openapi-rdc.aliyuncs.com/ai/mcp?toolsets=project-management
-    note: 云效远程服务，需要自行准备访问凭据，因此不代为写入。清单不保存任何令牌。
+    note: 云效远程服务。经 lm-spec 网关代理时用 credentials login yunxiao 保存个人访问令牌；清单不保存任何令牌。
 
   figma:
     kind: npm
@@ -91,10 +105,23 @@ mcps:
     installable: false
     host: any
     requiresAuth: true
-    note: 通过 npx 运行 npm 包 figma-developer-mcp，使用 stdio 传输并需配置 FIGMA_API_KEY 环境变量。lm-spec 不保存令牌；请在宿主配置中自行添加该服务及凭据。
+    proxy: stdio
+    command: npx
+    args: [-y, figma-developer-mcp, --stdio]
+    credentials:
+      keys: [FIGMA_API_KEY]
+      verify: { kind: figma-me }
+      obtainUrl: https://www.figma.com/settings
+      obtainSteps:
+        - 打开 Figma → 左上角头像 → Settings → Security → Personal access tokens
+        - Generate new token：勾选 File content Read（读设计稿必需），按需勾选 Dev resources Read
+        - 令牌仅生成时显示一次，立即复制并粘贴到本命令（输入不回显）
+        - 官方说明 https://help.figma.com/hc/en-us/articles/8085703771159-Manage-personal-access-tokens
+    note: 通过 npx 运行 npm 包 figma-developer-mcp（stdio）。经 lm-spec 网关代理时用 credentials login figma 保存令牌，网关注入子进程环境。
 
   lm-swagger:
     kind: bundled
     installable: true
     host: lm-spec
+    proxy: builtin
     note: 随 lm-spec 分发，使用当前安装位置启动内置 Swagger MCP 服务；项目自行传入 source 或 document，不预置业务系统地址。

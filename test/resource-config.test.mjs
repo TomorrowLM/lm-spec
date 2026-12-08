@@ -43,9 +43,9 @@ async function initializedRoot() {
   return root;
 }
 
-/** 非交互文本向导按固定顺序喂答案：选择 codex、项目技能、codex 用户配置。 */
+/** 非交互文本向导按固定顺序喂答案：沿用 config、选择 codex、项目技能、local 模式、codex 用户配置。 */
 function resourceConfig(root) {
-  return run(root, ['user', 'config'], ['yes', 'codex', '1', '1', 'yes']);
+  return run(root, ['user', 'config'], ['yes', 'codex', '1', 'local', '1', 'yes']);
 }
 
 test('user config 保存 skillInstall 与 mcpTargets，保留注释和其他个人配置', async () => {
@@ -119,6 +119,53 @@ test('skill install 优先使用保存的 skillInstall，显式 --to 仍最高',
   }
 });
 
+test('init 把 skillInstall 团队默认写入 config.yaml，换机器无 user 覆盖仍生效', async () => {
+  const previous = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-skillinstall-'));
+  try {
+    // init 选 shared：团队默认进 config.yaml（随 Git 分发）。
+    const initialized = run(root, ['init', '--flows', 'standard', '--default-flow', 'standard', '--features-mode', 'module', '--skill-install', 'shared']);
+    assert.equal(initialized.status, 0, initialized.text);
+    const config = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
+    assert.equal(config.resources.skillInstall, 'shared');
+    // 模拟换机器：user.yaml 是空模板（无个人覆盖），skill install 不带 --to 仍按团队默认走 shared。
+    const install = run(root, ['skill', 'install', 'lm-spec', '--from', 'D:/LM/lm-skills']);
+    assert.equal(install.status, 0, install.text);
+    assert.match(install.text, /shared-skills/);
+    // user config 保存个人 project 后，个人层覆盖团队默认。
+    const saved = run(root, ['user', 'config'], ['yes', 'codex', 'project', 'local', '1', 'yes']);
+    assert.equal(saved.status, 0, saved.text);
+    const user = parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
+    assert.equal(user.resources.skillInstall, 'project');
+    const override = run(root, ['skill', 'install', 'brainstorming', '--from', 'D:/LM/lm-skills']);
+    assert.equal(override.status, 0, override.text);
+    assert.match(override.text, /\.agents/);
+    assert.ok(!/shared-skills/.test(JSON.parse(override.stdout).targetDir ?? ''), '个人覆盖后不应再装公共目录');
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
+
+test('init 向导确认的 MCP 目标写入 config.yaml 团队默认，mcp config 换机器直接可用', async () => {
+  const previous = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-mcptargets-'));
+  try {
+    // 向导：选 codex → standard → 推荐资源 → … → codex 用户配置 → local 模式 → 确认。
+    const wizard = run(root, ['init', '--interactive'], ['codex', '1', '', '', '', '', '', '', '', 'shared', '', 'local', 'yes']);
+    assert.equal(wizard.status, 0, wizard.text);
+    const config = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
+    assert.deepEqual(config.resources.mcpTargets, [{ agent: 'codex', scope: 'shared' }]);
+    // 模拟换机器：user.yaml 空模板，mcp config 不带参数仍按团队目标写入。
+    const write = run(root, ['mcp', 'config', 'gitnexus']);
+    assert.equal(write.status, 0, write.text);
+    assert.match(await readFile(path.join(root, 'home', '.codex', 'config.toml'), 'utf8'), /\[mcp_servers\.gitnexus\]/);
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
+
 test('mcp config 无参数时按保存目标写入，显式 --agent 仍只写指定目标', async () => {
   const previous = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
   const root = await initializedRoot();
@@ -163,7 +210,7 @@ test('init 向导把已保存 Agent、技能位置与 MCP 目标作为默认值'
   try {
     const saved = resourceConfig(root);
     assert.equal(saved.status, 0, saved.text);
-    const wizard = run(root, ['init', '--interactive'], ['', '', '', '', '', '', '', '', '', '', '', 'yes']);
+    const wizard = run(root, ['init', '--interactive'], ['', '', '', '', '', '', '', '', '', '', '', '', 'yes']);
     assert.equal(wizard.status, 0, wizard.text);
     assert.match(wizard.text, /codex\s*\[推荐\]/);
     assert.match(wizard.text, /1\. 安装到项目 .agents\/skills \(project\)/);

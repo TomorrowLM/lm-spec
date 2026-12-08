@@ -30,6 +30,18 @@ export interface CatalogSkill {
  */
 export type McpKind = 'npm' | 'http' | 'local-gateway' | 'bundled' | 'unknown';
 
+/** 凭据要求：只登记键名、获取指引与校验方式，不保存任何值。 */
+export interface McpCredentials {
+  /** 需要的凭据键名；stdio 服务注入子进程 env，http 服务用于鉴权头。 */
+  keys: string[];
+  /** 真实校验方式；未登记时保存后不做联网校验。 */
+  verify?: { kind: 'figma-me' | 'yunxiao-mcp' };
+  /** 获取凭据的入口网址，login 时展示并可打开。 */
+  obtainUrl?: string;
+  /** 获取步骤说明，login 时逐行展示。 */
+  obtainSteps?: string[];
+}
+
 export interface CatalogMcp {
   name: string;
   kind: McpKind;
@@ -38,6 +50,14 @@ export interface CatalogMcp {
   package?: string;
   url?: string;
   requiresAuth?: boolean;
+  /** 网关代理方式：stdio 懒启动子进程转发；http 转发请求；builtin 进程内挂载。 */
+  proxy?: 'stdio' | 'http' | 'builtin';
+  /** stdio 代理的启动命令与参数；缺省用 config.command/args。 */
+  command?: string;
+  args?: string[];
+  /** http 代理的鉴权头名，值为凭据首键。 */
+  authHeader?: string;
+  credentials?: McpCredentials;
   /** 建议写入宿主 MCP 配置的内容；不含任何凭据。 */
   config?: PlainObject;
   note?: string;
@@ -122,6 +142,26 @@ function parseCatalog(raw: string, file: string): ResourceCatalog {
     const item = object(entry, `MCP ${name}`);
     const kind = text(item.kind, `MCP ${name} 的 kind`) as McpKind;
     if (!MCP_KINDS.includes(kind)) throw new Error(`MCP ${name} 的 kind 无效：${kind}`);
+    let credentials: McpCredentials | undefined;
+    if (item.credentials !== undefined) {
+      const cred = object(item.credentials, `MCP ${name} 的 credentials`);
+      if (!Array.isArray(cred.keys) || !cred.keys.length || cred.keys.some(key => typeof key !== 'string' || !key)) {
+        throw new Error(`MCP ${name} 的 credentials.keys 必须是非空字符串列表`);
+      }
+      const verifyRaw = cred.verify === undefined ? undefined : object(cred.verify, `MCP ${name} 的 credentials.verify`);
+      const verifyKind = verifyRaw ? text(verifyRaw.kind, `MCP ${name} 的 credentials.verify.kind`) : undefined;
+      if (verifyKind !== undefined && verifyKind !== 'figma-me' && verifyKind !== 'yunxiao-mcp') {
+        throw new Error(`MCP ${name} 的 credentials.verify.kind 无效：${verifyKind}`);
+      }
+      credentials = {
+        keys: cred.keys as string[],
+        ...(verifyKind ? { verify: { kind: verifyKind as 'figma-me' | 'yunxiao-mcp' } } : {}),
+        ...(typeof cred.obtainUrl === 'string' && cred.obtainUrl ? { obtainUrl: cred.obtainUrl } : {}),
+        ...(Array.isArray(cred.obtainSteps) ? { obtainSteps: cred.obtainSteps.filter((step): step is string => typeof step === 'string' && Boolean(step)) } : {}),
+      };
+    }
+    const proxyRaw = item.proxy === undefined ? undefined : text(item.proxy, `MCP ${name} 的 proxy`);
+    if (proxyRaw !== undefined && !['stdio', 'http', 'builtin'].includes(proxyRaw)) throw new Error(`MCP ${name} 的 proxy 无效：${proxyRaw}`);
     mcps[name] = {
       name,
       kind,
@@ -130,6 +170,11 @@ function parseCatalog(raw: string, file: string): ResourceCatalog {
       ...(typeof item.package === 'string' && item.package ? { package: item.package } : {}),
       ...(typeof item.url === 'string' && item.url ? { url: item.url } : {}),
       ...(item.requiresAuth === true ? { requiresAuth: true } : {}),
+      ...(proxyRaw ? { proxy: proxyRaw as 'stdio' | 'http' | 'builtin' } : {}),
+      ...(typeof item.command === 'string' && item.command ? { command: item.command } : {}),
+      ...(Array.isArray(item.args) ? { args: item.args.filter((arg): arg is string => typeof arg === 'string') } : {}),
+      ...(typeof item.authHeader === 'string' && item.authHeader ? { authHeader: item.authHeader } : {}),
+      ...(credentials ? { credentials } : {}),
       ...(item.config && typeof item.config === 'object' ? { config: object(item.config, `MCP ${name} 的 config`) } : {}),
       ...(typeof item.note === 'string' && item.note ? { note: item.note } : {}),
     };
@@ -179,10 +224,19 @@ export function catalogSkill(catalog: ResourceCatalog, name: string): { skill: C
 }
 
 /** 给缺失 MCP 生成可执行指引：能落到具体配置就给出配置，否则说明为什么不能代装。 */
-export function mcpGuidance(catalog: ResourceCatalog, name: string): string {
+export function mcpGuidance(catalog: ResourceCatalog, name: string, mode: 'gateway' | 'local' = 'local'): string {
   const entry = catalog.mcps[name];
   const location = '宿主 MCP 配置（如 ~/.codex/config.toml 的 [mcp_servers.<名>]，或 VS Code mcp.json 的 servers）';
   if (!entry) return `MCP ${name} 未收录在资源清单 ${catalog.file} 中，来源待核实。请在${location}中配置后重新执行 lm-spec init`;
+  // gateway 模式下可代理的服务经聚合网关接入：宿主只配一条 lm-spec，凭据走 credentials login。
+  if (mode === 'gateway' && entry.proxy) {
+    const credential = entry.credentials?.keys.length ? `；凭据执行 lm-spec credentials login ${name} 保存` : '';
+    return `MCP ${name} 经 lm-spec 聚合网关接入：宿主配置一条 lm-spec 服务即可（lm-spec setup 自动补齐）${credential}`;
+  }
+  // local 模式保持之前的口径：需要凭据的服务不代写，只给人工指引。
+  if (entry.requiresAuth) {
+    return `MCP ${name} 需要访问凭据，lm-spec 不代填也不保存凭据。请自行取得凭据后把该服务加入${location}${entry.url ? `（服务地址 ${entry.url}）` : ''}；也可改用聚合网关模式（init --mcp-mode gateway），凭据由 lm-spec credentials login ${name} 管理`;
+  }
   if (entry.installable) {
     return `MCP ${name} 可由 CLI 写入配置：执行 lm-spec mcp config ${name} --agent <id> --scope project|shared 选择宿主与位置（可用 id 与配置位置见 lm-spec agents），写入后重新执行 lm-spec init`;
   }

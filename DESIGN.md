@@ -367,7 +367,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 `config.yaml` 是团队共享基线，被视为 init 生成的默认配置：重跑 `lm-spec init` 会按本次选择直接重写它（`variables` 原样保留，避免流程里的 `{project.x}` 失效），再由人手工编辑并提交。`user.yaml` 是个人定制层：已是新分层格式（`version: 2` 且不含 `initialization`/`flowResources`）时 init 原样保留、不覆盖个人定制；旧单层格式或旧版把资源清单写在个人层的格式，init 一律迁移重置为空模板，资源声明由本次探测写入 `config.yaml` 团队层；无法解析时保留原文件不动。init 同时把 `.spec/user.yaml` 追加到项目 `.gitignore`（已有则不重复）。个人可在 `user.yaml` 写任意同名键覆盖公共值，例如 `features: { mode: module }` 只改自己的功能说明组织方式，或 `flows: { default: front-end }` 改个人默认流程；未写的键沿用团队配置。
 
-团队资源集与流程资源索引都落在 `config.yaml`：`resources.skills/mcps` 是 init 探测后真实可用的资源清单，`resources.copilotProfile` 是团队默认 VS Code profile，`flowResources` 由 `init` 生成、`sync` 维护。B clone 仓库即继承这些声明，无需重复 init。`user.yaml` 默认为空模板（带注释头），只在个人需要定制时填写：整体重写 `resources.skills/mcps` 精简掉不想接入的技能或 MCP（数组是整体替换，去掉即豁免）、覆盖本机 `copilotProfile`，以及 `resources.skillInstall`/`resources.mcpTargets`（由 `lm-spec user config` 保存，供 `skill install` 与 `mcp config` 使用默认写入位置）。MCP 的具体工具和必需/可选条件不写入配置，节点执行时仍从实际生效的流程 YAML 读取。`init` 写入的 `flowResources` 只含探测后真实可用、未被剔除的资源；`sync` 之后按当前流程文件重新登记名称，名称本身不证明仍然可用，可用性由 `doctor` 的 L06 检查。同步用定点改写只更新 `config.yaml` 的 `flowResources`，不触碰个人层，不保存姓名等个人身份信息或 MCP 密钥。实际结构如下：
+团队资源集与流程资源索引都落在 `config.yaml`：`resources.skills/mcps` 是 init 探测后真实可用的资源清单，`resources.copilotProfile` 是团队默认 VS Code profile，`resources.skillInstall`（技能补装位置）与 `resources.mcpTargets`（MCP 写入宿主目标）是 init 确认的团队默认——都随 Git 分发，换机器 clone 后 `skill install` / `mcp config` / `setup` 无需重新配置即可用；`flowResources` 由 `init` 生成、`sync` 维护。B clone 仓库即继承这些声明，无需重复 init。`user.yaml` 默认为空模板（带注释头），只在个人需要定制时填写：整体重写 `resources.skills/mcps` 精简掉不想接入的技能或 MCP（数组是整体替换，去掉即豁免）、覆盖本机 `copilotProfile`，以及覆盖 `resources.skillInstall`/`resources.mcpTargets`（由 `lm-spec user config` 保存个人偏好）。读取优先级统一为：显式命令行参数 > user.yaml 个人层 > config.yaml 团队默认 > 出厂默认。MCP 的具体工具和必需/可选条件不写入配置，节点执行时仍从实际生效的流程 YAML 读取。`init` 写入的 `flowResources` 只含探测后真实可用、未被剔除的资源；`sync` 之后按当前流程文件重新登记名称，名称本身不证明仍然可用，可用性由 `doctor` 的 L06 检查。同步用定点改写只更新 `config.yaml` 的 `flowResources`，不触碰个人层，不保存姓名等个人身份信息或 MCP 密钥。实际结构如下：
 
 ```yaml
 # .spec/config.yaml（团队公共，进 Git）
@@ -378,6 +378,9 @@ resources:
   skills: [brainstorming, api-contract]   # init 探测后真实可用的团队资源集
   mcps: [lm-swagger]
   copilotProfile: default                 # 团队默认，个人可覆盖
+  skillInstall: shared                    # init 确认的技能补装位置，团队默认随 Git 分发
+  mcpTargets:                             # init 确认的 MCP 写入目标，换机器仍生效
+    - { agent: codex, scope: shared }
 flowResources:
   front-end:
     nodes:
@@ -392,8 +395,8 @@ version: 2
 #   skills: [brainstorming]        # 整体替换团队清单，去掉即豁免
 #   mcps: [lm-swagger]
 #   copilotProfile: -464ae2bb      # 本机 profile 与团队默认不同时才填
-#   skillInstall: project          # user config 保存
-#   mcpTargets:                    # user config 保存
+#   skillInstall: project          # 个人偏好覆盖团队默认（user config 保存）
+#   mcpTargets:                    # 个人偏好覆盖团队默认（user config 保存）
 #     - { agent: codex, scope: shared }
 # 个人还可加任意覆盖，例如：
 # features: { mode: module }
@@ -916,6 +919,9 @@ lm-spec config [--json]                                       # 输出合并后�
 lm-spec doctor                                                # 配置、模式、资源存在性（L06）、适配器与宿主检查
 lm-spec sync [--flow <name>] [--preview]                       # 流程 YAML → config.yaml 的 flowResources（团队资源索引）；默认直接写入
 lm-spec user config                                           # 交互保存技能安装位置与 MCP 写入目标到 user.yaml；先问是否沿用当前合并 config，不沿用则继续 init 的技能/MCP 选择并整体替换个人清单；成功后重建缓存
+lm-spec setup [--preview]                                     # 多人协作补齐：缺技能自动装公共目录；gateway 模式补写宿主网关服务并提示缺凭据，local 模式提示缺失宿主配置；完成后重建缓存
+lm-spec credentials login <服务名>                            # 引导获取 PAT → 粘贴（不回显）→ 真实校验 → 写入 ~/.lm-spec/credentials.yaml；全局命令，不依赖项目
+lm-spec credentials list                                      # 只列键名与来源（file/env/missing），绝不回显值
 lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--preview]  # 补装缺失技能，已有文件不覆盖
 lm-spec skill list                                            # 列出项目与公共目录下含 SKILL.md 的技能
 lm-spec catalog                                               # 列出技能与 MCP 的来源映射
@@ -924,6 +930,8 @@ lm-spec agents                                                # 列出执行宿�
 lm-spec agents <id>                                           # 查看单个宿主的路径模板与写法
 lm-spec mcp config <name> --agent <id> [--scope project|shared] [--profile <name>] [--preview]
                                                               # 把缺失 MCP 写入指定宿主配置；默认直接写入，--preview 只预览
+lm-spec mcp serve [--servers a,b]                             # 聚合 MCP 网关（stdio 对宿主）：项目内按合并 config 的 resources.mcps，项目外按清单默认集合；见 §8.3
+lm-spec mcp serve swagger                                     # 兼容旧入口：单独启动内置 Swagger 服务，工具名不带前缀
 lm-spec template [<name>] [--var k=v,..] [--json]              # 列出模板来源或取文档骨架（见 §5.5）
 lm-spec runtime                                              # 前台常驻运行进程；一般由命令按需拉起，空闲后自退
 lm-spec runtime stop                                         # 停止本工作区的运行进程；无进程时提示并正常退出
@@ -991,6 +999,29 @@ lm-spec archive                                              # 输出归档目�
 ```
 
 节点行的依据来自当前任务状态或阻塞提示；`next` 与 `status` 共用同一份推导结果，命令串可直接复制执行。
+
+### 8.3 MCP 接入模式与聚合网关
+
+MCP 有两种接入模式，由合并配置的 `resources.mcpMode` 决定，init 向导与 `user config` 都可选择，默认 `local`：
+
+| 模式 | 宿主配置 | 工具名 | 凭据 | 可用性判定 |
+|---|---|---|---|---|
+| `local`（默认） | 逐个 MCP 写入宿主配置（现有方式） | 宿主原生名 | 宿主自己管理 | 探测宿主配置文件中的服务名 |
+| `gateway` | 只写一条 `lm-spec` 服务 | `服务名__工具名` | `credentials login` 保存到用户级文件 | 清单登记可代理即视为可接入，凭据缺失只 warn |
+
+聚合网关（`lm-spec mcp serve`）参考 magpie 的 MCP 路由形态：
+
+- **服务集合**：`--servers` 显式指定 > 项目合并 config 的 `resources.mcps` > 清单中可代理服务的默认集合。内置服务（lm-swagger，`proxy: builtin`）零前置条件，项目模式下始终并入。项目外也能独立运行，凭据与网关不绑定 spec 流程。
+- **代理方式**：stdio 服务（gitnexus、figma）懒启动子进程转发，Windows 下 npx 走 shell；http 服务（yunxiao）转发请求并注入鉴权头（`x-yunxiao-token`）；builtin 进程内直接挂载工具表。子进程随网关退出，不做常驻守护。magpie、node_repl 等宿主自管服务不代理。
+- **工具名匹配**：宿主看到 `服务名__工具名`；技能文档里的裸工具名由 lm-spec 技能说明翻译规则；网关另做容错——裸名在已启用服务中唯一命中时直接路由，重名报错列候选，未启用服务报错并说明如何启用。
+- **失败可见性**：单个服务初始化失败或凭据缺失不影响其他服务；该服务保留 `<服务>__status` 占位工具，description 写明原因与修复命令，调用可重试初始化。
+
+凭据模型（仅 gateway 模式使用）：
+
+- 文件 `~/.lm-spec/credentials.yaml`，按服务名组织键值，用户级全项目共用，不进 Git；`LM_SPEC_HOME` 可重定向（测试用）。读取顺序：凭据文件 → 网关进程环境变量兜底。
+- catalog 只登记键名、获取指引与校验方式（`credentials.keys/verify/obtainSteps`），不保存任何值。
+- `credentials login` 展示官方获取步骤（figma：Settings → Security → PAT，勾 File content Read；云效：个人设置 → 个人访问令牌）→ 隐藏输入 → 真实校验（figma `GET /v1/me` 带 `X-Figma-Token`；云效 MCP initialize 带 `x-yunxiao-token`）→ 通过才写盘。已实测两条链路可行（2026-12-08：云效刷新 OAuth 后 tools/list 55 个工具；figma stdio 启动列出 2 个工具，本机旧令牌过期属预期报错）。
+- 不复用其他工具（magpie、VS Code profile）里已有的凭据；每人用自己的令牌。
 
 ## 9. Agent 适配
 

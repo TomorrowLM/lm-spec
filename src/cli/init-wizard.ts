@@ -1,12 +1,8 @@
-import { readdir, stat } from 'node:fs/promises';
-import path from 'node:path';
 import { loadCatalog } from '../resources/catalog.js';
-import { projectSkillsRoot, sharedSkillsRoot } from '../resources/index.js';
-import { readLayered, validName, type PlainObject } from '../config/index.js';
+import { readLayered, type PlainObject } from '../config/index.js';
 import { collectFlowResources } from '../sync/index.js';
 import { previewInit, type InitPreview, type InitSelectionInput } from '../init/index.js';
 import { setupInitResources, type AgentTarget } from './init-resource-setup.js';
-import { readResourceConfig } from '../resources/user-resource-config.js';
 import type { SkillInstallTarget } from '../resources/install.js';
 import { loadAgents, vscodeProfiles, type AgentDefinition } from '../resources/agents.js';
 import { WizardCancel, runSteps, type WizardIO, type WizardStep } from './wizard-engine.js';
@@ -20,21 +16,6 @@ async function projectVariables(root: string): Promise<PlainObject> {
   const value: unknown = config.variables ?? {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('生效配置的 variables 必须是对象');
   return value as PlainObject;
-}
-
-async function availableSkills(root: string): Promise<string[]> {
-  const found = new Set<string>();
-  for (const base of [projectSkillsRoot(root), sharedSkillsRoot()]) {
-    const entries = await readdir(base, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      try {
-        validName(entry.name, '技能名称');
-        if ((await stat(path.join(base, entry.name, 'SKILL.md'))).isFile()) found.add(entry.name);
-      } catch { /* 无法读取或没有 SKILL.md 的目录不列入 */ }
-    }
-  }
-  return [...found].sort();
 }
 
 /**
@@ -54,8 +35,16 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
   const registry = await loadAgents(root);
   const agentOptions = Object.values(registry.agents);
   const catalog = await loadCatalog(root);
-  // 已保存的个人资源位置只作为推荐值；init 仍会重新提问，不改 user.yaml 的 resources 位置。
-  const savedResources = await readResourceConfig(root).catch(() => ({ mcpTargets: [] }));
+  // 已保存的资源位置只作为推荐值：合并配置（user.yaml 覆盖 config.yaml 团队默认）；init 仍会重新提问。
+  const savedResources = await readLayered(root)
+    .then(result => {
+      const resources = (result.config.resources ?? {}) as PlainObject;
+      return {
+        mcpTargets: Array.isArray(resources.mcpTargets) ? resources.mcpTargets as { agent: string; scope: 'project' | 'shared'; profile?: string }[] : [],
+        ...(resources.skillInstall === 'project' || resources.skillInstall === 'shared' ? { skillInstall: resources.skillInstall } : {}),
+      };
+    })
+    .catch(() => ({ mcpTargets: [] as { agent: string; scope: 'project' | 'shared'; profile?: string }[] }));
   // 步骤间共享的派生数据：流程变化时由 featuresMode 步骤重算推荐资源，回退后自动更新。
   const derived: { flows?: string[]; defaultFlow?: string; skillOptions?: string[]; mcpOptions?: string[]; recommendedSkills?: string[]; recommendedMcps?: string[]; copilotProfile?: string; agentTargets?: AgentTarget[] } = {};
 
@@ -103,8 +92,11 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
             node.mcp.forEach(name => recommendedMcps.add(name));
           }
         }
-        const localSkills = await availableSkills(root);
-        derived.skillOptions = [...new Set([...recommendedSkills, ...localSkills])];
+        // 候选列表只取流程推荐 + 清单顶层技能，不扫本地目录；
+        // 嵌套子技能（如 gitnexus/gitnexus-cli）随父技能目录一起安装，不单独列出。
+        // 项目本地技能仍可手动输入名称接入，存在性由后续探测判定。
+        const topLevelSkills = Object.values(catalog.skills).filter(entry => !entry.path.includes('/')).map(entry => entry.name);
+        derived.skillOptions = [...new Set([...recommendedSkills, ...topLevelSkills])];
         derived.mcpOptions = [...new Set([...recommendedMcps, ...Object.keys(catalog.mcps)])];
         derived.recommendedSkills = [...recommendedSkills];
         derived.recommendedMcps = [...recommendedMcps];
@@ -184,6 +176,13 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
       ask: async () => ({ mcps: await io.multi('选择要接入的 MCP', derived.mcpOptions ?? [], derived.recommendedMcps ?? []) }),
     },
     {
+      id: 'mcpMode', title: 'MCP 接入方式', active: () => true,
+      ask: async () => ({ mcpMode: await io.choose('MCP 如何接入宿主', [
+        { value: 'local', label: '本地配置：逐个 MCP 写入宿主配置（现有方式）' },
+        { value: 'gateway', label: '聚合网关：宿主只配一条 lm-spec 服务，工具经网关取得（凭据用 credentials login 管理）' },
+      ]) }),
+    },
+    {
       id: 'setupResources', title: '安装资源', active: () => true, commit: true,
       ask: async (_io, state) => {
         io.log('\n接下来可单独确认安装技能或配置 MCP；这些操作确认后会立即生效，之后取消项目初始化不会回滚它们。');
@@ -193,6 +192,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
           copilotProfile: derived.copilotProfile,
           agentTargets: derived.agentTargets ?? [],
           skillTarget: state.values.skillTarget as SkillInstallTarget,
+          mcpMode: (state.values.mcpMode as 'gateway' | 'local') ?? 'local',
         }, io);
         return {};
       },
@@ -212,6 +212,9 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
           skillInstall: 'skip',
           selectedResources: { skills: state.values.skills as string[], mcps: state.values.mcps as string[] },
           copilotProfile: derived.copilotProfile,
+          mcpMode: (state.values.mcpMode as 'gateway' | 'local') ?? 'local',
+          // 向导确认的宿主目标作为团队默认写入 config.yaml，换机器后 mcp config / setup 直接可用。
+          ...(derived.agentTargets?.length ? { mcpTargets: derived.agentTargets } : {}),
         };
         const preview = await previewInit(root, selection);
         io.log('\n初始化预览（config.yaml 会被重写，其余已有文件不覆盖）：');

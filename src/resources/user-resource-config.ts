@@ -18,6 +18,8 @@ export interface McpTargetConfig {
 export interface ResourceConfig {
   skillInstall?: SkillInstallTarget;
   mcpTargets: McpTargetConfig[];
+  /** MCP 接入模式：local（默认）逐个写宿主配置；gateway 只配一条 lm-spec 聚合网关。 */
+  mcpMode?: 'gateway' | 'local';
 }
 
 export interface ResourceConfigPreview {
@@ -57,6 +59,9 @@ export function normalizeResourceConfig(registry: Record<string, AgentDefinition
   if (skillInstall !== undefined && skillInstall !== 'project' && skillInstall !== 'shared') {
     throw new Error("resources.skillInstall 只能是 'project' 或 'shared'");
   }
+  if (input.mcpMode !== undefined && input.mcpMode !== 'gateway' && input.mcpMode !== 'local') {
+    throw new Error("resources.mcpMode 只能是 'gateway' 或 'local'");
+  }
   if (!Array.isArray(input.mcpTargets)) throw new Error('resources.mcpTargets 必须是列表');
   const targets: McpTargetConfig[] = [];
   const seen = new Set<string>();
@@ -84,7 +89,7 @@ export function normalizeResourceConfig(registry: Record<string, AgentDefinition
     seen.add(key);
     targets.push({ agent, scope, ...(profile ? { profile } : {}) });
   }
-  return { config: { ...(skillInstall ? { skillInstall } : {}), mcpTargets: targets }, warnings };
+  return { config: { ...(skillInstall ? { skillInstall } : {}), ...(input.mcpMode ? { mcpMode: input.mcpMode } : {}), mcpTargets: targets }, warnings };
 }
 
 /**
@@ -106,6 +111,10 @@ export async function readResourceConfig(root: string): Promise<ResourceConfig> 
   if (skillInstall !== undefined && skillInstall !== 'project' && skillInstall !== 'shared') {
     throw new Error("resources.skillInstall 只能是 'project' 或 'shared'");
   }
+  const mcpMode = resources.mcpMode;
+  if (mcpMode !== undefined && mcpMode !== 'gateway' && mcpMode !== 'local') {
+    throw new Error("resources.mcpMode 只能是 'gateway' 或 'local'");
+  }
   const rawTargets = Array.isArray(resources.mcpTargets) ? resources.mcpTargets : [];
   const targets: McpTargetConfig[] = [];
   for (const raw of rawTargets) {
@@ -116,6 +125,7 @@ export async function readResourceConfig(root: string): Promise<ResourceConfig> 
   }
   return {
     ...(skillInstall !== undefined ? { skillInstall } : {}),
+    ...(mcpMode !== undefined ? { mcpMode: mcpMode as 'gateway' | 'local' } : {}),
     mcpTargets: targets,
   };
 }
@@ -151,6 +161,8 @@ export async function previewResourceConfig(
   const existingSkill = typeof existingResources.skillInstall === 'string' ? existingResources.skillInstall : undefined;
   const changes: string[] = [];
   if (config.skillInstall !== existingSkill) changes.push(`resources.skillInstall：${existingSkill ?? '未设置'} → ${config.skillInstall}`);
+  const existingMode = typeof existingResources.mcpMode === 'string' ? existingResources.mcpMode : undefined;
+  if (config.mcpMode !== existingMode) changes.push(`resources.mcpMode：${existingMode ?? '未设置（默认 local）'} → ${config.mcpMode ?? '未设置（默认 local）'}`);
   const before = new Set(existingTargets.map((item: unknown) => JSON.stringify(item)));
   const after = new Set(config.mcpTargets.map(item => JSON.stringify(item)));
   for (const item of config.mcpTargets) if (!before.has(JSON.stringify(item))) changes.push(`resources.mcpTargets 新增 ${targetKey(item)}`);
@@ -160,6 +172,7 @@ export async function previewResourceConfig(
     document.setIn(['resources'], document.createNode({}));
   }
   document.setIn(['resources', 'skillInstall'], document.createNode(config.skillInstall));
+  document.setIn(['resources', 'mcpMode'], document.createNode(config.mcpMode));
   document.setIn(['resources', 'mcpTargets'], document.createNode(config.mcpTargets));
   const content = document.toString({ lineWidth: 120 });
   const preview: ResourceConfigPreview = { path: '.spec/user.yaml', config, selectedResources: { skills: null, mcps: null }, content, baseline, changes, warnings, hash: '' };

@@ -39,6 +39,10 @@ export interface InitSelection {
   /** 向导明确选择的资源；缺省时保留既有自动汇总流程依赖的语义。 */
   selectedResources?: { skills: string[]; mcps: string[] };
   copilotProfile?: string;
+  /** MCP 接入模式：local（默认）逐个写宿主配置；gateway 宿主只配一条 lm-spec 聚合网关。 */
+  mcpMode?: 'gateway' | 'local';
+  /** MCP 写入目标团队默认：随 config.yaml 进 Git，换机器 clone 后 mcp config / setup 仍知道写哪个宿主。 */
+  mcpTargets?: { agent: string; scope: string; profile?: string }[];
 }
 
 /** CLI 可以直接将命令行取值传入，字段合法性由 previewInit 统一校验。 */
@@ -55,6 +59,8 @@ export interface InitSelectionInput {
   skillInstall?: string;
   selectedResources?: { skills: string[]; mcps: string[] };
   copilotProfile?: string;
+  mcpMode?: string;
+  mcpTargets?: { agent: string; scope: string; profile?: string }[];
 }
 
 export interface InitFile {
@@ -164,6 +170,20 @@ function assertSelection(selection: unknown): InitSelection {
   if (pageSourceRoot !== undefined && input.featuresMode !== 'page') throw new Error('pageSourceRoot 仅在 featuresMode 为 page 时使用');
   const selected = input.selectedResources === undefined ? undefined : object(input.selectedResources, 'selectedResources');
   if (input.copilotProfile !== undefined && input.copilotProfile !== 'default') validProfileId(input.copilotProfile);
+  const mcpMode = (input.mcpMode ?? 'local') as 'gateway' | 'local';
+  if (!['gateway', 'local'].includes(mcpMode)) throw new Error("mcpMode 只能是 'gateway' 或 'local'");
+  let mcpTargets: { agent: string; scope: string; profile?: string }[] | undefined;
+  if (input.mcpTargets !== undefined) {
+    if (!Array.isArray(input.mcpTargets)) throw new Error('mcpTargets 必须是列表');
+    mcpTargets = input.mcpTargets.map(item => {
+      const target = object(item, 'mcpTargets 中的目标');
+      validName(target.agent, 'mcpTargets 的 agent');
+      if (target.scope !== 'project' && target.scope !== 'shared') throw new Error("mcpTargets 的 scope 只能是 'project' 或 'shared'");
+      // VS Code profile id 可能形如 -464ae2bb，用与 copilotProfile 相同的校验。
+      if (target.profile !== undefined && target.profile !== 'default') validProfileId(target.profile);
+      return { agent: target.agent, scope: target.scope, ...(target.profile !== undefined ? { profile: target.profile as string } : {}) };
+    });
+  }
   const selectedResources = selected ? {
     skills: nameList(selected.skills, 'selectedResources.skills'),
     mcps: nameList(selected.mcps, 'selectedResources.mcps'),
@@ -181,6 +201,8 @@ function assertSelection(selection: unknown): InitSelection {
     ...(selectedResources ? { selectedResources } : {}),
     ...(input.copilotProfile !== undefined ? { copilotProfile: input.copilotProfile as string } : {}),
     ...(pageSourceRoot !== undefined ? { pageSourceRoot } : {}),
+    mcpMode,
+    ...(mcpTargets?.length ? { mcpTargets } : {}),
   };
 }
 
@@ -238,7 +260,7 @@ function userDocument(): string {
     '#   skills: [an-ui, brainstorming]   # 只保留你要的技能，去掉即豁免',
     '#   mcps: [gitnexus]                 # 只保留你要的 MCP',
     '#   copilotProfile: "<你的 profile>"  # 本机 VS Code profile 与团队默认不同时才填',
-    '# resources.skillInstall / resources.mcpTargets 由 lm-spec user config 保存，供 skill install 与 mcp config 使用默认位置。',
+    '# resources.skillInstall / mcpTargets 团队默认在 config.yaml（随 Git 分发，换机器仍生效）；个人不同才在此覆盖（lm-spec user config 保存）。',
     '',
     'version: 2',
   ].join('\n');
@@ -479,7 +501,8 @@ export async function previewInit(root: string, selection: InitSelection | InitS
       }
     }
   }
-  const resources = await probeResources(root, [...declaredSkills], [...declaredMcps], { copilotProfile: chosen.copilotProfile });
+  // gateway 模式下清单可代理的 MCP 视为可接入（宿主只需一条 lm-spec 服务）；local 模式按宿主配置逐个探测。
+  const resources = await probeResources(root, [...declaredSkills], [...declaredMcps], { copilotProfile: chosen.copilotProfile, mcpMode: chosen.mcpMode ?? 'local' });
   const missingSkills = new Set(resources.skills.filter((item) => item.missing).map((item) => item.name));
   const missingMcps = new Set(resources.mcps.filter((item) => item.missing).map((item) => item.name));
   const actions: string[] = [];
@@ -553,6 +576,12 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   const resourcesForConfig: PlainObject = {
     skills: available.skills,
     mcps: available.mcps,
+    mcpMode: chosen.mcpMode ?? 'local',
+    // 团队默认安装位置随 config.yaml 进 Git：换机器 clone 后 skill install / setup 仍知道往哪装。
+    // skip 表示本次不补装，不是持久位置，落盘时归为默认 project；个人差异由 user.yaml 覆盖。
+    skillInstall: chosen.skillInstall === 'shared' ? 'shared' : 'project',
+    // MCP 写入目标同理：团队默认进 Git，个人差异（如本机 profile）由 user.yaml 覆盖。
+    ...(chosen.mcpTargets?.length ? { mcpTargets: chosen.mcpTargets } : {}),
     ...(teamProfile ? { copilotProfile: teamProfile } : {}),
   };
 

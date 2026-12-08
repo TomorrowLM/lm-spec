@@ -77,6 +77,7 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
       flows: ['front-end'], defaultFlow: 'front-end', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
     });
     const removedKeys = preview.removed.map(item => `${item.node}:${item.kind}:${item.name}`);
+    // local 模式（默认）保持之前口径：宿主没有配置的 MCP 判缺失并剔除。
     assert.ok(removedKeys.includes('p1-discovery:mcp:figma'));
     assert.ok(removedKeys.includes('p2-design:mcp:lm-swagger'));
     assert.ok(removedKeys.includes('p2-design:skill:api-contract'));
@@ -84,8 +85,8 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     assert.ok(preview.actions.some(text => text.includes('api-contract') && text.includes('skill install')));
     // 缺失技能的动作要指向清单登记的来源与路径，而不只是给一条命令。
     assert.ok(preview.actions.some(text => text.includes('api-contract') && text.includes('TomorrowLM/lm-skill')));
-    // figma 已收录但来源待核实，指引应说明这一点而不是假装能安装。
-    assert.ok(preview.actions.some(text => text.includes('figma') && text.includes('宿主')));
+    // figma 需要凭据，local 指引说明不代填并提示可改用网关。
+    assert.ok(preview.actions.some(text => text.includes('figma') && text.includes('凭据')));
     assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
     assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'], { skills: [], mcp: [] });
 
@@ -109,6 +110,7 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
     assert.deepEqual(teamConfig.resources.skills, ['brainstorming']);
     assert.deepEqual(teamConfig.resources.mcps, ['yunxiao']);
+    assert.equal(teamConfig.resources.mcpMode, 'local', '默认接入模式为 local');
     assert.deepEqual(teamConfig.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
   } finally {
     restore(previous);

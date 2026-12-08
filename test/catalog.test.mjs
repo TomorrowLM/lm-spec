@@ -70,22 +70,34 @@ test('MCP 指引按来源性质区分，不承诺代为安装也不泄露凭据'
     assert.match(mcpGuidance(catalog, 'gitnexus'), /lm-spec mcp config gitnexus/);
     assert.match(mcpGuidance(catalog, 'gitnexus'), /--agent/);
     assert.match(mcpGuidance(catalog, 'gitnexus'), /--scope project\|shared/);
-    assert.match(mcpGuidance(catalog, 'yunxiao'), /远程服务/);
+    // local 模式（默认）保持之前口径：需要凭据的远程服务只给人工指引，并提示可改用网关。
     assert.match(mcpGuidance(catalog, 'yunxiao'), /凭据/);
+    assert.match(mcpGuidance(catalog, 'yunxiao'), /gateway/);
+    // gateway 模式下可代理的服务指向网关与 credentials login。
+    assert.match(mcpGuidance(catalog, 'yunxiao', 'gateway'), /聚合网关/);
+    assert.match(mcpGuidance(catalog, 'yunxiao', 'gateway'), /credentials login yunxiao/);
+    assert.match(mcpGuidance(catalog, 'figma', 'gateway'), /credentials login figma/);
     assert.match(mcpGuidance(catalog, 'never-heard-of'), /未收录/);
     // installable 表示能否代为写入宿主配置：来源明确且不需凭据才为 true。
     assert.equal(catalog.mcps.gitnexus.installable, true, 'npm 来源明确，可写入配置');
     for (const name of ['yunxiao', 'figma']) {
-      assert.equal(catalog.mcps[name].installable, false, `${name} 不应标记为可写入`);
+      assert.equal(catalog.mcps[name].installable, false, `${name} 需要凭据，local 模式不代写`);
+      assert.equal(catalog.mcps[name].proxy !== undefined, true, `${name} 应可经网关代理`);
+      assert.ok(catalog.mcps[name].credentials?.keys.length, `${name} 应登记凭据键名`);
     }
     assert.equal(catalog.mcps['lm-swagger'].installable, true, '内置 lm-swagger 可写入配置');
+    assert.equal(catalog.mcps['lm-swagger'].proxy, 'builtin', '内置服务进程内挂载');
     // 默认清单只收录流程可能声明的服务；宿主自管的服务由项目按需补进自己的清单。
     for (const name of ['magpie', 'node_repl']) {
       assert.equal(catalog.mcps[name], undefined, `${name} 由宿主自身管理，不应进默认清单`);
     }
-    // 需要凭据的一律不可代写，避免 CLI 触碰凭据。
+    // 需要凭据的一律不可代写；同时必须可经网关代理并登记凭据键名，清单不保存任何值。
     for (const entry of Object.values(catalog.mcps)) {
-      if (entry.requiresAuth) assert.equal(entry.installable, false, `${entry.name} 需要凭据，不应代为写入`);
+      if (entry.requiresAuth) {
+        assert.equal(entry.installable, false, `${entry.name} 需要凭据，不应代为写入`);
+        assert.ok(entry.proxy, `${entry.name} 需要凭据，必须经网关代理`);
+        assert.ok(entry.credentials?.keys.length, `${entry.name} 应登记凭据键名`);
+      }
     }
     // 清单不得写入本机时点地址或凭据。
     const raw = JSON.stringify(catalog.mcps);

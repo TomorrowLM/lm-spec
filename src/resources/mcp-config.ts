@@ -113,13 +113,24 @@ async function readOptional(file: string): Promise<string | null> {
   }
 }
 
+/** 宿主统一只配一条 lm-spec 聚合网关；单独写某个服务的旧入口保留给显式 mcp config <name>。 */
+export const GATEWAY_SERVER_NAME = 'lm-spec';
+
+/** 网关服务条目：用当前 Node 与安装位置启动，宿主无需知道包安装在哪。 */
+export function gatewayEntry(): PlainObject {
+  return { type: 'stdio', command: process.execPath, args: [path.join(packageRoot, 'bin', 'lm-spec.js'), 'mcp', 'serve'] };
+}
+
 /** 只有来源明确的服务才能生成配置：npm 包给 stdio 命令，http 服务给地址。 */
 function entryFor(entry: CatalogMcp): { entry: PlainObject | null; manual: string | null } {
   if (entry.requiresAuth) {
-    return { entry: null, manual: `MCP ${entry.name} 需要访问凭据，lm-spec 不代填也不保存凭据。请自行取得凭据后把该服务加入宿主配置${entry.url ? `（服务地址 ${entry.url}）` : ''}` };
+    return { entry: null, manual: `MCP ${entry.name} 需要访问凭据，lm-spec 不代填也不保存凭据。请自行取得凭据后把该服务加入宿主配置${entry.url ? `（服务地址 ${entry.url}）` : ''}；或改用聚合网关模式（init --mcp-mode gateway），凭据由 lm-spec credentials login ${entry.name} 管理` };
   }
   if (!entry.installable) {
     return { entry: null, manual: `MCP ${entry.name} 不支持代为写入配置：${entry.note ?? '来源待核实'}` };
+  }
+  if (entry.name === GATEWAY_SERVER_NAME) {
+    return { entry: gatewayEntry(), manual: null };
   }
   if (entry.kind === 'bundled' && entry.name === 'lm-swagger' && entry.host === 'lm-spec') {
     return { entry: { type: 'stdio', command: process.execPath, args: [path.join(packageRoot, 'bin', 'lm-spec.js'), 'mcp', 'serve', 'swagger'] }, manual: null };
@@ -339,7 +350,10 @@ export async function previewMcpConfig(root: string, name: string, agent: McpAge
   const target = resolveTarget(registry, root, agent, scope, process.env, profile);
   if (scope === 'project') await projectPath(root, path.relative(root, target.file));
   const catalog: ResourceCatalog = await loadCatalog(root);
-  const declared = catalog.mcps[name];
+  // lm-spec 网关服务由代码内置生成，不要求清单登记。
+  const declared: CatalogMcp | undefined = name === GATEWAY_SERVER_NAME
+    ? { name, kind: 'bundled', installable: true, host: 'lm-spec', proxy: 'builtin' }
+    : catalog.mcps[name];
   const warnings: string[] = [];
   if (!declared) {
     const preview: McpConfigPreview = {

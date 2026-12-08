@@ -32,11 +32,11 @@ export interface AgentResourcePlan {
 
 export async function setupInitResources(
   root: string,
-  selection: { skills: string[]; mcps: string[]; copilotProfile?: string; agentTargets?: AgentTarget[]; skillTarget?: SkillInstallTarget },
+  selection: { skills: string[]; mcps: string[]; copilotProfile?: string; agentTargets?: AgentTarget[]; skillTarget?: SkillInstallTarget; mcpMode?: 'gateway' | 'local' },
   ui: ResourceSetupUi,
 ): Promise<void> {
   const catalog = await loadCatalog(root);
-  const resources = await probeResources(root, selection.skills, selection.mcps, { copilotProfile: selection.copilotProfile });
+  const resources = await probeResources(root, selection.skills, selection.mcps, { copilotProfile: selection.copilotProfile, mcpMode: selection.mcpMode ?? 'local' });
   for (const skill of resources.skills) {
     if (!skill.missing) {
       ui.log(`技能 ${skill.name} 已存在：${skill.found.map(hit => hit.display).join('、')}`);
@@ -95,6 +95,33 @@ export async function setupInitResources(
       } else ui.log(`已取消写入 ${preview.target.display}。`);
     }
   };
+
+  // gateway 模式：宿主只写一条 lm-spec 聚合网关，各 MCP 经网关代理；凭据状态只提示。
+  if (selection.mcpMode === 'gateway') {
+    const { credentialStatuses } = await import('../credentials/index.js');
+    const statuses = await credentialStatuses(catalog);
+    let needsGateway = false;
+    for (const mcp of resources.mcps) {
+      const entry = catalog.mcps[mcp.name];
+      if (entry?.proxy) {
+        needsGateway = true;
+        const status = statuses.find(item => item.name === mcp.name);
+        if (status && !status.ready) ui.log(`MCP ${mcp.name} 经 lm-spec 网关接入；缺少凭据 ${status.keys.filter(k => k.source === 'missing').map(k => k.key).join('、')}，初始化后执行 lm-spec credentials login ${mcp.name}。`);
+        else ui.log(`MCP ${mcp.name} 经 lm-spec 网关接入${status ? '，凭据已就绪' : ''}。`);
+        continue;
+      }
+      if (mcp.found.length) { ui.log(`MCP ${mcp.name} 在以下配置中存在：${mcp.found.map(hit => hit.display).join('、')}；仅检查服务名，未验证连接。`); continue; }
+      ui.log(`MCP ${mcp.name} 未在项目或公共配置中找到。${mcpGuidance(catalog, mcp.name, 'gateway')}`);
+    }
+    if (needsGateway) {
+      const targets = selection.agentTargets ?? [];
+      if (targets.length) await configureWithTargets('lm-spec', targets);
+      else ui.log('未选择 Agent 工具；宿主稍后可用 lm-spec setup 补写 lm-spec 网关服务。');
+    }
+    return;
+  }
+
+  // local 模式（默认）：沿用之前的逻辑，逐个 MCP 探测宿主配置并按需写入。
   for (const mcp of resources.mcps) {
     const entry = catalog.mcps[mcp.name];
     if (selection.agentTargets) {
