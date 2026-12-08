@@ -1,4 +1,4 @@
-import { readFile, realpath } from 'node:fs/promises';
+import { readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -10,7 +10,7 @@ export type FeatureMode = 'page' | 'module';
 export interface ProjectConfig extends PlainObject {
   flows: { enabled: string[]; default: string };
   features?: { mode: FeatureMode; [key: string]: any };
-  output: { root: string; features: { dir: string; [key: string]: any }; changes: { dir: string; [key: string]: any }; [key: string]: any };
+  output: { root: string; features: { dir: string; [key: string]: any }; design: { dir: string; [key: string]: any }; [key: string]: any };
 }
 export interface UserConfig extends PlainObject { features?: { mode: FeatureMode }; resources?: PlainObject; flowResources?: PlainObject }
 export interface FlowDefinition extends PlainObject { name: string; nodes: PlainObject[] }
@@ -80,13 +80,26 @@ async function readYamlOptional(file: string): Promise<PlainObject> {
     throw error;
   }
 }
-export function resolveVariables<T>(value: T, projectVars: PlainObject = {}, flowVars: PlainObject = {}): T {
+export function resolveVariables<T>(value: T, projectVars: PlainObject = {}, flowVars: PlainObject = {}, configTree?: PlainObject): T {
   const resolve = (item: any): any => {
-    if (typeof item === 'string') return item.replace(/\{(project|flow)\.([a-zA-Z_][\w-]*)\}/g, (_match, scope: string, name: string) => {
+    if (typeof item === 'string') return item.replace(/\{(project|flow|output|features|resources|agents|templates)((?:\.[a-zA-Z_][\w-]*)+)\}/g, (match, scope: string, rest: string) => {
+      const keys = rest.slice(1).split('.');
+      // {output.*}/{features.*} 等直接按合并配置树取值——整个 YAML 就是变量空间，无需预注册。
+      if (scope !== 'project' && scope !== 'flow') {
+        if (!configTree) return match;
+        let cursor: any = configTree;
+        for (const key of [scope, ...keys]) {
+          if (!isPlain(cursor) || !(key in cursor)) throw new Error(`配置路径不存在: ${scope}${rest}`);
+          cursor = cursor[key];
+        }
+        if (typeof cursor !== 'string' && typeof cursor !== 'number') throw new Error(`配置值不是标量: ${scope}${rest}`);
+        return String(cursor);
+      }
+      if (keys.length !== 1) throw new Error(`变量只支持一层: ${scope}${rest}`);
       const variables = scope === 'project' ? projectVars : flowVars;
-      const found = variables[name];
-      if (typeof found !== 'string') throw new Error(`变量未定义或不是字符串: ${scope}.${name}`);
-      if (/\{(?:project|flow)\./.test(found)) throw new Error(`暂不支持嵌套变量: ${scope}.${name}`);
+      const found = variables[keys[0]];
+      if (typeof found !== 'string') throw new Error(`变量未定义或不是字符串: ${scope}.${keys[0]}`);
+      if (/\{(?:project|flow)\./.test(found)) throw new Error(`暂不支持嵌套变量: ${scope}.${keys[0]}`);
       return found;
     });
     if (Array.isArray(item)) return item.map(resolve);
@@ -96,7 +109,7 @@ export function resolveVariables<T>(value: T, projectVars: PlainObject = {}, flo
   return resolve(value) as T;
 }
 
-export async function loadFlow(root: string, name: string, projectVars: PlainObject = {}): Promise<FlowDefinition> {
+export async function loadFlow(root: string, name: string, projectVars: PlainObject = {}, configTree?: PlainObject): Promise<FlowDefinition> {
   validName(name, '流程名称');
   const override = await projectPath(root, `.spec/flows/${name}.yaml`);
   let raw: PlainObject;
@@ -106,7 +119,12 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
      raw = await readYaml(path.join(packageRoot, 'assets', 'flows', `${name}.yaml`));
   }
   if (raw.name !== name || !Array.isArray(raw.nodes)) throw new Error(`流程 ${name} 的名称或节点列表无效`);
-  const flow = resolveVariables(raw, projectVars, object(raw.variables ?? {}, '流程变量')) as FlowDefinition;
+  // 整个合并配置 YAML 就是变量空间：{output.features.dir} 等路径直接取值；
+  // {project.*} 读项目 variables，{flow.*} 读本流程 variables（先按配置树解析）。
+  const flowVars = resolveVariables(object(raw.variables ?? {}, '流程变量'), projectVars, {}, configTree);
+  const flow = resolveVariables(raw, projectVars, flowVars, configTree) as FlowDefinition;
+  // variables 块替换为解析后的值，缓存与下游读到的都是实际路径。
+  (flow as PlainObject).variables = flowVars;
   const nodes = new Map<string, PlainObject>();
   for (const candidate of flow.nodes) {
     const node = object(candidate, '流程节点'); validName(node.id, '节点 ID');
@@ -124,6 +142,26 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   }
   for (const id of nodes.keys()) visit(id);
   return flow;
+}
+
+/** 列出可选流程模板：包内 assets/flows 与项目 .spec/flows 的并集，标题取 YAML 的 title。 */
+export async function listFlowTemplates(root: string): Promise<{ name: string; title: string; source: 'builtin' | 'project' }[]> {
+  const found = new Map<string, { name: string; title: string; source: 'builtin' | 'project' }>();
+  for (const [dir, source] of [[path.join(packageRoot, 'assets', 'flows'), 'builtin'], [path.join(root, '.spec', 'flows'), 'project']] as const) {
+    let entries: string[];
+    try { entries = (await readdir(dir)).filter(item => item.endsWith('.yaml')); }
+    catch (error: any) { if (error?.code === 'ENOENT') continue; throw error; }
+    for (const entry of entries) {
+      const name = entry.slice(0, -5);
+      try { validName(name, '流程名称'); } catch { continue; }
+      try {
+        const raw = await readYaml(path.join(dir, entry));
+        if (raw.name !== name || !Array.isArray(raw.nodes)) continue;
+        found.set(name, { name, title: typeof raw.title === 'string' && raw.title ? raw.title : name, source });
+      } catch { /* 非法 YAML 不进入候选，加载时再报具体错误 */ }
+    }
+  }
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -167,12 +205,23 @@ export async function loadProject(root: string): Promise<{ config: ProjectConfig
   if (raw.features?.mode !== 'page' && raw.features?.mode !== 'module') throw new Error('缺少有效的 features.mode（config.yaml 或 user.yaml），请重新初始化或确认文档组织方式');
   const output = object(raw.output ?? {}, 'output');
   const features = object(output.features ?? {}, 'output.features');
-  const changes = object(output.changes ?? {}, 'output.changes');
-  output.root ??= 'docs'; features.dir ??= 'features'; changes.dir ??= 'design';
+  // 兼容旧键：output.changes 已更名 output.design，读到旧配置时就地迁移。
+  if (output.design === undefined && isPlain(output.changes)) { output.design = output.changes; delete output.changes; }
+  const design = object(output.design ?? {}, 'output.design');
+  output.root ??= 'docs'; features.dir ??= 'features'; design.dir ??= 'design';
+  // 页面注册表默认值：旧配置没有 registry 键时补齐，流程占位符 {output.features.registry.file} 才可解析。
+  if (!isPlain(features.registry)) features.registry = {};
+  if (typeof features.registry.file !== 'string' || !features.registry.file) features.registry.file = 'pages.yaml';
+  if (!isPlain(features.registry.entry)) features.registry.entry = {
+    title: '{pageTitle}', path: '{routePath}', description: '{description}',
+    design: [{ title: '{changeTitle}', path: '{changeDir}' }],
+  };
   await projectPath(root, path.join(output.root, features.dir));
-  await projectPath(root, path.join(output.root, changes.dir));
-  output.features = features; output.changes = changes; raw.output = output as ProjectConfig['output'];
+  await projectPath(root, path.join(output.root, design.dir));
+  output.features = features; output.design = design; raw.output = output as ProjectConfig['output'];
   const definitions: Record<string, FlowDefinition> = {};
-  for (const name of flows.enabled) definitions[name] = await loadFlow(root, name, object(raw.variables ?? {}, '项目变量'));
+  // 整个合并配置树作为变量空间传入：流程里 {output.features.dir} 等直接取值，随用户配置动态解析。
+  const projectVars = object(raw.variables ?? {}, '项目变量');
+  for (const name of flows.enabled) definitions[name] = await loadFlow(root, name, projectVars, raw);
   return { config: raw as ProjectConfig, user, flows: definitions, legacy };
 }

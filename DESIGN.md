@@ -185,7 +185,7 @@ flowchart TB
 1. 检查已有 `AGENTS.md`、项目配置、技能与模板，展示可用的内置默认模板。
 2. 用户先选择内置模板（例如 `front-end`），再从模板建议的流程、技能及 MCP 中选择要接入的资源。
 3. 汇总「流程声明 + 用户选择」的技能与 MCP，逐项探测真实存在性；预览输出 `resources`（查过哪些位置）、`removed`（将被剔除的声明）和 `actions`（需要用户做什么）。缺失资源不进入项目流程副本。
-4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并选择 `AGENTS.md` 处理方式。实验期只有两种选择：注入 lm-spec 管理指引（已有文件注入标记段，不存在时创建）或不注入（完全不改文件）；不提供沿用、创建整份模板等其他处理方式。init 总会把公共技能 `lm-spec` 按当前项目选择覆盖写入公共技能目录；这是包内生成的受管资源，普通技能安装仍遵守已有文件不覆盖。技能文案随包分发在 `assets/skills/lm-spec/SKILL.md`，安装时按本次用户选择渲染占位符（启用流程、默认流程、文档根目录、功能说明模式与已登记资源），因此不同项目初始化后公共技能会反映最后一次 init 的配置。注入在 `AGENTS.md` 前后标记之间追加流程指引，标记内不覆盖用户内容，重复注入不重复追加；已存在文件通过预览合并确认后才改写。
+4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并选择 `AGENTS.md` 处理方式。实验期只有两种选择：注入 lm-spec 管理指引（已有文件注入标记段，不存在时创建）或不注入（完全不改文件）；不提供沿用、创建整份模板等其他处理方式。init 总会把公共技能 `lm-spec` 按当前项目选择覆盖写入公共技能目录；这是包内生成的受管资源，普通技能安装仍遵守已有文件不覆盖。技能文案随包分发在 `assets/skills/lm-spec/SKILL.md`，安装时按本次用户选择渲染占位符（启用流程、默认流程、文档根目录、功能说明模式与已登记资源），因此不同项目初始化后公共技能会反映最后一次 init 的配置。注入把标记段放在 `AGENTS.md` 文件开头（长文档末尾的指引容易被模型忽略，CLI 自举引导须最先被读到），用户原有内容整体保留在标记段之后；标记内不覆盖用户内容，重复注入不重复追加，已有标记段位置不动；已存在文件通过预览合并确认后才改写。
 5. 展示拟生成内容、目标路径和沿用的已有文件，等待用户确认；确认后按选择接入资源、建立缺失配置，团队公共配置与探测后的资源集写入 `.spec/config.yaml`，`.spec/user.yaml` 保持个人覆盖层（新格式保留，旧格式重置为空模板）。
 6. 建立所需的缺失文档目录，探测可用执行宿主（VS Code CLI、`dsh`），并报告初始化结果和未接入项。
 
@@ -253,7 +253,9 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 如果项目已有配置，初始化保留原内容，不静默改动默认流程或资源选择；用户的新选择与已有配置冲突时，报告未应用的内容。非交互场景应由调用方明确提供选择和确认，无法确定时暂停并提示，不把预选项当作已确认。
 
-内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。交互终端直接运行 `lm-spec init`，按提示选择 Agent 工具、流程、功能说明模式与文档目录、`AGENTS.md` 是否注入、技能放置与技能、MCP 放置与 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`AGENTS.md` 只提供注入与不注入两项；缺失模板固定复制供项目定制。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。用户无需同时启用两个流程；项目需要定制时，可在 `.spec/flows/` 创建同名 YAML 作为覆盖，已有同名文件保留。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
+内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent 工具、流程、功能说明模式与文档目录、`AGENTS.md` 是否注入、技能放置与技能、MCP 放置与 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`AGENTS.md` 只提供注入与不注入两项；缺失模板固定复制供项目定制。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。项目需要定制时，可在 `.spec/flows/` 创建同名 YAML 作为覆盖，已有同名文件保留。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
+
+流程 YAML 的占位符直接引用**合并配置树**：整个 YAML 就是变量空间，`{output.root}`、`{output.features.dir}`、`{agents.default}` 等带点路径按层取值，无需预注册变量；用户改配置后自动跟随。`{project.*}` 读项目 `variables`，`{flow.*}` 读本流程 `variables`（其值先按配置树解析）。例如 front-end 的页面注册表默认 `pageRegistry: "{output.root}/{output.features.dir}/pages.yaml"`——`features.dir` 改成 `pages` 后自动指向 `docs/pages/pages.yaml`，不写死路径。dispatch 简报的 instructions 同样展开这些路径占位符。
 
 向导采用「有序步骤 + 游标 + 答案缓存」的导航模型，支持撤回到任意已答步骤并改答案。真实终端（stdin 与 stdout 均为 TTY）下自绘单屏界面：顶部常驻「步骤 N/总数 · 标题」进度，屏上只画当前步、不再堆叠历史步骤；`←` 回上一步、`→` 或 Enter 确认前进、`↑↓` 选择、空格切换多选、Esc 取消整个向导。非 TTY（管道、CI、测试）下退回文本行输入，在任意提问处输入 `back` 回上一步、`goto N` 跳到第 N 步、`steps` 查看步骤进度，其余回答方式与文本模式一致。回退会把目标步及其之后的答案级联作废并重问，条件步骤（如仅在「两种流程都要」时出现的默认流程）依当前答案重新判定是否激活。一旦执行到写盘步骤（安装技能、写入 MCP 配置），即置为提交点，此后禁止回退到该步之前并给出提示，已写入的不会自动回滚；最后的初始化预览与确认仍在提交点之后。导航引擎（游标、级联失效、提交闸门、进度渲染）与终端 IO 解耦，按键解析和帧渲染为纯函数，均可脱离终端单测。
 
@@ -338,6 +340,8 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 | 功能说明目录（默认示例 `docs/features/`） | 系统现在有哪些功能、行为、规则和限制 | 需求验收后，经确认同步 |
 | 需求文档目录（默认示例 `docs/design/`） | 这次需求为什么做、怎么设计、怎么执行、怎么验收 | 需求进行中持续写入 |
 
+需求目录内部遵循**单一事实源**：同一事实只在一个文件完整记录，其余文件写一行结论加相对路径引用。范围与验收标准在 `index.md`，方案引用不重抄；设计与任务拆分在 `spec/`（不放临时素材）；原始证据在 `evidence/`；`results/<taskId>.md` 只写结论与指针，不复制证据正文。功能说明正文经 `feature preview --content` 直传，不落中间素材文件；必须走 `--file` 时用完即删。该规则已写入 lm-spec 技能文案，约束执行 Agent 的写法。
+
 功能说明的组织模式在初始化时由用户选择，路径都相对于配置的功能说明根目录：
 
 | 模式 | 组织方式 | 适用示例 |
@@ -347,7 +351,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 初始化时可调研项目的页面目录、路由及现有文档，或业务模块、插件和工具的组织方式，向用户展示推荐模式及依据。例如页面和路由是主要组织单位时可推荐 `page`；后端、插件、桌面工具等按业务或能力组织时可推荐 `module`。混合项目或现有目录无法支持明确判断时，展示两种方式供用户选择；目录存在与否只作为线索，不作为自动定论。最终选择由用户确认并写入 `.spec/config.yaml` 的团队默认，个人可在 `user.yaml` 覆盖；未确认时不以预选项或猜测代替。
 
-页面模式参考 `writing-doc` 的页面路径镜像规则；页面源码目录不是路由，路由与页面的关系应结合实际项目确认。页面注册表与功能说明是不同资料，现有页面技能的 `docs/pages` 固定路径需要在接入时适配项目配置，不能假设该技能已经支持新根目录。模块模式按能力边界判断归属，不按源码文件数量机械拆分。
+页面模式参考 `writing-doc` 的页面路径镜像规则；页面源码目录不是路由，路由与页面的关系应结合实际项目确认。页面注册表与功能说明是不同资料：注册表位置与条目格式由 `output.features.registry` 配置（file 相对 featuresDir，entry 为骨架），front-end 流程通过 `{flow.pageRegistry}` 引用解析后的完整路径，随用户配置动态跟随，不写死 `docs/pages`。模块模式按能力边界判断归属，不按源码文件数量机械拆分。
 
 用户确认项目模式后，根据现有索引、页面或模块职责建议目标文件，归属不明确时展示候选并确认；一次需求可以影响多个说明。更新现有文件前仍展示差异并经用户确认。模式切换不自动迁移或覆盖旧文档，迁移方式待另行设计。
 
@@ -436,7 +440,17 @@ output:
     page: "{pagePath}/index.md" # page 模式
     module: "{module}/README.md"
     feature: "{module}/{feature}.md" # module 模式
-  changes:
+    registry: # 页面注册表：路由与设计文档索引（front-end 流程使用）
+      file: pages.yaml # 相对 featuresDir
+      entry: # 条目骨架即格式约定，key 为页面标识（如 login、town-home）
+        title: "{pageTitle}"
+        path: "{routePath}"
+        description: "{description}" # 可选
+        design: # 关联需求目录，可多条；无则省略
+          - title: "{changeTitle}"
+            path: "{changeDir}"
+        # children: 子页面，与 entry 同结构递归；无则省略
+  design:
     dir: design # 相对于 output.root
     folder: "{date}-{slug}-design"
     entry: index.md
@@ -461,7 +475,7 @@ agents:
     profile: headless
 ```
 
-`output.root` 是生成项目文档的统一根目录，由用户在初始化时确定；示例为项目内的 `docs`。`features.dir` 和 `changes.dir` 相对于该根目录，分别得到 `docs/features` 和 `docs/design`。需求过程中的方案、任务结果、返工和验收证据继续相对于各需求目录解析。项目级 `AGENTS.md` 和 `.spec/` 配置遵循各自的位置约定。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.changes.folder` 必须是单个目录名。
+`output.root` 是生成项目文档的统一根目录，由用户在初始化时确定；示例为项目内的 `docs`。`features.dir` 和 `design.dir` 相对于该根目录，分别得到 `docs/features` 和 `docs/design`。需求过程中的方案、任务结果、返工和验收证据继续相对于各需求目录解析。项目级 `AGENTS.md` 和 `.spec/` 配置遵循各自的位置约定。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.design.folder` 必须是单个目录名。旧键 `output.changes` 已更名 `output.design`：读取时就地迁移，旧配置无需手工改。
 
 生效配置的 `features.mode`（config 默认被 user 覆盖后的值）决定功能说明的归属方式，不自动决定使用哪种研发流程。选择 `page` 时由用户在项目配置中指定页面源码根目录并依据项目实际页面路径定位；选择 `module` 时按确认后的模块和功能名称定位。用户确认的模式缺失或无法读取时应提示确认，不得猜测。两个取值已实现；非标准项目需按实际目录覆盖 `output.features` 的命名模板。
 
@@ -490,7 +504,7 @@ nodes:
 
 YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的跨配置变量替换由 `lm-spec` 实现，并非 YAML 自带功能。支持的数据类型、嵌套引用和循环依赖的处理仍待详细设计。
 
-运行时命名占位符（设计示意）：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`、`{docsRoot}`、`{changeDir}`、`{changesDir}`、`{featuresDir}`。`{pagePath}` 是按页面模式下相对于页面源码根目录的页面目录；`{docsRoot}` 指向 `output.root`，`{changesDir}` 和 `{featuresDir}` 基于该根目录及各自子目录解析。公共流程还建议使用 `{entryFile}`、`{specDir}` 和 `{nodeEvidence}`：分别根据当前需求目录及 `output.changes.entry`、`specDir`、`evidence` 解析；`{nodeEvidence}` 使用当前节点 ID。上述占位符已实现解析：`{changeDir}` 为需求目录相对工作区的路径，`{entryFile}`、`{specDir}` 由 `output.changes.entry`/`specDir` 拼接需求目录得到，`{nodeEvidence}`、`{results}`、`{reworks}`、`{evidence}` 按 `output.changes` 模式解析；未定义的占位符直接报错，不静默保留字面量。
+运行时命名占位符（设计示意）：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`、`{docsRoot}`、`{changeDir}`、`{changesDir}`、`{featuresDir}`。`{pagePath}` 是按页面模式下相对于页面源码根目录的页面目录；`{docsRoot}` 指向 `output.root`，`{changesDir}` 和 `{featuresDir}` 基于该根目录及各自子目录解析。公共流程还建议使用 `{entryFile}`、`{specDir}` 和 `{nodeEvidence}`：分别根据当前需求目录及 `output.design.entry`、`specDir`、`evidence` 解析；`{nodeEvidence}` 使用当前节点 ID。上述占位符已实现解析：`{changeDir}` 为需求目录相对工作区的路径，`{entryFile}`、`{specDir}` 由 `output.design.entry`/`specDir` 拼接需求目录得到，`{nodeEvidence}`、`{results}`、`{reworks}`、`{evidence}` 按 `output.design` 模式解析；未定义的占位符直接报错，不静默保留字面量。
 
 需要贴近 OpenSpec 布局时，可将 `output.root` 设为 `openspec`、`changes.dir` 设为 `changes`、`folder` 设为 `{slug}` 并启用 `archive`；功能说明也会相对于同一根目录组织。
 
@@ -589,9 +603,9 @@ nodes:
 | `nodes[].id` | 节点唯一标识，`dependsOn` 与状态查询都以此为准 |
 | `dependsOn` | 前置节点 ID 列表；构成流程拓扑，也是门控的实现方式 |
 | `outputs` | 该节点必须产出的文件，`path` 支持命名占位符；需要套用模板时可声明 `template` |
-| `evidence` | 证据文件的相对路径模式；首版按 `output.changes.evidence` 解析 `{nodeEvidence}`，节点内的 `evidence` 声明未参与校验 |
+| `evidence` | 证据文件的相对路径模式；首版按 `output.design.evidence` 解析 `{nodeEvidence}`，节点内的 `evidence` 声明未参与校验 |
 
-公共流程草案使用 `inputs` 按上游节点引用产物：`node` 指向来源节点，`artifact` 为 `outputs`、`evidence` 或任务 `results`。首版 `dispatch` 会按 `inputs` 列出上游节点与产物类型写入简报，并要求「必须先读取」；产物路径的自动核对仍按节点 `outputs` 在 `submit` 时执行，`inputs` 的逐文件存在性校验待后续补齐。任务 `results` 路径按项目 `output.changes.results` 和账本记录解析，不在流程中写死任务 ID。
+公共流程草案使用 `inputs` 按上游节点引用产物：`node` 指向来源节点，`artifact` 为 `outputs`、`evidence` 或任务 `results`。首版 `dispatch` 会按 `inputs` 列出上游节点与产物类型写入简报，并要求「必须先读取」；产物路径的自动核对仍按节点 `outputs` 在 `submit` 时执行，`inputs` 的逐文件存在性校验待后续补齐。任务 `results` 路径按项目 `output.design.results` 和账本记录解析，不在流程中写死任务 ID。
 
 结构化字段的作用是让 `check` 能真正校验，而不只靠 `instructions` 提醒 Agent 自觉。首版各字段的实际生效程度如下：
 
@@ -642,7 +656,7 @@ nodes:
 | 验收确认被拒绝 | `p5-approval.onReject: p4-implement`；检查或审查失败的返工另见 §7.2 |
 | 依赖任务须前置 `reviewed` | §7.2 全局约束，节点无需重复声明 |
 | 小改动允许合并 Phase1-3 确认 | `classify.lightweight.mergeApprovals` |
-| 统一 `tasks.json` 账本 | `config.yaml` 的 `output.changes.ledger` |
+| 统一 `tasks.json` 账本 | `config.yaml` 的 `output.design.ledger` |
 
 项目可直接选用该内置流程，也可在 `.spec/flows/` 下同名覆盖。换技术栈时保持 `type` 与阶段结构，只调整 `commands`、`prerequisites` 和 `sources`；例如 VS Code 插件项目把 `p4-merge-check` 的命令换成 `npm run build` 加启动冒烟，并删除浏览器验收相关技能声明。
 
@@ -742,7 +756,7 @@ MCP 的「声明」与「获取」分离：
 
 ### 7.1 账本结构
 
-`tasks.json` 是节点状态与任务状态的唯一权威来源，由运行进程串行读写，不要求 MCP 服务在线。路径为 `output.root/output.changes.dir/<需求目录>/tasks.json`。
+`tasks.json` 是节点状态与任务状态的唯一权威来源，由运行进程串行读写，不要求 MCP 服务在线。路径为 `output.root/output.design.dir/<需求目录>/tasks.json`。
 
 任务是节点内可独立执行和审查的工作。例如「编码实现」节点可以拆为接口服务、列表页面和筛选组件任务；每个任务记录依赖、执行宿主、会话标识及迭代历史。一个节点也可以只对应一个任务。以下为实际写出的结构：
 
@@ -826,7 +840,7 @@ completed →(审查不通过) rework_requested → running（attempt + 1）
 
 审查不通过时生成 `reworks/{taskId}-rework-{attempt}.md`，关联原任务和上次结果，写明问题、证据、修改范围及验收要求；账本关联该文档。适配器只有确认能够继续原执行会话时才提交返工要求，无法确认时暂停并提示，不自动创建新会话。缺权限或资料导致的阻塞先处理阻塞，不自动反复返工。
 
-修复后，受影响的测试、验收和审查结论标记为待重新验证；重新提交并通过验证后，主 Agent 再次审查。每次迭代记录问题、证据、修改内容、验证结果与审查结论；历史结果文件按迭代分别保存：`output.changes.results` 不含 `{attempt}` 时，第二版起自动追加 `-iterN` 后缀，账本 `iterations` 记录每次的结果路径、结论、审查意见与返工文档。影响范围判定仍待设计。
+修复后，受影响的测试、验收和审查结论标记为待重新验证；重新提交并通过验证后，主 Agent 再次审查。每次迭代记录问题、证据、修改内容、验证结果与审查结论；历史结果文件按迭代分别保存：`output.design.results` 不含 `{attempt}` 时，第二版起自动追加 `-iterN` 后缀，账本 `iterations` 记录每次的结果路径、结论、审查意见与返工文档。影响范围判定仍待设计。
 
 检查失败或代码审查不通过时，不等待后续人工验收节点，先记录证据并由主 Agent 判断返工范围；修复后重新执行受影响的检查和审查。`onReject` 只表达确认节点拒绝时的回退意图，回退与旧结论失效的具体调度协议仍待设计。
 

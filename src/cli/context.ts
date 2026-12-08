@@ -59,7 +59,7 @@ export async function loadProjectContext(root: string): Promise<ProjectContext> 
   const loaded = await loadProject(root);
   const { config } = loaded;
   const docsRoot = config.output.root;
-  const changesDir = path.posix.join(docsRoot, config.output.changes.dir);
+  const changesDir = path.posix.join(docsRoot, config.output.design.dir);
   const featuresDir = path.posix.join(docsRoot, config.output.features.dir);
   const templatesDir = String(config.templates?.dir ?? '.spec/templates').replace(/\\/g, '/').replace(/\/+$/, '');
   const variables = { ...(config.variables ?? {}), docsRoot, changesDir, featuresDir };
@@ -83,9 +83,9 @@ export function expandPlaceholders(value: string, variables: PlainObject, label:
 
 export async function changeFolder(context: ProjectContext, slug: string, date = today()): Promise<string> {
   if (!DATE_PATTERN.test(date)) throw new Error(`日期格式应为 YYYY-MM-DD，收到 ${date}`);
-  const template = context.config.output.changes.folder ?? '{date}-{slug}-design';
-  const folder = expandPlaceholders(template, { date, slug }, 'output.changes.folder');
-  if (folder.includes('/') || folder.includes('\\')) throw new Error('output.changes.folder 必须是单个目录名，不能包含路径分隔符');
+  const template = context.config.output.design.folder ?? '{date}-{slug}-design';
+  const folder = expandPlaceholders(template, { date, slug }, 'output.design.folder');
+  if (folder.includes('/') || folder.includes('\\')) throw new Error('output.design.folder 必须是单个目录名，不能包含路径分隔符');
   return path.posix.join(context.changesDir, folder);
 }
 
@@ -95,7 +95,7 @@ export async function openChange(root: string, changeId: string, flowName?: stri
   const base = await loadProjectContext(root);
   const changeRef = base.changesDir + '/' + changeId;
   const changeDir = await projectPath(root, changeRef);
-  const ledgerName = base.config.output.changes.ledger ?? 'tasks.json';
+  const ledgerName = base.config.output.design.ledger ?? 'tasks.json';
   const ledgerFile = path.join(changeDir, ledgerName);
   let recorded: string | undefined;
   try {
@@ -151,10 +151,13 @@ export async function createChangeContext(root: string, slug: string, flowName: 
 export function nodeVariables(context: ChangeContext, extra: PlainObject = {}): PlainObject {
   return {
     ...baseVariables(context),
+    // 流程自身声明的变量（如 pageRegistry）也参与节点文本与产出路径展开，
+    // 保证 instructions 里的 {pageRegistry} 与 outputs 用同一份解析结果。
+    ...((context.flow as unknown as PlainObject).variables ?? {}),
     changeDir: context.changeRef,
-    entryFile: changeRelative(context, context.config.output.changes.entry ?? 'index.md'),
-    specDir: changeRelative(context, context.config.output.changes.specDir ?? 'spec'),
-    nodeEvidence: context.config.output.changes.evidence ?? 'evidence/{nodeId}.md',
+    entryFile: changeRelative(context, context.config.output.design.entry ?? 'index.md'),
+    specDir: changeRelative(context, context.config.output.design.specDir ?? 'spec'),
+    nodeEvidence: context.config.output.design.evidence ?? 'evidence/{nodeId}.md',
     ...extra,
   };
 }
@@ -164,7 +167,7 @@ export function changeRelative(context: ChangeContext, relativeInsideChange: str
 }
 
 export async function ledgerPath(context: ChangeContext): Promise<string> {
-  const name = context.config.output.changes.ledger ?? 'tasks.json';
+  const name = context.config.output.design.ledger ?? 'tasks.json';
   const relativeLedger = changeRelative(context, name);
   await projectPath(context.root, relativeLedger);
   return relativeLedger;
@@ -175,21 +178,21 @@ export async function ledgerPath(context: ChangeContext): Promise<string> {
  * 模板未包含 {attempt} 时，为首版之后的迭代自动追加迭代后缀。
  */
 export function taskResultPath(context: ChangeContext, taskId: string, attempt: number): string {
-  const template = context.config.output.changes.results ?? 'results/{taskId}.md';
-  const relative = expandPlaceholders(template, { taskId, attempt: String(attempt) }, 'output.changes.results');
+  const template = context.config.output.design.results ?? 'results/{taskId}.md';
+  const relative = expandPlaceholders(template, { taskId, attempt: String(attempt) }, 'output.design.results');
   if (attempt <= 1 || template.includes('{attempt}')) return changeRelative(context, relative);
   const extension = path.posix.extname(relative);
   return changeRelative(context, `${relative.slice(0, relative.length - extension.length)}-iter${attempt}${extension || `-${attempt}`}`);
 }
 
 export function reworkPath(context: ChangeContext, taskId: string, attempt: number): string {
-  const template = context.config.output.changes.reworks ?? 'reworks/{taskId}-rework-{attempt}.md';
-  return changeRelative(context, expandPlaceholders(template, { taskId, attempt: String(attempt) }, 'output.changes.reworks'));
+  const template = context.config.output.design.reworks ?? 'reworks/{taskId}-rework-{attempt}.md';
+  return changeRelative(context, expandPlaceholders(template, { taskId, attempt: String(attempt) }, 'output.design.reworks'));
 }
 
 export function evidencePath(context: ChangeContext, nodeId: string): string {
-  const template = context.config.output.changes.evidence ?? 'evidence/{nodeId}.md';
-  return changeRelative(context, expandPlaceholders(template, { nodeId }, 'output.changes.evidence'));
+  const template = context.config.output.design.evidence ?? 'evidence/{nodeId}.md';
+  return changeRelative(context, expandPlaceholders(template, { nodeId }, 'output.design.evidence'));
 }
 
 export function nodeOutputPaths(context: ChangeContext, node: PlainObject, extra: PlainObject = {}): string[] {

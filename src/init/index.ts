@@ -228,8 +228,19 @@ function configDocument(selection: InitSelection, variables: PlainObject = {}, r
         page: DEFAULTS.page,
         module: DEFAULTS.module,
         feature: DEFAULTS.feature,
+        // 页面注册表：路由与设计文档的索引。entry 是条目格式约定（key 为页面标识），
+        // 占位符由执行时上下文代入；children 与 entry 同结构递归。
+        registry: {
+          file: 'pages.yaml',
+          entry: {
+            title: '{pageTitle}',
+            path: '{routePath}',
+            description: '{description}',
+            design: [{ title: '{changeTitle}', path: '{changeDir}' }],
+          },
+        },
       },
-      changes: {
+      design: {
         dir: DEFAULTS.changesDir,
         folder: '{date}-{slug}-design',
         entry: 'index.md',
@@ -325,6 +336,9 @@ function injectAgentsMdSection(original: string | null): string {
     '',
     '- 需求、方案、任务与验收按 lm-spec 技能的流程执行。',
     '- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。',
+    '- 本项目依赖 lm-spec CLI（命令 `lm-spec`）。命令不存在时先安装（需 Node ≥ 24.9）：',
+    '  `git clone https://github.com/TomorrowLM/lm-spec.git && cd lm-spec && npm install && npm run build && npm link`，',
+    '  然后在项目根执行 `lm-spec setup` 补齐本机技能与 MCP 配置，再开始需求开发。',
     '',
     AGENTS_MD_END,
     '',
@@ -335,7 +349,7 @@ function injectAgentsMdSection(original: string | null): string {
   if (original.includes(AGENTS_MD_BEGIN) || original.includes(AGENTS_MD_END)) {
     if (begin < 0 || end < 0 || end < begin) throw new Error('AGENTS.md 中的 lm-spec 标记不完整，请手工修复后再注入');
     const managed = original.slice(begin, end + AGENTS_MD_END.length).trim();
-    const expected = `${AGENTS_MD_BEGIN}\n以下内容由 lm-spec 初始化管理，请勿在标记内手工修改。\n\n- 需求、方案、任务与验收按 lm-spec 技能的流程执行。\n- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。\n${AGENTS_MD_END}`.trim();
+    const expected = `${AGENTS_MD_BEGIN}\n以下内容由 lm-spec 初始化管理，请勿在标记内手工修改。\n\n- 需求、方案、任务与验收按 lm-spec 技能的流程执行。\n- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。\n- 本项目依赖 lm-spec CLI（命令 \`lm-spec\`）。命令不存在时先安装（需 Node ≥ 24.9）：\n  \`git clone https://github.com/TomorrowLM/lm-spec.git && cd lm-spec && npm install && npm run build && npm link\`，\n  然后在项目根执行 \`lm-spec setup\` 补齐本机技能与 MCP 配置，再开始需求开发。\n${AGENTS_MD_END}`.trim();
     if (managed !== expected) {
       // 标记仍配对但内容被人工调整时按幂等处理：段落所有权已明确，不覆盖用户补充内容。
       if (!managed.startsWith(AGENTS_MD_BEGIN) || !managed.endsWith(AGENTS_MD_END)) {
@@ -345,7 +359,8 @@ function injectAgentsMdSection(original: string | null): string {
     return original;
   }
   if (original.includes(AGENTS_MD_LEGACY_BEGIN)) throw new Error('AGENTS.md 中的 lm-spec 标记不完整，请手工修复后再注入');
-  return `${original.replace(/\s*$/, '')}\n\n${section}`;
+  // 管理段放在文件开头：长文档末尾的指引容易被模型忽略，自举引导必须最先被读到。
+  return `${section}${original.replace(/^\s+/, '')}`;
 }
 
 async function exists(absolute: string): Promise<boolean> {
@@ -441,10 +456,11 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   const keptFeatures = isRecord(userLayer.kept.features) ? userLayer.kept.features : {};
   const keptOutput = isRecord(userLayer.kept.output) ? userLayer.kept.output : {};
   const keptOutputFeatures = isRecord(keptOutput.features) ? keptOutput.features : {};
-  const keptOutputChanges = isRecord(keptOutput.changes) ? keptOutput.changes : {};
+  // 兼容旧键 output.changes（已更名 output.design）。
+  const keptOutputDesign = isRecord(keptOutput.design) ? keptOutput.design : isRecord(keptOutput.changes) ? keptOutput.changes : {};
   const keptTemplates = isRecord(userLayer.kept.templates) ? userLayer.kept.templates : {};
   if (typeof keptFeatures.dir === 'string' && keptFeatures.dir) state.featuresDir = keptFeatures.dir;
-  if (typeof keptOutputChanges.dir === 'string' && keptOutputChanges.dir) state.changesDir = keptOutputChanges.dir;
+  if (typeof keptOutputDesign.dir === 'string' && keptOutputDesign.dir) state.changesDir = keptOutputDesign.dir;
   if (typeof keptTemplates.dir === 'string' && keptTemplates.dir) state.templatesDir = keptTemplates.dir;
   if (typeof keptOutput.root === 'string' && keptOutput.root) state.docsRoot = keptOutput.root;
   const keptVariables = isRecord(userLayer.kept.variables) ? userLayer.kept.variables : {};

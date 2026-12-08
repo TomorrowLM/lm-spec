@@ -11,6 +11,8 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 `.spec/.cache/config.yaml` 是 CLI 合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按合并配置中的 `resources.skills` 与 `resources.mcps` 过滤节点声明。**Agent 优先读这两个缓存文件，不要自己合并 config/user，也不要再按原始 flow 推断可用资源。** 只在缓存缺失、需要复核生成过程或修改配置时，才回读 `.spec/config.yaml` 与 `.spec/user.yaml`；需要重新生成缓存时运行 `lm-spec config` 或重新执行 `lm-spec init`。`lm-spec dispatch` 生成的任务简报已带齐该任务的产出路径与资源声明，执行任务时按简报即可。
 
+**占位符怎么解析**：整个合并配置 YAML 就是变量空间——花括号里写配置路径即可取值，如 `output.root` → `docs`、`output.features.dir` → `pages`（外面套花括号引用），功能说明目录就是两者拼接。`pagePath`、`taskId` 等无点占位符按上下文（页面路径、当前任务）代入。dispatch 简报和 `.spec/.cache/flow` 中这些占位符通常已被 CLI 展开为实际路径；仍残留时按路径查缓存 config 取值，或运行 `lm-spec config` 查看生效值。
+
 ## MCP 怎么用
 
 看合并配置的 `resources.mcpMode`：
@@ -22,12 +24,23 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 ## 使用步骤
 
+0. **先确认 CLI 可用**：执行任意 `lm-spec` 命令报"找不到命令"时，说明本机未安装 CLI（新机器 clone 项目的常见情况）。安装（需 Node ≥ 24.9）：`git clone https://github.com/TomorrowLM/lm-spec.git && cd lm-spec && npm install && npm run build && npm link`；装好回到项目根执行 `lm-spec setup`——按 config.yaml 团队默认补装技能、写入 MCP 配置并重建缓存，之后继续下面的步骤。
 1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec config` 重建，不要手工编辑 `.spec/.cache`。
 2. 需求开发先建 change：`lm-spec start <slug> --title "..." --flow <flow>`（省略 `--flow` 时使用 {defaultFlow}）；已有 change 用 `lm-spec status` 查看状态。
 3. 按当前节点要求读取技能、MCP 与上游产物；缺失的必需资源按 blocked 回传，不编造资料。
 4. 派发或执行任务用 `lm-spec dispatch <taskId>`；完成后必须回写结构化结论：`lm-spec submit <taskId> --status succeeded|blocked|failed --summary "..."`。
 5. 结果文件必须存在且非空；节点声明 outputs 时逐项核对，产出落在 {docsRoot} 下。
 6. 验收不通过用 `lm-spec review <taskId> --rework --note "..."`；返工按原任务迭代，文档中记录尝试历史。
+
+## 文档怎么写（单一事实源）
+
+同一事实只在一个文件里完整记录，其他文件写一行结论加相对路径引用，不复述内容：
+
+- 需求背景、范围、验收标准 → 需求入口 `index.md`；方案文档引用它，不重抄范围。
+- 技术方案与任务拆分 → `spec/`；这是设计文档目录，不放临时素材。
+- 原始证据（命令输出、核对表、截图说明）→ `evidence/`；verification 与 review 节点的事实写在这里。
+- 任务结论 → `results/<taskId>.md`：一两行结论 + 指向 evidence/ 或产出的引用即可，不复制证据正文。
+- 功能说明正文用 `feature preview --content "..."` 直传，正式产物只在功能说明目录；不落中间素材文件。内容过长必须走 `--file` 时，用完即删。
 
 ## 边界
 

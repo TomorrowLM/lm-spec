@@ -67,7 +67,8 @@ export async function refreshCache(root: string, options: { cacheFlow?: string }
     throw new Error(`流程 ${options.cacheFlow} 未在合并配置的 flows.enabled 中启用，无法写入缓存`);
   }
   for (const name of names) {
-    const flow = filterFlow(await loadFlow(root, name, (project.config.variables ?? {}) as PlainObject), skills, mcps);
+    // 传入整个合并配置树：{output.features.dir} 等占位符在缓存里已解析为实际值。
+    const flow = filterFlow(await loadFlow(root, name, (project.config.variables ?? {}) as PlainObject, project.config as unknown as PlainObject), skills, mcps);
     const file = path.join(flowDir, `${name}.yaml`);
     await writeFile(file, stringify(flow, { lineWidth: 120, indent: 2 }), 'utf8');
     flowPaths.push(`${FLOW_CACHE_DIR}/${name}.yaml`);

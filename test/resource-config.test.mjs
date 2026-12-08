@@ -151,8 +151,8 @@ test('init 向导确认的 MCP 目标写入 config.yaml 团队默认，mcp confi
   const previous = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-mcptargets-'));
   try {
-    // 向导：选 codex → standard → 推荐资源 → … → codex 用户配置 → local 模式 → 确认。
-    const wizard = run(root, ['init', '--interactive'], ['codex', '1', '', '', '', '', '', '', '', 'shared', '', 'local', 'yes']);
+    // 向导：选 codex → standard（默认）→ 功能说明/目录/AGENTS/技能位置全默认 → 不接技能/MCP → codex 用户配置 → local → 确认。
+    const wizard = run(root, ['init', '--interactive'], ['codex', '', '', '', '', '', '', 'none', 'shared', 'none', 'local', 'yes']);
     assert.equal(wizard.status, 0, wizard.text);
     const config = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
     assert.deepEqual(config.resources.mcpTargets, [{ agent: 'codex', scope: 'shared' }]);

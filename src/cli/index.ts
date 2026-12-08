@@ -58,7 +58,7 @@ async function resolveChange(root: string, parsed: ParsedArgs, command: string, 
   const changes: string[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    try { await readFile(path.join(absolute, entry.name, base.config.output.changes.ledger ?? 'tasks.json'), 'utf8'); changes.push(entry.name); } catch { /* 非需求目录 */ }
+    try { await readFile(path.join(absolute, entry.name, base.config.output.design.ledger ?? 'tasks.json'), 'utf8'); changes.push(entry.name); } catch { /* 非需求目录 */ }
   }
   if (changes.length === 1) return openChange(root, changes[0], flow);
   if (!changes.length) throw new Error(`${command} 找不到任何需求；先执行 lm-spec start <slug> --title "..."`);
@@ -115,7 +115,24 @@ async function taskBrief(context: ChangeContext, node: PlainObject, task: PlainO
     `- 需求目录：${context.changeRef}`,
     ``,
     `## 目标与要求`,
-    String(node.instructions ?? '').trim() || '（节点未声明 instructions，按节点名称和上游产物执行）',
+    // instructions 里的裸占位符（如 {featuresDir}、{pageRegistry}）按合并配置与流程变量展开，
+    // 子 Agent 拿到的是实际路径而不是待解析模板。
+    (() => {
+      const raw = String(node.instructions ?? '').trim();
+      if (!raw) return '（节点未声明 instructions，按节点名称和上游产物执行）';
+      const vars = nodeVariables(context, variables);
+      // 裸占位符查节点变量；带点路径（如 {output.features.dir}）直接按合并配置树取值。
+      return raw.replace(/\{([a-zA-Z_][\w]*(?:\.[a-zA-Z_][\w]*)*)\}/g, (match, name: string) => {
+        if (typeof vars[name] === 'string') return vars[name];
+        if (!name.includes('.')) return match;
+        let cursor: any = context.config;
+        for (const key of name.split('.')) {
+          if (!cursor || typeof cursor !== 'object' || !(key in cursor)) return match;
+          cursor = cursor[key];
+        }
+        return typeof cursor === 'string' || typeof cursor === 'number' ? String(cursor) : match;
+      });
+    })(),
     ``,
     `## 必须先读取`,
     `- 上游产物：${inputs}`,
@@ -655,7 +672,7 @@ async function commandStart(root: string, parsed: ParsedArgs): Promise<void> {
   for (const dir of ['spec', 'results', 'reworks', 'evidence', 'assets']) await mkdir(path.join(context.changeDir, dir), { recursive: true });
   const plan = mergePlan(context.flow, level);
   const ledger = await runOperation(root, relative, { type: 'initialize', changeId: context.changeId, flow: context.flowName, nodes, level, title, ...plan });
-  const entryRelative = path.posix.join(context.changeRef, context.config.output.changes.entry ?? 'index.md');
+  const entryRelative = path.posix.join(context.changeRef, context.config.output.design.entry ?? 'index.md');
   const entryAbsolute = await projectPath(root, entryRelative);
   await mkdir(path.dirname(entryAbsolute), { recursive: true });
   // 入口文件只记本次需求的定位信息；文档骨架随节点产出，见 dispatch 简报。

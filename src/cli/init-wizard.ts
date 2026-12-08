@@ -1,5 +1,5 @@
 import { loadCatalog } from '../resources/catalog.js';
-import { readLayered, type PlainObject } from '../config/index.js';
+import { listFlowTemplates, readLayered, type PlainObject } from '../config/index.js';
 import { collectFlowResources } from '../sync/index.js';
 import { previewInit, type InitPreview, type InitSelectionInput } from '../init/index.js';
 import { setupInitResources, type AgentTarget } from './init-resource-setup.js';
@@ -35,6 +35,9 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
   const registry = await loadAgents(root);
   const agentOptions = Object.values(registry.agents);
   const catalog = await loadCatalog(root);
+  // 流程候选动态发现：包内 assets/flows + 项目 .spec/flows，不写死模板名单。
+  const flowTemplates = await listFlowTemplates(root);
+  if (!flowTemplates.length) throw new Error('没有可用的流程模板（assets/flows 与 .spec/flows 均为空）');
   // 已保存的资源位置只作为推荐值：合并配置（user.yaml 覆盖 config.yaml 团队默认）；init 仍会重新提问。
   const savedResources = await readLayered(root)
     .then(result => {
@@ -62,27 +65,28 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
     },
     {
       id: 'flow', title: '流程模板', active: () => true,
-      ask: async () => ({ flow: await io.choose('选择流程模板', [
-        { value: 'standard', label: '通用开发' },
-        { value: 'front-end', label: '前端开发' },
-        { value: 'both', label: '同时启用通用开发与页面开发' },
-      ]) }),
+      ask: async () => {
+        const names = flowTemplates.map(item => item.name);
+        // 默认优先 standard（通用），没有则取第一个；与旧向导默认行为一致。
+        const preferred = names.includes('standard') ? 'standard' : names[0];
+        const chosen = await io.multi('选择流程模板（可多选）', names, [preferred]);
+        return { flows: chosen.length ? chosen : [preferred] };
+      },
     },
     {
-      id: 'defaultFlow', title: '默认流程', active: state => state.values.flow === 'both',
-      ask: async () => ({ defaultFlowChoice: await io.choose('选择默认流程', [
-        { value: 'standard', label: '通用开发' },
-        { value: 'front-end', label: '前端开发' },
-      ]) }),
+      id: 'defaultFlow', title: '默认流程', active: state => Array.isArray(state.values.flows) && (state.values.flows as string[]).length > 1,
+      ask: async (_io, state) => {
+        const chosen = state.values.flows as string[];
+        return { defaultFlowChoice: await io.choose('选择默认流程', chosen.map(name => ({ value: name, label: flowTemplates.find(item => item.name === name)?.title ?? name }))) };
+      },
     },
     {
       id: 'featuresMode', title: '功能说明模式', active: () => true,
       ask: async (_io, state) => {
         // 每次进入本步都按当前流程重算派生数据，保证回退改流程后推荐项随之更新。
-        const flow = String(state.values.flow);
-        const flows = flow === 'both' ? ['standard', 'front-end'] : [flow];
+        const flows = (state.values.flows as string[] | undefined)?.length ? state.values.flows as string[] : [flowTemplates[0].name];
         derived.flows = flows;
-        derived.defaultFlow = flow === 'both' ? String(state.values.defaultFlowChoice) : flow;
+        derived.defaultFlow = flows.length > 1 ? String(state.values.defaultFlowChoice) : flows[0];
         const scan = await collectFlowResources(root, flows, await projectVariables(root));
         const recommendedSkills = new Set<string>();
         const recommendedMcps = new Set<string>();
@@ -96,6 +100,8 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
         // 嵌套子技能（如 gitnexus/gitnexus-cli）随父技能目录一起安装，不单独列出。
         // 项目本地技能仍可手动输入名称接入，存在性由后续探测判定。
         const topLevelSkills = Object.values(catalog.skills).filter(entry => !entry.path.includes('/')).map(entry => entry.name);
+        // 候选完全随所选流程动态生成：流程声明的推荐项在前，清单其余资源作为可选项补充；
+        // 未选任何流程时不预置推荐。清单外的本地资源仍可手动输入名称接入。
         derived.skillOptions = [...new Set([...recommendedSkills, ...topLevelSkills])];
         derived.mcpOptions = [...new Set([...recommendedMcps, ...Object.keys(catalog.mcps)])];
         derived.recommendedSkills = [...recommendedSkills];

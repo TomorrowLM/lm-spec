@@ -22,6 +22,9 @@ test('预览确认后安装公共技能并幂等注入项目指令，不覆盖�
     const content = await readFile(agents, 'utf8');
     assert.match(content, /# 原有规则/);
     assert.match(content, /lm-spec:begin/);
+    // 管理段必须在文件开头：长文档末尾的指引容易被模型忽略；用户原有内容保留在其后。
+    assert.ok(content.startsWith('<!-- lm-spec:begin'), '管理段应位于 AGENTS.md 开头');
+    assert.ok(content.indexOf('lm-spec:end') < content.indexOf('# 原有规则'), '用户内容应在管理段之后');
     const skill = await readFile(path.join(root, 'shared', 'lm-spec', 'SKILL.md'), 'utf8');
     assert.match(skill, /name: lm-spec/);
     // 文案按本次用户选择渲染：流程、默认流程、文档根目录与模式代入模板占位符。

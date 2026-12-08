@@ -17,8 +17,9 @@ classify:
     mergeApprovals: [p1-approval, p2-approval, p3-approval]
 
 variables:
-  # 页面注册表位置，按项目实际调整；覆盖本流程时同步修改。
-  pageRegistry: docs/pages/pages.yaml
+  # 页面注册表位置与条目格式都来自合并配置 output.features.registry：
+  # 目录随 output.features.dir 动态解析，文件名与格式改配置即可，无需覆盖本流程。
+  pageRegistry: "{output.root}/{output.features.dir}/{output.features.registry.file}"
   # 合流门禁命令随技术栈变化，覆盖本流程时替换为实际检查，如 npm run build。
   typecheck: pnpm exec tsc --noEmit
   lint: pnpm lint
@@ -70,9 +71,9 @@ nodes:
       明确路由、组件拆分、hooks/utils、类型常量、接口字段映射与状态展示映射。
       逐接口记录实际来源工具、source、查询结果；Apifox 回退时记录 Swagger 失败原因与资源标识，
       不得把 Apifox 结果标记为已通过 Swagger。
-      改动现有模块前做影响面评估。方案涉及的页面需在 docs/pages/pages.yaml 注册。
-      改动前按 {flow.pageRegistry} 核对页面注册信息；该位置与项目实际不符时，
-      在 .spec/flows/front-end.yaml 覆盖本流程并调整 variables.pageRegistry。
+      改动现有模块前做影响面评估。方案涉及的页面需在 {flow.pageRegistry} 注册：
+      key 为页面标识（如 login、town-home），条目按合并配置 output.features.registry.entry 的结构填写
+      （title/path/description/design；子页面放 children，同结构递归；design 关联本次需求目录）。
       自检：无占位符、无内部矛盾、无明显歧义。
     outputs:
       - { template: design, path: "{changeDir}/spec/01-design.md" }

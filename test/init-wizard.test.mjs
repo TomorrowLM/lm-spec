@@ -16,7 +16,7 @@ test('交互初始化先选模板和资源，取消不写入，确认后只保�
   await mkdir(project, { recursive: true });
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills'), LM_SPEC_MCP_CONFIG: path.join(root, 'absent.json') };
   // 页面流程、明确不接入任何技能/MCP、模块功能说明、指定文档根目录、注入 AGENTS.md。
-  const input = answer => ['none', '2', 'none', 'module', 'docs-custom', 'inject', 'project', 'none', 'none', 'local', answer].join('\n');
+  const input = answer => ['none', 'front-end', 'none', 'module', 'docs-custom', 'inject', 'project', 'none', 'none', 'local', answer].join('\n');
   const run = answer => spawnSync(process.execPath, [bin, 'init', '--cwd', project, '--interactive'], { env, input: input(answer), encoding: 'utf8', timeout: 15000 });
   try {
     const cancel = run('no');
@@ -51,7 +51,7 @@ test('交互初始化注入 AGENTS.md 指引并安装公共技能', async () => 
   await mkdir(project, { recursive: true });
   await writeFile(path.join(project, 'AGENTS.md'), '# 原有规则\n请保留。\n');
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills') };
-  const input = ['none', '1', 'none', 'module', 'docs', 'inject', 'project', 'none', 'none', 'local', 'yes'].join('\n');
+  const input = ['none', 'standard', 'none', 'module', 'docs', 'inject', 'project', 'none', 'none', 'local', 'yes'].join('\n');
   const result = spawnSync(process.execPath, [bin, 'init', '--cwd', project, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
   try {
     assert.equal(result.status, 0, result.stderr);
@@ -73,7 +73,7 @@ test('交互初始化可选择不改动 AGENTS.md', async () => {
   await mkdir(project, { recursive: true });
   await writeFile(path.join(project, 'AGENTS.md'), '# 用户已有约定\n请完全保留。\n');
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills') };
-  const input = ['none', '1', 'none', 'module', 'docs', 'skip', 'project', 'none', 'none', 'local', 'yes'].join('\n');
+  const input = ['none', 'standard', 'none', 'module', 'docs', 'skip', 'project', 'none', 'none', 'local', 'yes'].join('\n');
   const result = spawnSync(process.execPath, [bin, 'init', '--cwd', project, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
   try {
     assert.equal(result.status, 0, result.stderr);
@@ -88,7 +88,7 @@ test('交互向导用项目变量解析已存在的项目流程', async () => {
     await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 1\nflows:\n  enabled: [standard]\n  default: standard\nvariables:\n  skill: custom-skill\n');
     await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'name: standard\nnodes:\n  - id: task\n    type: agent\n    prerequisites:\n      skills: ["{project.skill}"]\n');
     const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills') };
-    const input = ['none', '1', 'none', 'module', 'docs', 'inject', 'project', 'none', 'none', 'local', 'no'].join('\n');
+    const input = ['none', 'standard', 'none', 'module', 'docs', 'inject', 'project', 'none', 'none', 'local', 'no'].join('\n');
     const result = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /custom-skill \[推荐\]/);
@@ -106,7 +106,7 @@ test('技能候选只来自清单不扫本地目录；本地技能可手动输�
     const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills') };
     // 技能候选列表来自资源清单（远程 lm-skill 登记），本地目录里的 custom-skill 不出现在编号列表中；
     // 但向导支持输入清单外名称，本地已存在的技能照样探测通过并接入。
-    const input = ['none', '1', 'none', 'module', 'docs', 'inject', 'project', 'custom-skill', 'none', 'none', 'custom-mcp', 'local', 'yes'].join('\n');
+    const input = ['none', 'standard', 'none', 'module', 'docs', 'inject', 'project', 'custom-skill', 'none', 'none', 'custom-mcp', 'local', 'yes'].join('\n');
     const result = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 0, result.stderr);
     // 编号候选行不含本地技能（输入回显与后续日志中允许出现该名字）。
@@ -126,7 +126,7 @@ test('向导可多选 Agent 工具并写入同一缺失 MCP', async () => {
   const project = path.join(root, 'project');
   await mkdir(project, { recursive: true });
   const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills'), LM_SPEC_MCP_CONFIG: path.join(root, 'absent.json') };
-  const input = ['copilot,cursor', '2', 'none', 'module', 'docs', 'inject', 'project', 'none', 'gitnexus', 'project', 'project', 'gitnexus', 'local', 'yes', 'yes', 'yes', 'yes'].join('\n');
+  const input = ['copilot,cursor', 'front-end', 'none', 'module', 'docs', 'inject', 'project', 'none', 'gitnexus', 'project', 'project', 'gitnexus', 'local', 'yes', 'yes', 'yes', 'yes'].join('\n');
   const result = spawnSync(process.execPath, [bin, 'init', '--cwd', project, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
   try {
     assert.equal(result.status, 0, result.stderr);
