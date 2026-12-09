@@ -16,6 +16,14 @@ function cli(root, ...args) {
   return { status: result.status, text, json };
 }
 
+function cliEnv(root, env, ...args) {
+  const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+  const text = `${result.stdout}${result.stderr}`;
+  let json;
+  try { json = JSON.parse(result.stdout); } catch { /* 文本输出 */ }
+  return { status: result.status, text, json };
+}
+
 async function workspace() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-cli-'));
   await mkdir(path.join(root, '.spec'), { recursive: true });
@@ -170,6 +178,28 @@ test('适配器不可用时任务转 blocked，不会停在 running', async () =
     assert.equal(dispatched.status, 1);
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(ledger.tasks[0].status, 'blocked');
+  } finally { await rmAll(root); }
+});
+
+test('派发执行者随当前宿主：DSH 环境用 dsh，VS Code 环境用 copilot，--agent 仍最高', async () => {
+  const root = await workspace();
+  try {
+    cli(root, 'start', 'demo', '--title', '示例');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    // 任务登记 executor=copilot（agents.default），但 DSH 环境变量存在时应改用 dsh 适配器。
+    // LM_SPEC_DSH_CLI 指向 node 本体：进程收到 CLI 参数立即报错退出，不会真正启动 DSH 会话；
+    // 派发输出 executor=dsh、账本 sessionRef.kind=dsh-headless 证明宿主判定生效。
+    const inDsh = cliEnv(root, { DSH_SHELL: '1', LM_SPEC_DSH_CLI: process.execPath }, 'dispatch', 'task-0001', '--change', id);
+    assert.equal(inDsh.status, 0, inDsh.text);
+    assert.equal(inDsh.json.executor, 'dsh');
+    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.tasks[0].sessionRef.kind, 'dsh-headless');
+    // 显式 --agent 覆盖宿主判定：新任务登记 executor=copilot，DSH 环境下显式指定 nope 应报未知类型而非选 dsh。
+    cli(root, 'task', 'add', 'discovery', '--title', '调研2', '--id', 'task-0002', '--change', id);
+    const explicit = cliEnv(root, { DSH_SHELL: '1' }, 'dispatch', 'task-0002', '--agent', 'nope', '--change', id);
+    assert.equal(explicit.status, 1);
+    assert.match(explicit.text, /未知的 Agent 类型/);
   } finally { await rmAll(root); }
 });
 

@@ -473,8 +473,10 @@ agents:
   dsh:
     mode: headless
     profile: headless
+    # permissionMode: workspace-write   # 可选；经 DSH_PERMISSION_MODE 传给 headless 沙箱，未写沿用 DSH 默认
 ```
 
+派发执行者的选择优先级：`--agent` 显式指定 > **当前宿主**（detectHost 判定在 DSH 内则用 DSH 适配器、在 VS Code/Copilot 环境则用 Copilot 适配器）> 任务登记的 executor（节点声明 → 流程 defaults → `agents.default`）。宿主判定依据环境变量（DSH_SHELL/DSH_AGENT、VSCODE_IPC_HOOK_CLI 等），Codex 等其他环境无宿主线索时回落任务登记值。适配器参数从 `agents` 段读取：dsh 的 `profile` 与 `permissionMode`（映射 DSH_PERMISSION_MODE，可设 danger-full-access 跳过 ACL 沙箱）、copilot 的 `command`；dispatch 与 rework 续接共用同一份参数。
 `output.root` 是生成项目文档的统一根目录，由用户在初始化时确定；示例为项目内的 `docs`。`features.dir` 和 `design.dir` 相对于该根目录，分别得到 `docs/features` 和 `docs/design`。需求过程中的方案、任务结果、返工和验收证据继续相对于各需求目录解析。项目级 `AGENTS.md` 和 `.spec/` 配置遵循各自的位置约定。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.design.folder` 必须是单个目录名。旧键 `output.changes` 已更名 `output.design`：读取时就地迁移，旧配置无需手工改。
 
 生效配置的 `features.mode`（config 默认被 user 覆盖后的值）决定功能说明的归属方式，不自动决定使用哪种研发流程。选择 `page` 时由用户在项目配置中指定页面源码根目录并依据项目实际页面路径定位；选择 `module` 时按确认后的模块和功能名称定位。用户确认的模式缺失或无法读取时应提示确认，不得猜测。两个取值已实现；非标准项目需按实际目录覆盖 `output.features` 的命名模板。
@@ -933,7 +935,7 @@ lm-spec config [--json]                                       # 输出合并后�
 lm-spec doctor                                                # 配置、模式、资源存在性（L06）、适配器与宿主检查
 lm-spec sync [--flow <name>] [--preview]                       # 流程 YAML → config.yaml 的 flowResources（团队资源索引）；默认直接写入
 lm-spec user config                                           # 交互保存技能安装位置与 MCP 写入目标到 user.yaml；先问是否沿用当前合并 config，不沿用则继续 init 的技能/MCP 选择并整体替换个人清单；成功后重建缓存
-lm-spec setup [--preview]                                     # 多人协作补齐：缺技能自动装公共目录；gateway 模式补写宿主网关服务并提示缺凭据，local 模式提示缺失宿主配置；完成后重建缓存
+lm-spec setup [--preview]                                     # 按 config 同步技能/MCP，自动更新公共 lm-spec 技能；local 写入可自动配置的缺项，已有 MCP 不覆盖；重建缓存并返回状态
 lm-spec credentials login <服务名>                            # 引导获取 PAT → 粘贴（不回显）→ 真实校验 → 写入 ~/.lm-spec/credentials.yaml；全局命令，不依赖项目
 lm-spec credentials list                                      # 只列键名与来源（file/env/missing），绝不回显值
 lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--preview]  # 补装缺失技能，已有文件不覆盖
@@ -1109,7 +1111,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 | `L03` | error | 每个已完成任务的结果文件真实存在且非空 |
 | `L04` | error | 任务 `dependsOn` 指向前置任务，且前置均已 `reviewed` |
 | `L05` | error / warn | error：确认节点尚无人工结论；warn：已确认但账本缺少确认理由或确认人 |
-| `L06` | error / warn | `doctor` error：流程声明的技能或 MCP 在本地找不到（技能查项目与公共 `.agents/skills`，MCP 查宿主配置服务名）；`doctor` warn：资源存在但配置漏登记；`check` warn：节点声明的必需 MCP 在执行中缺失 |
+| `L06` | error / warn | `doctor` error：默认 `lm-spec` 技能、生效配置 `resources.skills/mcps` 或流程节点声明的资源在本地找不到（技能查项目与公共 `.agents/skills`，MCP 查宿主配置服务名）；`doctor` warn：流程资源存在但 `flowResources` 漏登记；`check` warn：节点声明的必需 MCP 在执行中缺失 |
 | `L09` | warn | 文档存在未替换的占位符或空章节 |
 | `L10` | error | `completed` 及以上状态的任务缺少有效结论记录，或结果文件缺失、内容为空 |
 | `L11` | warn | 节点声明了 `batches` 且存在多个 `running` 任务，提示人工核对是否在已确认批次内 |
@@ -1120,7 +1122,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 首版实现 `L01`–`L06`、`L09`–`L13`。`L12` 按 `sources[].record` 的字段名在结果文件中逐项检索，只做存在性核对，不判断字段内容是否正确；`L11` 与 `L13` 只在声明了 `batches` / `mergeChecks` 时提示人工复核，不自动判定并行是否违规。自由文本无法可靠识别同一 symbol、接口或共享资源，因此这两条保留为 warn 而非 error。
 
-`L06` 在 `doctor` 与 `check` 中含义不同：`doctor` 在初始化后核对流程声明的资源是否真实存在，缺失为 error 并让退出码非 0，提示补齐位置或从流程 YAML 删除该声明；`check` 在需求交付前根据账本中 `blocked` 任务的诊断判断必需 MCP 是否在执行中缺失，仍为 warn。
+`L06` 在 `doctor` 与 `check` 中含义不同：`doctor` 在初始化后核对默认 `lm-spec` 技能、生效配置资源清单和流程节点声明的资源是否真实存在，并在 `resources` 返回技能、MCP 状态与探测位置；缺失为 error 并让退出码非 0；`check` 在需求交付前根据账本中 `blocked` 任务的诊断判断必需 MCP 是否在执行中缺失，仍为 warn。
 
 `L07`（功能说明有变更但未 `feature apply`）与 `L08`（验收证据未覆盖方案声明的测试项）尚未实现：账本目前没有功能说明变更与测试项覆盖的记录字段，需要先在 `feature apply` 与验收节点写入可核对的记录，再据此判定。在此之前这两条不作为已实现能力声明。
 

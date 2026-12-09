@@ -7,14 +7,18 @@
 要求 Node ≥ 24.9。
 
 ```bash
-git clone https://github.com/TomorrowLM/lm-spec.git
-cd lm-spec
-npm install
-npm run build   # 仓库不提交 dist/，必须本地构建
-npm link        # 注册全局命令 lm-spec
+npm install --global lm-spec
 ```
 
 验证：`lm-spec --help`。
+
+从源码参与开发时，克隆仓库后执行 `npm install`、`npm run build`、`npm link`；普通项目用户不需要下载源码仓库。
+
+## 发布要求
+
+- 发布者需要有 npm 账号，并对 `lm-spec` 包名拥有发布权限；公开发布需要按 npm 账号要求完成二次验证。
+- 发布前确认 `lm-spec` 包名仍可用，并检查 `npm pack --dry-run` 的文件清单。
+- `npm publish` 会先运行测试，再构建并打包 `bin/`、`dist/` 与 `assets/`；包配置固定使用 npm 公共仓库。
 
 ## 两种上手场景
 
@@ -23,7 +27,7 @@ npm link        # 注册全局命令 lm-spec
 **已有项目（B clone 后开发需求）**：项目已带 `.spec/config.yaml`，无需重新 init：
 
 ```bash
-lm-spec setup   # 按团队默认补装本机技能、写入 MCP 配置、重建 .spec/.cache
+lm-spec setup   # 同步配置技能/MCP，自动更新公共 lm-spec 技能；已有 MCP 不覆盖，重建 .spec/.cache
 lm-spec doctor  # 复核资源与配置
 ```
 

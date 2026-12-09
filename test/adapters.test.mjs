@@ -28,3 +28,16 @@ test('宿主检测将 VS Code Agent 视为线索而非直接认定 Copilot', () 
   assert.equal(detectHost({ DSH_SHELL: '1', DSH_SESSION_ID: 'session-123' }).host, 'dsh');
   assert.equal(detectHost({}).host, 'unknown');
 });
+
+test('DSH permissionMode 经环境变量传给启动与续接，未配置不注入', async () => {
+  const calls = [];
+  const launch = async (request) => { calls.push(request); return { pid: 1, finished: Promise.resolve({ exitCode: 0, stdout: '', stderr: '' }) }; };
+  const configured = createDshAdapter({ launch, permissionMode: 'danger-full-access' });
+  await configured.start({ workspaceRoot: process.cwd(), prompt: '任务' });
+  assert.deepEqual(calls[0].env, { DSH_PERMISSION_MODE: 'danger-full-access' });
+  await configured.resume({ workspaceRoot: process.cwd(), prompt: '返工', session: { kind: 'dsh-headless', id: 's-1', workspaceRoot: process.cwd() } });
+  assert.deepEqual(calls[1].env, { DSH_PERMISSION_MODE: 'danger-full-access' });
+  const plain = createDshAdapter({ launch });
+  await plain.start({ workspaceRoot: process.cwd(), prompt: '任务' });
+  assert.equal(calls[2].env, undefined);
+});

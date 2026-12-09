@@ -20,11 +20,11 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 - `local`（默认）：MCP 服务由宿主自己配置，按宿主原有工具名直接调用；缺失时按 doctor 提示补齐宿主配置（`lm-spec mcp config <名>`）。
 - `gateway`：宿主只配一条 `lm-spec` 聚合网关服务，所有 MCP 工具经网关取得，工具名为 `服务名__工具名`。其他技能提到的裸工具名按此规则加前缀：如技能说 lm-swagger 的 `get_swagger_mcp`，实际调 `lm-swagger__get_swagger_mcp`。凭据缺失的服务会保留 `<服务>__status` 工具并说明修复命令（`lm-spec credentials login <服务>`，用户级凭据全项目共用）；不要把凭据写进项目文件或宿主配置。
 
-多人协作：clone 项目后先执行 `lm-spec setup`——缺技能自动装公共 `.agents/skills`；gateway 模式补写宿主网关服务并提示缺凭据；local 模式提示缺失的宿主配置。完成后缓存自动重建。
+多人协作：clone 项目后先执行 `lm-spec setup`——按生效配置补齐技能，自动注入并更新公共 `lm-spec` 技能；local 模式把可自动配置的缺失 MCP 写到 `resources.mcpTargets`，已有配置不覆盖，需凭据或不支持自动配置的服务给出指引；gateway 模式写入一条聚合网关并提示缺凭据。完成后缓存自动重建并返回资源状态。
 
 ## 使用步骤
 
-0. **先确认 CLI 可用**：执行任意 `lm-spec` 命令报"找不到命令"时，说明本机未安装 CLI（新机器 clone 项目的常见情况）。安装（需 Node ≥ 24.9）：`git clone https://github.com/TomorrowLM/lm-spec.git && cd lm-spec && npm install && npm run build && npm link`；装好回到项目根执行 `lm-spec setup`——按 config.yaml 团队默认补装技能、写入 MCP 配置并重建缓存，之后继续下面的步骤。
+0. **确认 CLI 并检查 npm 更新**：先运行 `npm ls --global lm-spec --depth=0`，确认 CLI 已安装并识别安装方式；再运行 `npm view lm-spec version --registry=https://registry.npmjs.org` 获取 npm 公共仓库的最新版本。若 `npm ls` 显示 `->` 和本地路径，表示 CLI 链接到源码：保留源码运行方式，不要建议切换或覆盖为 npm 包。若是 npm 全局安装，比较已安装版本与最新版本；发现更新时告知当前版本、最新版本和命令 `npm install --global lm-spec@latest --registry=https://registry.npmjs.org`，不要自行安装。用户选择更新时，等用户完成后再继续；用户选择暂不更新时，可继续并说明仍使用旧版本。若查询 npm 失败，说明无法确认最新版本，不猜版本、不阻塞流程。CLI 未安装时，提示安装（需 Node ≥ 24.9）：`npm install --global lm-spec`；安装后在项目根执行 `lm-spec setup`——按配置同步技能与 MCP、自动更新公共 `lm-spec` 技能，并重建缓存后继续下面的步骤。
 1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec config` 重建，不要手工编辑 `.spec/.cache`。
 2. 需求开发先建 change：`lm-spec start <slug> --title "..." --flow <flow>`（省略 `--flow` 时使用 {defaultFlow}）；已有 change 用 `lm-spec status` 查看状态。
 3. 按当前节点要求读取技能、MCP 与上游产物；缺失的必需资源按 blocked 回传，不编造资料。

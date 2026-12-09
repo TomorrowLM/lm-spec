@@ -1,7 +1,33 @@
 {
   "name": "lm-spec",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.1",
+  "description": "项目文档与研发流程 CLI：初始化 spec 并按流程推进需求、方案、任务、验收与返工",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TomorrowLM/lm-spec.git"
+  },
+  "homepage": "https://github.com/TomorrowLM/lm-spec#readme",
+  "bugs": {
+    "url": "https://github.com/TomorrowLM/lm-spec/issues"
+  },
+  "keywords": [
+    "spec",
+    "spec-driven-development",
+    "workflow",
+    "cli",
+    "agent"
+  ],
+  "files": [
+    "bin/",
+    "dist/**/*.js",
+    "assets/",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  },
   "type": "module",
   "bin": {
     "lm-spec": "bin/lm-spec.js"
@@ -12,6 +38,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm test",
     "start": "node bin/lm-spec.js"
   },
   "dependencies": {

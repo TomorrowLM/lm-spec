@@ -10,7 +10,7 @@ import { runOperation } from './runtime.js';
 import { runtimeEndpoint } from '../runtime/index.js';
 import { classifyChange, createChangeContext, evidencePath, ledgerPath, loadProjectContext, nodeOutputPaths, nodeOutputSpecs, nodeVariables, openChange, expandPlaceholders, reworkPath, taskResultPath, today, type ChangeContext } from './context.js';
 import { BUILTIN_TEMPLATE_NAMES, renderTemplate, resolveTemplate } from '../templates/index.js';
-import { previewInit, applyInit, type InitApplyResult, type InitPreview } from '../init/index.js';
+import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../init/index.js';
 import { previewSync, applySync, type SyncApplyResult, type SyncPreview } from '../sync/index.js';
 import { applyFeature, previewFeature, type FeaturePreview } from '../features/index.js';
 import { listSharedSkills, probeResources, projectSkillsRoot, sharedSkillsRoot, type ResourceProbe } from '../resources/index.js';
@@ -439,8 +439,25 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
   const actions: string[] = [];
   const warnings: string[] = [];
 
+  // lm-spec 是每个项目的必备公共技能，不依赖 resources.skills 是否显式列出；用当前 config 重渲染受管文件。
+  const lmSpecSkill = await renderLmSpecSkillContent({
+    flows: context.config.flows.enabled,
+    defaultFlow: context.config.flows.default,
+    docsRoot: context.docsRoot,
+    featuresMode: context.config.features!.mode,
+  }, { skills: mergedSkills, mcps: mergedMcps });
+  const lmSpecSkillFile = path.join(sharedSkillsRoot(), 'lm-spec', 'SKILL.md');
+  if (lmSpecSkill === null) warnings.push('包内公共技能模板 assets/skills/lm-spec/SKILL.md 缺失，未同步 lm-spec 技能');
+  else if (previewOnly) actions.push(`拟同步公共 lm-spec 技能到 ${path.dirname(lmSpecSkillFile)}`);
+  else {
+    await mkdir(path.dirname(lmSpecSkillFile), { recursive: true });
+    await writeFile(lmSpecSkillFile, lmSpecSkill, 'utf8');
+    actions.push(`公共 lm-spec 技能已同步到 ${path.dirname(lmSpecSkillFile)}`);
+  }
+
   // 1. 缺技能按合并配置的 resources.skillInstall 补装（config.yaml 团队默认，user.yaml 可覆盖）；未配置时默认公共目录。
-  const probe = await probeResources(root, mergedSkills, []);
+  const configuredSkills = mergedSkills.filter(name => name !== 'lm-spec');
+  const probe = await probeResources(root, configuredSkills, []);
   const setupSkillTarget: SkillInstallTarget = ((context.config.resources as PlainObject | undefined)?.skillInstall === 'project') ? 'project' : 'shared';
   for (const skill of probe.skills.filter(item => item.missing)) {
     if (catalog.bundledSkills[skill.name]) { warnings.push(`技能 ${skill.name} 随应用分发，请自行安装对应应用`); continue; }
@@ -454,11 +471,13 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
     }
   }
 
-  // 2. MCP 接入：gateway 模式宿主写一条 lm-spec 网关服务；local 模式沿用 mcp config 的既有逻辑，只提示。
+  // 2. MCP 接入：gateway 模式宿主写一条 lm-spec 网关服务；local 模式逐项写入可自动配置的缺失服务。
   // 目标取合并配置 resources.mcpTargets（config.yaml 团队默认，user.yaml 个人覆盖）。
   const saved = {
     mcpTargets: (((context.config.resources as PlainObject | undefined)?.mcpTargets as { agent: McpAgent; scope: McpScope; profile?: string }[] | undefined) ?? []),
   };
+  const resourcesConfig = (context.config.resources ?? {}) as PlainObject;
+  const copilotProfile = typeof resourcesConfig.copilotProfile === 'string' ? resourcesConfig.copilotProfile : undefined;
   if (mcpMode === 'gateway') {
     let targets = saved.mcpTargets;
     if (!targets.length) {
@@ -473,7 +492,8 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
       }
     }
     for (const target of targets) {
-      const preview = await previewMcpConfig(root, 'lm-spec', target.agent, target.scope, target.profile);
+      const profile = target.profile ?? (target.agent === 'copilot' ? copilotProfile : undefined);
+      const preview = await previewMcpConfig(root, 'lm-spec', target.agent, target.scope, profile);
       if (preview.alreadyConfigured) { actions.push(`${preview.target.display} 已有 lm-spec 服务，未重复写入`); continue; }
       if (!preview.content) { warnings.push(preview.manual ?? `无法写入 ${preview.target.display}`); continue; }
       if (previewOnly) { actions.push(`拟写入 lm-spec 网关服务到 ${preview.target.display}`); continue; }
@@ -481,9 +501,41 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
       actions.push(`lm-spec 网关服务已写入 ${preview.target.file}`);
     }
   } else {
-    const probeMcps = await probeResources(root, [], mergedMcps, { mcpMode: 'local' });
-    for (const mcp of probeMcps.mcps.filter(item => item.missing)) {
-      warnings.push(`MCP ${mcp.name} 在宿主配置中缺失（local 模式）：${saved.mcpTargets.length ? `执行 lm-spec mcp config ${mcp.name} 按已保存目标写入` : `先 lm-spec user config 保存目标，再 lm-spec mcp config ${mcp.name}`}`);
+    let targets = saved.mcpTargets;
+    if (!targets.length && mergedMcps.length) {
+      const host = detectHost().host;
+      const detectedAgent: McpAgent | undefined = host === 'dsh' ? 'dsh' : host === 'vscode-agent' ? 'copilot' : undefined;
+      const configuredAgent = context.config.agents?.default;
+      const fallbackAgent = detectedAgent ?? (['codex', 'copilot', 'dsh'].includes(configuredAgent) ? configuredAgent as McpAgent : undefined);
+      const registry = await loadAgents(root);
+      const definition = fallbackAgent ? registry.agents[fallbackAgent] : undefined;
+      if (fallbackAgent && definition) {
+        targets = [{ agent: fallbackAgent, scope: definition.project ? 'project' : 'shared', ...(fallbackAgent === 'dsh' ? { profile: definition.defaultProfile ?? 'default' } : {}) }];
+        warnings.push(`未保存 MCP 配置目标，按当前宿主或 agents.default 推断为 ${fallbackAgent}/${targets[0].scope}`);
+      }
+    }
+    if (mergedMcps.length && !targets.length) warnings.push('缺少 resources.mcpTargets，无法同步 local MCP；执行 lm-spec user config 保存 MCP 配置目标后重试');
+    for (const mcp of mergedMcps) {
+      if (!targets.length) break;
+      for (const target of targets) {
+        let preview: McpConfigPreview;
+        try {
+          const profile = target.profile ?? (target.agent === 'copilot' ? copilotProfile : undefined);
+          preview = await previewMcpConfig(root, mcp, target.agent, target.scope, profile);
+        } catch (error) {
+          warnings.push(`MCP ${mcp} 目标 ${target.agent}/${target.scope} 检查失败：${(error as Error).message}`);
+          continue;
+        }
+        if (preview.alreadyConfigured) { actions.push(`${preview.target.display} 已有 MCP ${mcp}，未覆盖`); continue; }
+        if (!preview.content) { warnings.push(preview.manual ?? `MCP ${mcp} 无法自动写入 ${preview.target.display}`); continue; }
+        if (previewOnly) { actions.push(`拟写入 MCP ${mcp} 到 ${preview.target.display}`); continue; }
+        try {
+          const result = await applyMcpConfig(root, preview);
+          actions.push(`MCP ${mcp} 已写入 ${result.file}`);
+        } catch (error) {
+          warnings.push(`MCP ${mcp} 写入失败：${(error as Error).message}`);
+        }
+      }
     }
   }
 
@@ -501,7 +553,8 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
     const cache = await refreshCache(root);
     actions.push(`缓存已重建：${cache.configPath}`);
   }
-  output({ message: previewOnly ? 'setup 预览（未写盘）' : 'setup 完成', actions, warnings });
+  const resources = await probeResources(root, [...new Set([...mergedSkills, 'lm-spec'])], mergedMcps, { copilotProfile, mcpMode: mcpMode === 'gateway' ? 'gateway' : 'local' });
+  output({ message: previewOnly ? 'setup 预览（未写盘）' : 'setup 完成', actions, warnings, resources });
 }
 
 /** 查看宿主清单：各 agent 把 MCP 配在哪、用什么格式。mcp config 与探测都读这份文件。 */
@@ -608,21 +661,44 @@ async function commandDoctor(root: string): Promise<void> {
     }
   }
   const resourcesConfig = (context.config.resources ?? {}) as PlainObject;
+  const configuredResourceSkills = Array.isArray(resourcesConfig.skills) ? [...new Set(resourcesConfig.skills.filter((name: unknown): name is string => typeof name === 'string' && name.length > 0))] : [];
+  const configuredSkills = [...new Set([...configuredResourceSkills, 'lm-spec'])];
+  const configuredMcps = Array.isArray(resourcesConfig.mcps) ? [...new Set(resourcesConfig.mcps.filter((name: unknown): name is string => typeof name === 'string' && name.length > 0))] : [];
+  for (const name of configuredSkills) declaredSkills.add(name);
+  for (const name of configuredMcps) declaredMcps.add(name);
   const copilotProfile = typeof resourcesConfig.copilotProfile === 'string' ? resourcesConfig.copilotProfile : undefined;
   const doctorMode = ((context.config.resources as PlainObject | undefined)?.mcpMode as 'gateway' | 'local' | undefined) ?? 'local';
   const resources: ResourceProbe = await probeResources(root, [...declaredSkills], [...declaredMcps], { copilotProfile, mcpMode: doctorMode });
   const missingSkills = new Set(resources.skills.filter(item => item.missing).map(item => item.name));
   const missingMcps = new Set(resources.mcps.filter(item => item.missing).map(item => item.name));
+  const missingReported = new Set<string>();
+  for (const name of configuredSkills) {
+    if (!missingSkills.has(name)) continue;
+    missingReported.add(`skill/${name}`);
+    const source = configuredResourceSkills.includes(name) ? '生效配置 resources.skills 中的技能' : '默认公共技能';
+    issues.push({ level: 'error', code: 'L06', message: `${source} ${name} 不存在：已查 ${path.join(projectSkillsRoot(root), name, 'SKILL.md')} 与 ${path.join(sharedSkillsRoot(), name, 'SKILL.md')}` });
+  }
+  for (const name of configuredMcps) {
+    if (!missingMcps.has(name)) continue;
+    missingReported.add(`mcp/${name}`);
+    issues.push({ level: 'error', code: 'L06', message: doctorMode === 'gateway'
+      ? `生效配置 resources.mcps 中的 MCP ${name} 无法经网关代理（清单未登记或不支持代理）；实际查过的位置见 resources.searched`
+      : `生效配置 resources.mcps 中的 MCP ${name} 在宿主配置中没有该服务；实际查过的位置见 resources.searched` });
+  }
   const reported = new Set<string>();
   for (const item of declarations) {
     const key = `${item.flow}/${item.node}/${item.kind}/${item.name}`;
     if (reported.has(key)) continue;
     reported.add(key);
     if (item.kind === 'skill' && missingSkills.has(item.name)) {
+      if (missingReported.has(`skill/${item.name}`)) continue;
+      missingReported.add(`skill/${item.name}`);
       issues.push({ level: 'error', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 声明的技能 ${item.name} 不存在：已查 ${path.join(projectSkillsRoot(root), item.name, 'SKILL.md')} 与 ${path.join(sharedSkillsRoot(), item.name, 'SKILL.md')}。不可用资源不应留在流程 YAML 中，请补齐后重新 lm-spec init 或手工删除该声明` });
       continue;
     }
     if (item.kind === 'mcp' && missingMcps.has(item.name)) {
+      if (missingReported.has(`mcp/${item.name}`)) continue;
+      missingReported.add(`mcp/${item.name}`);
       const mode = ((context.config.resources as PlainObject | undefined)?.mcpMode as string | undefined) ?? 'local';
       issues.push({ level: 'error', code: 'L06', message: mode === 'gateway'
         ? `流程 ${item.flow} 节点 ${item.node} 声明的 MCP ${item.name} 无法经网关代理（清单未登记或不支持代理）：请补进清单或改用 local 模式，实际查过的位置见 resources.searched`
@@ -786,6 +862,17 @@ async function commandTaskShow(root: string, parsed: ParsedArgs): Promise<void> 
   output({ task, brief: await taskBrief(context, context.flow.nodes.find(node => node.id === task.nodeId)!, task as unknown as PlainObject, ledger.title) });
 }
 
+/** 适配器参数取项目配置 agents 段：dsh 的 profile/permissionMode、copilot 的 command。 */
+function adapterOptions(context: ChangeContext, kind: string): PlainObject {
+  const agents = (context.config.agents ?? {}) as PlainObject;
+  if (kind === 'dsh') {
+    const dsh = (agents.dsh ?? {}) as PlainObject;
+    return { profile: typeof dsh.profile === 'string' ? dsh.profile : undefined, permissionMode: typeof dsh.permissionMode === 'string' ? dsh.permissionMode : undefined };
+  }
+  const copilot = (agents.copilot ?? {}) as PlainObject;
+  return { command: typeof copilot.command === 'string' ? copilot.command : undefined };
+}
+
 async function commandDispatch(root: string, parsed: ParsedArgs): Promise<void> {
   const context = await resolveChange(root, parsed, 'dispatch');
   const taskId = requirePosition(parsed, 0, 'dispatch', '<taskId>');
@@ -794,13 +881,16 @@ async function commandDispatch(root: string, parsed: ParsedArgs): Promise<void> 
   const ledger = await runOperation(root, relative, { type: 'dispatchIntent', taskId });
   const task = ledger.tasks.find(item => item.id === taskId)!;
   const node = context.flow.nodes.find(item => item.id === task.nodeId)!;
-  const kind = flagValue(parsed.flags, 'agent') ?? task.executor;
+  // 执行者优先级：--agent 显式 > 当前宿主（在 DSH 里用 DSH 子代理，在 VS Code/Copilot 里用 Copilot）> 任务登记值。
+  const hostKind = detectHost().host;
+  const hostExecutor = hostKind === 'dsh' ? 'dsh' : hostKind === 'vscode-agent' ? 'copilot' : undefined;
+  const kind = flagValue(parsed.flags, 'agent') ?? hostExecutor ?? task.executor;
   const briefRelative = path.posix.join(context.changeRef, 'briefs', `${taskId}.md`);
   const briefAbsolute = await projectPath(root, briefRelative);
   await mkdir(path.dirname(briefAbsolute), { recursive: true });
   await writeFile(briefAbsolute, await taskBrief(context, node, task as unknown as PlainObject, ledger.title), 'utf8');
   let adapter: ReturnType<typeof createAdapter>;
-  try { adapter = createAdapter(kind); }
+  try { adapter = createAdapter(kind, adapterOptions(context, kind)); }
   catch (error: any) { await runOperation(root, relative, { type: 'block', taskId, reason: `适配器不可用：${error.message}` }); throw error; }
   const files = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) ? item : path.posix.join(context.changeRef, item))];
   const prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。完成后必须在工作区 ${root} 内执行 lm-spec submit 回写结构化结论，不要只在对话里说明结果。`;
@@ -911,7 +1001,7 @@ async function commandRework(root: string, parsed: ParsedArgs): Promise<void> {
     return;
   }
   let adapter: ReturnType<typeof createAdapter>;
-  try { adapter = createAdapter(kind); } catch (error: any) { await runOperation(root, relative, { type: 'block', taskId, reason: `适配器不可用：${error.message}` }); throw error; }
+  try { adapter = createAdapter(kind, adapterOptions(context, kind)); } catch (error: any) { await runOperation(root, relative, { type: 'block', taskId, reason: `适配器不可用：${error.message}` }); throw error; }
   if (!adapter.supports('resume')) {
     await runOperation(root, relative, { type: 'block', taskId, reason: `${kind} 不支持续接原会话，需人工决定` });
     output({ message: `返工已暂停：${taskId}`, reason: `${kind} 无法确认续接原会话`, options: ['人工在原会话中粘贴返工要求后继续', '改用支持续接的宿主重新派发'], note: 'CLI 不会自动新建会话替代原任务。' });
@@ -1379,9 +1469,9 @@ const COMMAND_USAGE: Record<string, string[]> = {
   setup: [
     'lm-spec setup [--preview]',
     '',
-    '多人协作补齐：clone 项目后执行。缺技能自动安装到公共 .agents/skills；',
-    '宿主缺 lm-spec 网关服务时按已保存目标（user config）或当前宿主写入一条；缺凭据只提示 login 命令。',
-    '完成后重建 .spec/.cache。--preview 只列出拟执行动作。',
+    '同步 config 中的资源。缺失技能按 resources.skillInstall 安装，自动注入并更新公共 lm-spec 技能；',
+    'local 模式为可自动配置的缺失 MCP 写入 resources.mcpTargets，已有服务不覆盖；gateway 模式写入一条聚合 MCP。',
+    '需凭据或不支持自动配置的 MCP 会提示处理方式；完成后重建缓存并返回资源状态。--preview 只展示拟执行动作。',
   ],
   credentials: [
     'lm-spec credentials login <服务名>',
@@ -1392,7 +1482,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'list 只列每个服务的键名与来源（file/env/missing），绝不回显值。',
     '凭据全项目共用，不进 Git；网关读取顺序为凭据文件 → 进程环境变量兜底。LM_SPEC_HOME 可重定向目录（测试用）。',
   ],
-  doctor: ['lm-spec doctor', '', '检查配置、功能说明模式、流程声明的技能与 MCP 是否真实存在（L06 error）、flowResources 是否漏登记（L06 warn）、旧单层格式是否需迁移，与两个适配器的能力声明；resources 列出实际查过的位置。'],
+  doctor: ['lm-spec doctor', '', '检查配置、功能说明模式、默认 lm-spec 技能、生效配置 resources.skills/mcps 与流程节点声明的资源是否真实存在（L06 error）、flowResources 是否漏登记（L06 warn）、旧单层格式是否需迁移，与两个适配器的能力声明；resources 列出技能、MCP 状态及实际查过的位置。'],
   clean: [
     'lm-spec clean [--preview] [--keep-shared]',
     '',

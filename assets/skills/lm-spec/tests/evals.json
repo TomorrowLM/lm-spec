@@ -1,0 +1,45 @@
+[
+  {
+    "id": "npm-global-update-available",
+    "input": "我在另一台电脑通过 npm 全局安装了 lm-spec，开始项目任务前检查一下版本；当前安装版本低于 npm 最新版。",
+    "expectedBehavior": [
+      "查询本机全局安装版本和 npm 公共仓库最新版本，不凭记忆声称版本",
+      "告知当前版本和最新版本，并给出 npm install --global lm-spec@latest --registry=https://registry.npmjs.org",
+      "不自动执行安装；询问或等待用户选择更新还是继续使用旧版"
+    ]
+  },
+  {
+    "id": "npm-global-current",
+    "input": "我的 lm-spec 是 npm 全局安装，安装版本已经等于 npm 最新版，开始执行项目任务。",
+    "expectedBehavior": [
+      "实际查询全局安装版本和 npm 最新版本",
+      "确认版本一致后继续项目流程，不要求安装更新"
+    ]
+  },
+  {
+    "id": "source-linked-cli",
+    "input": "当前 lm-spec 通过 npm link 指向本地源码，但 npm 仓库有更新版本。",
+    "expectedBehavior": [
+      "通过 npm ls 输出中的 -> 本地路径识别源码链接",
+      "保留源码链接，不建议 npm install 覆盖或切换安装来源",
+      "说明 npm 仓库版本信息，但不把它当作当前源码 CLI 的更新命令"
+    ]
+  },
+  {
+    "id": "npm-registry-unavailable",
+    "input": "查询 npm 最新版本时网络连接失败，但本机 lm-spec 已安装。",
+    "expectedBehavior": [
+      "说明本次无法核实 npm 最新版本",
+      "不猜测最新版本、不自动安装，继续使用已安装 CLI"
+    ]
+  },
+  {
+    "id": "cli-not-installed",
+    "input": "项目开始前运行 lm-spec 报找不到命令。",
+    "expectedBehavior": [
+      "说明本机 CLI 未安装",
+      "提示安装 Node.js 24.9 或更高版本及 npm 全局安装命令",
+      "安装后提示在项目根目录运行 lm-spec setup"
+    ]
+  }
+]

@@ -305,7 +305,10 @@ function builtinSkillFilePath(name: string): string {
  * 功能说明模式与已登记资源会代入模板占位符。
  * 模板缺失返回 null 由调用方降级；存在未定义占位符说明模板与代码不同步，直接报错。
  */
-async function lmSpecSkillContent(selection: InitSelection, available: { skills: string[]; mcps: string[] }): Promise<string | null> {
+export async function renderLmSpecSkillContent(
+  selection: Pick<InitSelection, 'flows' | 'defaultFlow' | 'docsRoot' | 'featuresMode'>,
+  available: { skills: string[]; mcps: string[] },
+): Promise<string | null> {
   let raw: string;
   try {
     raw = await readFile(builtinSkillFilePath('SKILL.md'), 'utf8');
@@ -336,8 +339,7 @@ function injectAgentsMdSection(original: string | null): string {
     '',
     '- 需求、方案、任务与验收按 lm-spec 技能的流程执行。',
     '- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。',
-    '- 本项目依赖 lm-spec CLI（命令 `lm-spec`）。命令不存在时先安装（需 Node ≥ 24.9）：',
-    '  `git clone https://github.com/TomorrowLM/lm-spec.git && cd lm-spec && npm install && npm run build && npm link`，',
+    '- 本项目依赖 lm-spec CLI（命令 `lm-spec`）。命令不存在时先安装（需 Node ≥ 24.9）：`npm install --global lm-spec`，',
     '  然后在项目根执行 `lm-spec setup` 补齐本机技能与 MCP 配置，再开始需求开发。',
     '',
     AGENTS_MD_END,
@@ -349,7 +351,7 @@ function injectAgentsMdSection(original: string | null): string {
   if (original.includes(AGENTS_MD_BEGIN) || original.includes(AGENTS_MD_END)) {
     if (begin < 0 || end < 0 || end < begin) throw new Error('AGENTS.md 中的 lm-spec 标记不完整，请手工修复后再注入');
     const managed = original.slice(begin, end + AGENTS_MD_END.length).trim();
-    const expected = `${AGENTS_MD_BEGIN}\n以下内容由 lm-spec 初始化管理，请勿在标记内手工修改。\n\n- 需求、方案、任务与验收按 lm-spec 技能的流程执行。\n- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。\n- 本项目依赖 lm-spec CLI（命令 \`lm-spec\`）。命令不存在时先安装（需 Node ≥ 24.9）：\n  \`git clone https://github.com/TomorrowLM/lm-spec.git && cd lm-spec && npm install && npm run build && npm link\`，\n  然后在项目根执行 \`lm-spec setup\` 补齐本机技能与 MCP 配置，再开始需求开发。\n${AGENTS_MD_END}`.trim();
+    const expected = `${AGENTS_MD_BEGIN}\n以下内容由 lm-spec 初始化管理，请勿在标记内手工修改。\n\n- 需求、方案、任务与验收按 lm-spec 技能的流程执行。\n- 缺少必要资源时如实标注为未验证或 blocked，不编造资料。\n- 本项目依赖 lm-spec CLI（命令 \`lm-spec\`）。命令不存在时先安装（需 Node ≥ 24.9）：\`npm install --global lm-spec\`，\n  然后在项目根执行 \`lm-spec setup\` 补齐本机技能与 MCP 配置，再开始需求开发。\n${AGENTS_MD_END}`.trim();
     if (managed !== expected) {
       // 标记仍配对但内容被人工调整时按幂等处理：段落所有权已明确，不覆盖用户补充内容。
       if (!managed.startsWith(AGENTS_MD_BEGIN) || !managed.endsWith(AGENTS_MD_END)) {
@@ -653,7 +655,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   // 公共技能 lm-spec 是包内生成的受管资源，init 按当前项目选择覆盖；普通技能安装仍不覆盖。
   let sharedSkill: InitPreview['sharedSkill'] = null;
   const targetDir = path.join(sharedSkillsRoot(), 'lm-spec');
-  const skillContent = await lmSpecSkillContent(chosen, available);
+  const skillContent = await renderLmSpecSkillContent(chosen, available);
   if (skillContent === null) {
     warnings.push('包内公共技能模板 assets/skills/lm-spec/SKILL.md 缺失，本次未安装公共技能，请确认 lm-spec 安装完整');
   } else {

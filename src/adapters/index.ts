@@ -81,6 +81,8 @@ export interface DshLaunchRequest {
   args: string[];
   input: string;
   workspaceRoot: string;
+  /** 追加环境变量（如 DSH_PERMISSION_MODE）；未设置时继承当前进程环境。 */
+  env?: Record<string, string>;
 }
 export type DshLaunch = (request: DshLaunchRequest) => Promise<LaunchHandle> | LaunchHandle;
 export interface LaunchHandle {
@@ -99,6 +101,8 @@ export interface DshAdapterOptions {
   launch?: DshLaunch;
   command?: string;
   profile?: string;
+  /** 沙箱权限模式，经 DSH_PERMISSION_MODE 传给 headless；未设置沿用 DSH 默认 workspace-write。 */
+  permissionMode?: string;
 }
 
 export type AdapterOptions = CopilotAdapterOptions | DshAdapterOptions;
@@ -171,10 +175,11 @@ function needsCmdShim(command: string): boolean {
   return process.platform === 'win32' && !/\.(exe|com)$/i.test(command);
 }
 
-function defaultSpawn(command: string, args: string[], workspaceRoot: string, withStdin: boolean): ChildProcess {
+function defaultSpawn(command: string, args: string[], workspaceRoot: string, withStdin: boolean, extraEnv?: Record<string, string>): ChildProcess {
   const options: SpawnOptions = withStdin
     ? { cwd: workspaceRoot, detached: false, stdio: ['pipe', 'pipe', 'pipe'] }
     : { cwd: workspaceRoot, detached: true, stdio: 'ignore' };
+  if (extraEnv && Object.keys(extraEnv).length) options.env = { ...process.env, ...extraEnv };
   if (!needsCmdShim(command)) return spawn(command, args, options);
   const unsafe = args.filter((arg) => cmdMeta.test(arg));
   if (unsafe.length > 0) {
@@ -221,7 +226,7 @@ async function defaultCopilotLaunch(request: CopilotLaunchRequest): Promise<{ pi
 }
 
 async function defaultDshLaunch(request: DshLaunchRequest): Promise<LaunchHandle> {
-  const child = defaultSpawn(request.command, request.args, request.workspaceRoot, true);
+  const child = defaultSpawn(request.command, request.args, request.workspaceRoot, true, request.env);
   const finished = collectOutcome(child);
   child.stdin?.on('error', () => { /* 宿主提前退出时由 finished 汇总结果 */ });
   child.stdin?.end(request.input ?? '');
@@ -303,6 +308,8 @@ export function createCopilotAdapter(options: CopilotAdapterOptions = {}): Agent
 export function createDshAdapter(options: DshAdapterOptions = {}): AgentAdapter {
   const launch = options.launch ?? defaultDshLaunch;
   const profile = text(options.profile) || 'headless';
+  const permissionMode = text(options.permissionMode);
+  const launchEnv = permissionMode ? { DSH_PERMISSION_MODE: permissionMode } : undefined;
   const kind: AdapterKind = 'dsh';
 
   const guard = (operation: AdapterOperation): BlockedOutcome | null => {
@@ -334,7 +341,7 @@ export function createDshAdapter(options: DshAdapterOptions = {}): AgentAdapter 
       const args = buildArgs();
       const workspaceRoot = request.workspaceRoot;
       try {
-        const handle = await launch({ command, args, input: prompt, workspaceRoot });
+        const handle = await launch({ command, args, input: prompt, workspaceRoot, env: launchEnv });
         return {
           status: 'started',
           adapter: kind,
@@ -367,7 +374,7 @@ export function createDshAdapter(options: DshAdapterOptions = {}): AgentAdapter 
       const command = resolveDshCommand(options.command);
       const args = buildArgs(session.id);
       try {
-        const handle = await launch({ command, args, input: prompt, workspaceRoot: request.workspaceRoot });
+        const handle = await launch({ command, args, input: prompt, workspaceRoot: request.workspaceRoot, env: launchEnv });
         return { status: 'started', adapter: kind, command, args, input: prompt, pid: handle?.pid, finished: handle?.finished, session };
       } catch (error: any) {
         return { status: 'failed', adapter: kind, reason: `续接 DSH 会话失败：${error?.message ?? String(error)}`, command, args };
