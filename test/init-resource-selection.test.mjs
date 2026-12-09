@@ -33,8 +33,11 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
       selectedResources: { skills: ['brainstorming'], mcps: ['yunxiao'] },
     };
     const preview = await previewInit(project, selection);
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'], { skills: [], mcp: [] });
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].skills, ['brainstorming']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].mcp.map(item => item.server), ['yunxiao']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].resourceInstructions.map(item => item.resource), ['brainstorming', 'yunxiao']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'].skills, []);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'].mcp, []);
     assert.ok(preview.removed.some(item => item.name === 'api-contract' && /未选择/.test(item.reason)));
     assert.ok(preview.removed.some(item => item.name === 'lm-swagger' && /未选择/.test(item.reason)));
     assert.ok(!preview.actions.some(item => item.includes('api-contract')), '未选择的资源不应提示补装');
@@ -53,7 +56,7 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
       ...selection,
       selectedResources: { skills: ['brainstorming'], mcps: ['lm-swagger'] },
     });
-    assert.deepEqual(swaggerPreview.flowResources['front-end'].nodes['p2-design'].mcp, ['lm-swagger']);
+    assert.deepEqual(swaggerPreview.flowResources['front-end'].nodes['p2-design'].mcp.map(item => item.server), ['lm-swagger']);
     assert.ok(!swaggerPreview.removed.some(item => item.name === 'lm-swagger'));
     await applyInit(swaggerProject, swaggerPreview);
     const swaggerFlow = parse(await readFile(path.join(swaggerProject, '.spec', 'flows', 'front-end.yaml'), 'utf8'));

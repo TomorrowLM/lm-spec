@@ -87,8 +87,10 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     assert.ok(preview.actions.some(text => text.includes('api-contract') && text.includes('TomorrowLM/lm-skill')));
     // figma 需要凭据，local 指引说明不代填并提示可改用网关。
     assert.ok(preview.actions.some(text => text.includes('figma') && text.includes('凭据')));
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'], { skills: [], mcp: [] });
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].skills, ['brainstorming']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].mcp.map(item => item.server), ['yunxiao']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'].skills, []);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'].mcp, []);
 
     await applyInit(project, preview);
     const written = await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8');
@@ -111,7 +113,7 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     assert.deepEqual(teamConfig.resources.skills, ['brainstorming']);
     assert.deepEqual(teamConfig.resources.mcps, ['yunxiao']);
     assert.equal(teamConfig.resources.mcpMode, 'local', '默认接入模式为 local');
-    assert.deepEqual(teamConfig.flowResources['front-end'].nodes['p1-discovery'], { skills: ['brainstorming'], mcp: ['yunxiao'] });
+    assert.deepEqual(teamConfig.flowResources['front-end'].nodes['p1-discovery'].mcp.map(item => item.server), ['yunxiao']);
   } finally {
     restore(previous);
     await cleanupWorkspace(root);
@@ -152,8 +154,8 @@ test('项目已有流程副本时不覆盖，但缺失资源不登记且提示�
       'design:mcp:absent-mcp', 'design:skill:absent-skill', 'only-missing:skill:absent-skill',
     ].sort());
     assert.ok(preview.skipped.includes('.spec/flows/custom.yaml'));
-    assert.ok(preview.warnings.some(text => text.includes('未改写') && text.includes('lm-spec sync')));
-    assert.deepEqual(preview.flowResources.custom.nodes.design, { skills: ['present-skill'], mcp: ['present-mcp'] });
+    assert.ok(preview.warnings.some(text => text.includes('未改写') && text.includes('lm-spec update template')));
+    assert.deepEqual(preview.flowResources.custom.nodes.design, { skills: ['present-skill'], mcp: [{ server: 'present-mcp', tools: ['a'], required: true }] });
     assert.deepEqual(preview.flowResources.custom.nodes['only-missing'], { skills: [], mcp: [] });
 
     await applyInit(project, preview);
@@ -161,7 +163,7 @@ test('项目已有流程副本时不覆盖，但缺失资源不登记且提示�
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
     assert.ok(!teamConfig.resources.skills.includes('absent-skill'));
     assert.ok(!teamConfig.resources.mcps.includes('absent-mcp'));
-    assert.deepEqual(teamConfig.flowResources.custom.nodes.design, { skills: ['present-skill'], mcp: ['present-mcp'] });
+    assert.deepEqual(teamConfig.flowResources.custom.nodes.design, { skills: ['present-skill'], mcp: [{ server: 'present-mcp', tools: ['a'], required: true }] });
   } finally {
     restore(previous);
     await cleanupWorkspace(root);

@@ -13,6 +13,7 @@ agents:
     # VS Code 的 mcp.json 用顶层 servers 键。
     container: servers
     project: "{root}/.vscode/mcp.json"
+    # 默认 profile 写在 User/mcp.json；shared 写入时 CLI 会同时展开所有已存在的 profiles。
     shared: "{appData}/Code/User/mcp.json"
     profilePath: "{appData}/Code/User/profiles/{profile}/mcp.json"
     probeGlob: "{appData}/Code/User/profiles/*/mcp.json"

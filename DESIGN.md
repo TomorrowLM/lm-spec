@@ -239,7 +239,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 `codex` 与 `dsh` 在清单中没有 `project` 位置，`--scope project` 直接报错并提示改用 `shared` 或换宿主。DSH 的 MCP 是 profile 内的插件实例而非独立服务表，用 `--profile` 指定 profile（默认取清单的 `defaultProfile`，即 `headless`）；`stdio` 服务写 `transport: stdio` 加 `command`/`args`，`http` 服务写 `transport: streamable-http` 加 `url`，与 DSH MCP 客户端文档一致。探测按清单的 `probeGlob` 扫描各 profile 的 `cordis.patch.yml`，按 `config.serverName` 判定是否已配置。`cursor` 的位置按通用 `mcpServers` 约定登记，未在本机实测。
 
-初始化需要配置 MCP 时，交互向导先让用户多选 Agent 工具（默认来自宿主清单），再为每个所选工具选择项目级或用户级位置；Copilot 的用户级配置在存在多个 profile 时单独选择 profile，DSH 用户级配置询问 profile。同一缺失 MCP 会按这些目标逐个生成预览并确认写入；没有选择 Agent 工具时跳过配置写入。检测范围仍覆盖项目与用户级配置；本次选择的 Copilot profile 作为团队默认记录到 `config.yaml` 的 `resources.copilotProfile`，供 `doctor` 继续使用，个人可在 `user.yaml` 覆盖。非交互初始化遇到多个 profile 时，使用 `--vscode-profile default|<profile-id>` 指定目标。只有检测到服务名，并不代表已经连接或可以调用工具。需要凭据或来源待核实的 MCP 仍需按提示自行配置。
+初始化需要配置 MCP 时，交互向导先让用户多选 Agent 工具（默认来自宿主清单），再为每个所选工具选择项目级或用户级位置；Copilot 选择用户级时自动展开到当前电脑的默认 profile 和所有已存在 profile，不询问、也不记录本机 profile ID。DSH 用户级配置仍询问 DSH profile。同一缺失 MCP 会按这些目标逐个生成预览并确认写入；没有选择 Agent 工具时跳过配置写入。检测范围覆盖项目与所有用户级 profile。只有检测到服务名，并不代表已经连接或可以调用工具。需要凭据或来源待核实的 MCP 仍需按提示自行配置。
 
 默认直接落盘，加 `--preview` 只预览目标文件与拟写入内容；已配置的服务不重复写入，原文件其余内容（含注释与格式）逐字保留，预览之后文件被改动则拒绝写入。需要凭据、由外部工具接入或来源待核实的服务只输出人工步骤，不生成配置。配置写好后重新 `init`，该声明即被保留。
 
@@ -263,7 +263,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 同步命令默认扫描项目当前启用的所有流程；指定 `--flow` 时只同步对应的已启用流程，其余流程的记录保持不变。指定未启用流程时提示并停止，不更新记录。同步先读取并校验本次范围内所有文件，再预览差异；确认后一次更新扫描范围对应的声明，保留初始化选择等无关信息。流程文件解析失败或用户取消时，保留原记录。
 
-同步方向是“流程文件 → `config.yaml` 的 `flowResources`”；不重新生成或改写流程 YAML、文档模板或 `AGENTS.md`。解析失败、引用冲突或用户取消时不应用本次同步。CLI 不因发现声明就安装技能或配置 MCP；`sync` 只登记名称，存在性由 `init` 的探测与 `doctor` 的 L06 检查负责，不保存凭据。
+团队节点资源支持双向同步：`lm-spec update template` 从流程写入 `config.yaml`，`lm-spec update config` 从团队配置写入项目流程副本。两者只同步节点资源、MCP 元数据及资源专属指令，不改通用任务说明或个人 `user.yaml`。`.spec/sync-baseline.json` 保存上次同步的双方节点状态，应随项目配置提交；同一节点双方都发生冲突性变更，或初次没有基线且两边不一致时，命令停止并提示人工核对。同步后重建缓存；资源是否可用由 `doctor` 检查。
 
 ### 4.2 执行宿主清单（`agents.yaml`）
 
@@ -371,7 +371,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 `config.yaml` 是团队共享基线，被视为 init 生成的默认配置：重跑 `lm-spec init` 会按本次选择直接重写它（`variables` 原样保留，避免流程里的 `{project.x}` 失效），再由人手工编辑并提交。`user.yaml` 是个人定制层：已是新分层格式（`version: 2` 且不含 `initialization`/`flowResources`）时 init 原样保留、不覆盖个人定制；旧单层格式或旧版把资源清单写在个人层的格式，init 一律迁移重置为空模板，资源声明由本次探测写入 `config.yaml` 团队层；无法解析时保留原文件不动。init 同时把 `.spec/user.yaml` 追加到项目 `.gitignore`（已有则不重复）。个人可在 `user.yaml` 写任意同名键覆盖公共值，例如 `features: { mode: module }` 只改自己的功能说明组织方式，或 `flows: { default: front-end }` 改个人默认流程；未写的键沿用团队配置。
 
-团队资源集与流程资源索引都落在 `config.yaml`：`resources.skills/mcps` 是 init 探测后真实可用的资源清单，`resources.copilotProfile` 是团队默认 VS Code profile，`resources.skillInstall`（技能补装位置）与 `resources.mcpTargets`（MCP 写入宿主目标）是 init 确认的团队默认——都随 Git 分发，换机器 clone 后 `skill install` / `mcp config` / `setup` 无需重新配置即可用；`flowResources` 由 `init` 生成、`sync` 维护。B clone 仓库即继承这些声明，无需重复 init。`user.yaml` 默认为空模板（带注释头），只在个人需要定制时填写：整体重写 `resources.skills/mcps` 精简掉不想接入的技能或 MCP（数组是整体替换，去掉即豁免）、覆盖本机 `copilotProfile`，以及覆盖 `resources.skillInstall`/`resources.mcpTargets`（由 `lm-spec user config` 保存个人偏好）。读取优先级统一为：显式命令行参数 > user.yaml 个人层 > config.yaml 团队默认 > 出厂默认。MCP 的具体工具和必需/可选条件不写入配置，节点执行时仍从实际生效的流程 YAML 读取。`init` 写入的 `flowResources` 只含探测后真实可用、未被剔除的资源；`sync` 之后按当前流程文件重新登记名称，名称本身不证明仍然可用，可用性由 `doctor` 的 L06 检查。同步用定点改写只更新 `config.yaml` 的 `flowResources`，不触碰个人层，不保存姓名等个人身份信息或 MCP 密钥。实际结构如下：
+团队资源集与流程资源索引都落在 `config.yaml`：`resources.skills/mcps` 是 init 探测后真实可用的资源清单，`resources.skillInstall`（技能补装位置）与 `resources.mcpTargets`（MCP 写入宿主目标）是 init 确认的团队默认——都随 Git 分发，换机器 clone 后 `skill install` / `mcp config` / `setup` 无需重新配置即可用；Copilot 用户级 MCP 目标不保存 profile ID，运行时写入当前电脑所有 VS Code profiles；`flowResources` 由 `init` 生成、`sync` 维护。B clone 仓库即继承这些声明，无需重复 init。`user.yaml` 默认为空模板（带注释头），只在个人需要定制时填写：整体重写 `resources.skills/mcps` 精简掉不想接入的技能或 MCP（数组是整体替换，去掉即豁免），以及覆盖 `resources.skillInstall`/`resources.mcpTargets`（由 `lm-spec user config` 保存个人偏好）。读取优先级统一为：显式命令行参数 > user.yaml 个人层 > config.yaml 团队默认 > 出厂默认。MCP 的具体工具和必需/可选条件随节点资源记录在配置中，并与流程模板双向同步。`init` 写入的 `flowResources` 只含探测后真实可用、未被剔除的资源；`sync` 之后按当前流程文件重新登记名称，资源声明本身不证明仍然可用，可用性由 `doctor` 的 L06 检查。团队同步只修改对应节点资源、专属指令与同步基线，不触碰个人层，不保存姓名等个人身份信息或 MCP 密钥。实际结构如下：
 
 ```yaml
 # .spec/config.yaml（团队公共，进 Git）
@@ -381,7 +381,6 @@ features: { mode: page }        # 团队默认，个人可在 user.yaml 覆盖
 resources:
   skills: [brainstorming, api-contract]   # init 探测后真实可用的团队资源集
   mcps: [lm-swagger]
-  copilotProfile: default                 # 团队默认，个人可覆盖
   skillInstall: shared                    # init 确认的技能补装位置，团队默认随 Git 分发
   mcpTargets:                             # init 确认的 MCP 写入目标，换机器仍生效
     - { agent: codex, scope: shared }
@@ -398,7 +397,6 @@ version: 2
 # resources:
 #   skills: [brainstorming]        # 整体替换团队清单，去掉即豁免
 #   mcps: [lm-swagger]
-#   copilotProfile: -464ae2bb      # 本机 profile 与团队默认不同时才填
 #   skillInstall: project          # 个人偏好覆盖团队默认（user config 保存）
 #   mcpTargets:                    # 个人偏好覆盖团队默认（user config 保存）
 #     - { agent: codex, scope: shared }
@@ -933,7 +931,8 @@ lm-spec init --flows a,b --default-flow a --features-mode page|module \
 lm-spec clean [--preview] [--keep-shared]                      # 清除 init 生成的 .spec、AGENTS.md 标记段与公共技能；默认直接删除
 lm-spec config [--json]                                       # 输出合并后的生效配置，并重建 .spec/.cache/config.yaml 与 .cache/flow/<name>.yaml（见 §5.1.1）
 lm-spec doctor                                                # 配置、模式、资源存在性（L06）、适配器与宿主检查
-lm-spec sync [--flow <name>] [--preview]                       # 流程 YAML → config.yaml 的 flowResources（团队资源索引）；默认直接写入
+lm-spec update template [--flow <name>] [--preview]           # 流程 YAML → 团队配置
+lm-spec update config [--flow <name>] [--preview]             # 团队配置 → 项目流程 YAML
 lm-spec user config                                           # 交互保存技能安装位置与 MCP 写入目标到 user.yaml；先问是否沿用当前合并 config，不沿用则继续 init 的技能/MCP 选择并整体替换个人清单；成功后重建缓存
 lm-spec setup [--preview]                                     # 按 config 同步技能/MCP，自动更新公共 lm-spec 技能；local 写入可自动配置的缺项，已有 MCP 不覆盖；重建缓存并返回状态
 lm-spec credentials login <服务名>                            # 引导获取 PAT → 粘贴（不回显）→ 真实校验 → 写入 ~/.lm-spec/credentials.yaml；全局命令，不依赖项目

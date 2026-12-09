@@ -114,7 +114,7 @@ export async function afterGitNexusInit(
     for (const flow of Object.values(scan.flowResources)) {
       for (const node of Object.values(flow.nodes)) {
         skills ||= node.skills.includes('gitnexus');
-        mcps ||= node.mcp.includes('gitnexus');
+        mcps ||= node.mcp.some(item => (typeof item === 'string' ? item : item.server) === 'gitnexus');
       }
     }
     // 初始化时剔除的缺失资源仍需要提示，但仅限实际启用的流程。

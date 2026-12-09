@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
-test('非交互初始化按所选 VS Code profile 探测 MCP', async () => {
+test('非交互初始化检查全部 VS Code profiles 中的 MCP', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'lm-spec-profile-cli-'));
   try {
     const appdata = path.join(root, 'appdata');
@@ -18,15 +18,15 @@ test('非交互初始化按所选 VS Code profile 探测 MCP', async () => {
     }
     const bin = fileURLToPath(new URL('../bin/lm-spec.js', import.meta.url));
     const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: appdata, LM_SPEC_SHARED_SKILLS: path.join(root, 'skills'), LM_SPEC_MCP_CONFIG: path.join(root, 'missing.json') };
-    const run = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--flows', 'front-end', '--default-flow', 'front-end', '--vscode-profile', '-464ae2bb', '--skill-install', 'skip', '--preview'], { env, encoding: 'utf8', timeout: 15000 });
+    const run = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--flows', 'front-end', '--default-flow', 'front-end', '--skill-install', 'skip', '--preview'], { env, encoding: 'utf8', timeout: 15000 });
     assert.equal(run.status, 0, run.stderr);
     const preview = JSON.parse(run.stdout);
     assert.equal(preview.resources.mcps.find(item => item.name === 'figma').missing, false);
-    assert.equal(preview.resources.mcps.find(item => item.name === 'lm-swagger').missing, true);
+    assert.equal(preview.resources.mcps.find(item => item.name === 'lm-swagger').missing, false);
   } finally { await cleanupWorkspace(root); }
 });
 
-test('doctor 使用初始化时选定的 VS Code profile 检查资源', async () => {
+test('doctor 检查所有 VS Code profiles 中的资源', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'lm-spec-profile-doctor-'));
   try {
     const appdata = path.join(root, 'appdata');
@@ -38,9 +38,10 @@ test('doctor 使用初始化时选定的 VS Code profile 检查资源', async ()
     }
     const bin = fileURLToPath(new URL('../bin/lm-spec.js', import.meta.url));
     const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: appdata, LM_SPEC_SHARED_SKILLS: path.join(root, 'skills'), LM_SPEC_MCP_CONFIG: path.join(root, 'missing.json') };
-    const initialized = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--flows', 'front-end', '--default-flow', 'front-end', '--vscode-profile', 'selected', '--skill-install', 'skip'], { env, encoding: 'utf8', timeout: 15000 });
+    const initialized = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--flows', 'front-end', '--default-flow', 'front-end', '--skill-install', 'skip'], { env, encoding: 'utf8', timeout: 15000 });
     assert.equal(initialized.status, 0, initialized.stderr);
     await writeFile(path.join(selected, 'mcp.json'), JSON.stringify({ servers: {} }));
+    await writeFile(path.join(other, 'mcp.json'), JSON.stringify({ servers: {} }));
     const doctor = spawnSync(process.execPath, [bin, 'doctor', '--cwd', root], { env, encoding: 'utf8', timeout: 15000 });
     const report = JSON.parse(doctor.stdout);
     assert.equal(report.resources.mcps.find(item => item.name === 'figma').missing, true);
@@ -51,6 +52,8 @@ test('doctor 展示 config.resources 中未被流程节点单独声明的技能�
   const root = await mkdtemp(path.join(tmpdir(), 'lm-spec-config-resources-doctor-'));
   try {
     await mkdir(path.join(root, '.spec'), { recursive: true });
+    await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
+    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'name: standard\nnodes: [{id: work, type: agent}]\n');
     await mkdir(path.join(root, '.agents', 'skills', 'brainstorming'), { recursive: true });
     await writeFile(path.join(root, '.agents', 'skills', 'brainstorming', 'SKILL.md'), '---\nname: brainstorming\n---\n');
     const sharedSkills = path.join(root, 'shared-skills');
@@ -71,7 +74,6 @@ test('doctor 展示 config.resources 中未被流程节点单独声明的技能�
       '  skills: [brainstorming]',
       '  mcps: [gitnexus]',
       '  mcpMode: local',
-      '  copilotProfile: selected',
       'flowResources: {}',
       'output:',
       '  root: docs',

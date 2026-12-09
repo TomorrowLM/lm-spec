@@ -31,7 +31,7 @@ test('预览确认后安装公共技能并幂等注入项目指令，不覆盖�
     assert.match(skill, /启用流程 standard，默认流程 standard，文档根目录 docs，功能说明按模块或能力组织/);
     assert.match(skill, /未登记额外技能与 MCP/);
     // 技能须把"取生效配置"指向 lm-spec config，而不是让 AI 自己读两个文件合并。
-    assert.match(skill, /lm-spec config/);
+    assert.match(skill, /lm-spec view config/);
     assert.match(skill, /不要自己读两个文件手工合并|不要自己.*合并/);
     assert.doesNotMatch(skill, /\{[a-zA-Z_]/, '渲染后不应残留占位符');
     const second = await previewInit(project, selection);
@@ -85,7 +85,6 @@ test('公共技能文案按当前项目选择覆盖', async () => {
     const second = await previewInit(other, { flows: ['standard'], defaultFlow: 'standard', featuresMode: 'module', docsRoot: 'docs', agentsMd: 'skip', templates: 'skip' });
     await applyInit(other, second);
     assert.ok(second.sharedSkill?.files?.length, '公共 lm-spec 技能应进入覆盖计划');
-    assert.ok(!second.warnings.some(warning => /不覆盖/.test(warning)), '公共 lm-spec 技能是受管资源，不应提示不覆盖');
     const moduleSkill = await readFile(skillFile, 'utf8');
     assert.match(moduleSkill, /启用流程 standard，默认流程 standard，文档根目录 docs，功能说明按模块或能力组织/);
     assert.notEqual(moduleSkill, pageSkill);

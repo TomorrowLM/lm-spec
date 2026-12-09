@@ -118,7 +118,7 @@ test('只有实际选择 GitNexus 才提供解析，缺失资源时不执行', a
     const run = (dir, args) => spawnSync(process.execPath, [bin, 'init', '--cwd', dir, ...args], { encoding: 'utf8', env });
     const plain = run(noSelection, []);
     assert.equal(plain.status, 0, plain.stderr);
-    assert.equal(JSON.parse(plain.stdout).gitnexus, undefined);
+    assert.equal(JSON.parse(plain.stdout).gitnexus.status, 'unavailable');
     const notApplied = run(noSelection, ['--flows', 'front-end', '--default-flow', 'front-end']);
     assert.equal(notApplied.status, 0, notApplied.stderr);
     // config.yaml 按本次选择重写，front-end 流程生效并声明 gitnexus；该目录无 gitnexus 技能 → 资源不可用，不执行解析。
@@ -132,10 +132,10 @@ test('只有实际选择 GitNexus 才提供解析，缺失资源时不执行', a
     const flow = run(flowProject, ['--flows', 'front-end', '--default-flow', 'front-end']);
     assert.equal(flow.status, 0, flow.stderr);
     assert.equal(JSON.parse(flow.stdout).gitnexus.status, 'pending');
-    // config.yaml 按本次选择重写为 standard；未启用的 front-end 副本不再参与 GitNexus 判断。
+    // standard 现在也推荐 GitNexus，存在技能时仍需单独选择是否解析。
     const existing = run(flowProject, []);
     assert.equal(existing.status, 0, existing.stderr);
-    assert.equal(JSON.parse(existing.stdout).gitnexus, undefined);
+    assert.equal(JSON.parse(existing.stdout).gitnexus.status, 'pending');
   } finally {
     await cleanupWorkspace(root);
   }

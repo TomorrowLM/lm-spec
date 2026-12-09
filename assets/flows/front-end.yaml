@@ -41,11 +41,15 @@ nodes:
         - { server: yunxiao, tools: [get_work_item, get_workitem_file], required: false }
         - { server: figma, tools: [get_node], required: false }
       tools: [read, search]
+    resourceInstructions:
+      - { resource: brainstorming, instructions: 使用 brainstorming 技能梳理需求与待确认问题。 }
+      - { resource: yunxiao, instructions: 根据需求提供的工作项获取需求资料。 }
+      - { resource: figma, instructions: 设计稿本阶段只用于调研，不下载完整设计资源。 }
     instructions: |
       产出需求共识、范围取舍、待决策点与技术调研摘要。
       能从源码或既有文档确认的事实不反问用户。
       外部 PRD / 设计稿的技术细节与现行源码冲突时，列出偏差交下一步确认。
-      Figma 与截图本阶段只用于调研，不下载完整设计资源。
+      截图本阶段只用于调研。
     outputs:
       - { template: requirements, path: "{changeDir}/index.md" }
 
@@ -64,13 +68,18 @@ nodes:
       skills: [api-contract, writing-doc, gitnexus]
       mcp:
         - { server: lm-swagger, tools: [get_swagger_mcp], required: false }
+    resourceInstructions:
+      - { resource: api-contract, instructions: 使用 api-contract 技能核对接口契约。 }
+      - { resource: writing-doc, instructions: 使用 writing-doc 技能整理技术方案。 }
+      - { resource: gitnexus, instructions: 使用 gitnexus 技能评估已有代码的影响范围。 }
+      - { resource: lm-swagger, instructions: 使用 lm-swagger 获取接口信息并记录查询结果。 }
     sources:
       - { kind: api, required: true, record: [tool, source, result, fallbackReason] }
       - { kind: design, required: false, record: [nodeRef, referenceImage] }
     instructions: |
       明确路由、组件拆分、hooks/utils、类型常量、接口字段映射与状态展示映射。
-      逐接口记录实际来源工具、source、查询结果；Apifox 回退时记录 Swagger 失败原因与资源标识，
-      不得把 Apifox 结果标记为已通过 Swagger。
+      逐接口记录实际来源工具、source、查询结果；使用回退来源时记录原因与资源标识，
+      不得把其他来源的结果标记为已通过原来源验证。
       改动现有模块前做影响面评估。方案涉及的页面需在 {flow.pageRegistry} 注册：
       key 为页面标识（如 login、town-home），条目按合并配置 output.features.registry.entry 的结构填写
       （title/path/description/design；子页面放 children，同结构递归；design 关联本次需求目录）。

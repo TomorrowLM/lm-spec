@@ -28,7 +28,7 @@ export interface ResourceConfigPreview {
   /** 保存到个人层的资源清单；只有非 null 时才整体替换 resources.skills/mcps。 */
   selectedResources: { skills: string[] | null; mcps: string[] | null };
   content: string;
-  baseline: string;
+  baseline: string | null;
   changes: string[];
   warnings: string[];
   hash: string;
@@ -141,16 +141,17 @@ export async function previewResourceConfig(
 ): Promise<ResourceConfigPreview> {
   const { config, warnings } = normalizeResourceConfig(registry, input);
   const file = await projectPath(root, '.spec/user.yaml');
-  let baseline: string;
+  let baseline: string | null;
   try {
     baseline = await readFile(file, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      throw new Error(`缺少 ${file}，请先执行 lm-spec init 完成项目初始化`, { cause: error });
+      baseline = null;
+    } else {
+      throw error;
     }
-    throw error;
   }
-  const document = parseDocument(baseline, { uniqueKeys: true });
+  const document = parseDocument(baseline ?? 'version: 2\n', { uniqueKeys: true });
   if (document.errors.length) throw new Error(`无法解析 .spec/user.yaml：${document.errors[0].message}`);
   const current = document.toJS() ?? {};
   if (current.version !== 2) {
@@ -189,13 +190,13 @@ export async function previewUserResources(
   selected: { skills?: string[]; mcps?: string[] },
 ): Promise<ResourceConfigPreview> {
   const file = await projectPath(root, '.spec/user.yaml');
-  let baseline: string;
+  let baseline: string | null;
   try { baseline = await readFile(file, 'utf8'); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') throw new Error(`缺少 ${file}，请先执行 lm-spec init 完成项目初始化`, { cause: error });
-    throw error;
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') baseline = null;
+    else throw error;
   }
-  const document = parseDocument(baseline, { uniqueKeys: true });
+  const document = parseDocument(baseline ?? 'version: 2\n', { uniqueKeys: true });
   if (document.errors.length) throw new Error(`无法解析 .spec/user.yaml：${document.errors[0].message}`);
   const current = document.toJS() ?? {};
   if (current.version !== 2) {
@@ -230,13 +231,17 @@ export async function previewUserResources(
 
 /** 按预览写入；预览之后 user.yaml 变化则拒绝，避免覆盖手工修改。 */
 export async function applyResourceConfig(root: string, preview: ResourceConfigPreview): Promise<ResourceConfigApplyResult> {
-  if (!isRecord(preview) || typeof preview.content !== 'string' || typeof preview.baseline !== 'string') {
+  if (!isRecord(preview) || typeof preview.content !== 'string' || (preview.baseline !== null && typeof preview.baseline !== 'string')) {
     throw new Error('资源配置预览无效，请重新执行 lm-spec user config');
   }
   if (digest({ config: preview.config, content: preview.content, baseline: preview.baseline }) !== preview.hash) {
     throw new Error('资源配置预览已过期或内容变化，请重新执行 lm-spec user config');
   }
   const file = await projectPath(root, '.spec/user.yaml');
+  if (preview.baseline === null) {
+    await writeFile(file, preview.content, { encoding: 'utf8', flag: 'wx' });
+    return { path: '.spec/user.yaml', bytes: Buffer.byteLength(preview.content, 'utf8'), changes: preview.changes };
+  }
   const current = await readFile(file, 'utf8');
   if (current !== preview.baseline) throw new Error('.spec/user.yaml 在预览之后已变化，为避免覆盖手工修改未执行写入，请重新预览');
   await writeFile(file, preview.content, 'utf8');

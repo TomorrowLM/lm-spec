@@ -152,7 +152,7 @@ test('init 向导确认的 MCP 目标写入 config.yaml 团队默认，mcp confi
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-mcptargets-'));
   try {
     // 向导：选 codex → standard（默认）→ 功能说明/目录/AGENTS/技能位置全默认 → 不接技能/MCP → codex 用户配置 → local → 确认。
-    const wizard = run(root, ['init', '--interactive'], ['codex', '', '', '', '', '', '', 'none', 'shared', 'none', 'local', 'yes']);
+    const wizard = run(root, ['init', '--interactive'], ['codex', 'standard', 'module', 'docs', 'inject', 'project', 'none', 'shared', 'none', 'local', 'yes']);
     assert.equal(wizard.status, 0, wizard.text);
     const config = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
     assert.deepEqual(config.resources.mcpTargets, [{ agent: 'codex', scope: 'shared' }]);
@@ -197,7 +197,7 @@ test('mcp config 未保存目标且没有显式参数时明确报错', async () 
   try {
     const result = run(root, ['mcp', 'config', 'gitnexus']);
     assert.equal(result.status, 1, result.text);
-    assert.match(result.text, /user config/);
+    assert.match(result.text, /config user/);
   } finally {
     restore(previous);
     await cleanupWorkspace(root);

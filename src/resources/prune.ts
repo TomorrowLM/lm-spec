@@ -94,6 +94,16 @@ export async function pruneFlowResources(
       if (mcps.items.length === 0) prerequisites.delete('mcp');
     }
 
+    const resourceInstructions = node.get('resourceInstructions');
+    if (isSeq(resourceInstructions)) {
+      const removedNames = new Set(removed.filter(item => item.node === nodeId).map(item => item.name));
+      for (let index = resourceInstructions.items.length - 1; index >= 0; index--) {
+        const item = resourceInstructions.items[index];
+        if (isMap(item) && removedNames.has(String(item.get('resource') ?? ''))) resourceInstructions.items.splice(index, 1);
+      }
+      if (!resourceInstructions.items.length) node.delete('resourceInstructions');
+    }
+
     // prerequisites 被清空后一并移除，避免留下空壳声明。
     if (prerequisites.items.length === 0) node.delete('prerequisites');
   }

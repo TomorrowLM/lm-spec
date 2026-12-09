@@ -2,6 +2,7 @@ import { readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { filterFlow, resourceSet } from './cache.js';
 
 export * from './cache.js';
 
@@ -188,7 +189,6 @@ export async function readLayered(root: string): Promise<{ config: ProjectConfig
       resources: {
         skills: Array.isArray(initialization.skills) ? initialization.skills : [],
         mcps: Array.isArray(initialization.mcps) ? initialization.mcps : [],
-        ...(typeof initialization.copilotProfile === 'string' ? { copilotProfile: initialization.copilotProfile } : {}),
       },
       flowResources: user.flowResources ?? {},
     };
@@ -222,6 +222,50 @@ export async function loadProject(root: string): Promise<{ config: ProjectConfig
   const definitions: Record<string, FlowDefinition> = {};
   // 整个合并配置树作为变量空间传入：流程里 {output.features.dir} 等直接取值，随用户配置动态解析。
   const projectVars = object(raw.variables ?? {}, '项目变量');
-  for (const name of flows.enabled) definitions[name] = await loadFlow(root, name, projectVars, raw);
+  for (const name of flows.enabled) definitions[name] = filterFlow(applyNodeResources(await loadFlow(root, name, projectVars, raw), name, raw), resourceSet(raw, 'skills'), resourceSet(raw, 'mcps'));
   return { config: raw as ProjectConfig, user, flows: definitions, legacy };
+}
+
+/** 将合并后的节点资源用于实际执行，资源专属指令与声明一起替换。 */
+export function applyNodeResources(flow: FlowDefinition, name: string, config: PlainObject): FlowDefinition {
+  const nodes = config.flowResources?.[name]?.nodes;
+  if (!isPlain(nodes)) return flow;
+  return { ...flow, nodes: flow.nodes.map(node => {
+    const selected = nodes[node.id];
+    if (!isPlain(selected)) return node;
+    const original = isPlain(node.prerequisites) ? node.prerequisites : {};
+    const next: PlainObject = { ...original };
+    const instructions: PlainObject[] = Array.isArray(selected.resourceInstructions)
+      ? selected.resourceInstructions.filter((item: any) => isPlain(item) && typeof item.resource === 'string' && typeof item.instructions === 'string')
+      : Array.isArray(node.resourceInstructions) ? [...node.resourceInstructions] : [];
+    if (Array.isArray(selected.skills)) {
+      next.skills = selected.skills.map((item: any) => {
+        if (typeof item === 'string') return item;
+        if (!isPlain(item) || typeof item.name !== 'string') throw new Error(`流程 ${name} 节点 ${node.id} 技能声明无效`);
+        if (typeof item.instructions === 'string') {
+          const index = instructions.findIndex(entry => entry.resource === item.name);
+          if (index >= 0) instructions.splice(index, 1);
+          instructions.push({ resource: item.name, instructions: item.instructions });
+        }
+        return item.name;
+      });
+    }
+    if (Array.isArray(selected.mcp)) {
+      const originals = Array.isArray(original.mcp) ? original.mcp : [];
+      next.mcp = selected.mcp.map((item: any) => {
+        const server = typeof item === 'string' ? item : isPlain(item) ? item.server : undefined;
+        if (typeof server !== 'string' || !server) throw new Error(`流程 ${name} 节点 ${node.id} MCP 声明无效`);
+        const previous = originals.find((entry: any) => isPlain(entry) && entry.server === server);
+        if (typeof item === 'string') return previous ?? item;
+        const { instructions: instruction, ...entry } = item;
+        if (typeof instruction === 'string') {
+          const index = instructions.findIndex(entry => entry.resource === server);
+          if (index >= 0) instructions.splice(index, 1);
+          instructions.push({ resource: server, instructions: instruction });
+        }
+        return { ...(isPlain(previous) ? previous : {}), ...entry };
+      });
+    }
+    return { ...node, prerequisites: next, resourceInstructions: instructions };
+  }) };
 }

@@ -1,5 +1,4 @@
-# 通用开发流程模板草案；具体资源和验证方式由项目及需求决定。
-# 本文件是流程设计示例，lm-spec CLI 和调度规则尚未实现。
+# 通用开发流程；具体资源和验证方式由项目及需求决定。
 version: 1
 name: standard
 title: 通用软件开发
@@ -25,6 +24,11 @@ nodes:
   - id: discovery
     name: 需求与现状调研
     type: agent
+    prerequisites:
+      skills: [brainstorming, gitnexus]
+    resourceInstructions:
+      - { resource: brainstorming, instructions: 使用 brainstorming 技能梳理需求和待确认问题。 }
+      - { resource: gitnexus, instructions: 使用 gitnexus 技能调研相关代码与调用关系。 }
     instructions: |
       明确目标、范围、约束和验收标准，调研相关文档与现有实现。
       能从资料确认的事实不重复询问；无法确认的关键问题交用户决定。
@@ -43,6 +47,10 @@ nodes:
   - id: design-and-plan
     name: 技术方案与实施计划
     type: agent
+    prerequisites:
+      skills: [brainstorming]
+    resourceInstructions:
+      - { resource: brainstorming, instructions: 使用 brainstorming 技能梳理方案与取舍。 }
     dependsOn: [discovery-approval]
     inputs:
       - { node: discovery, artifact: outputs }
@@ -76,6 +84,10 @@ nodes:
   - id: verification
     name: 验证与验收
     type: agent
+    prerequisites:
+      skills: [verification-before-completion]
+    resourceInstructions:
+      - { resource: verification-before-completion, instructions: 使用 verification-before-completion 技能核对验证证据。 }
     dependsOn: [implementation]
     inputs:
       - { node: discovery, artifact: outputs }
@@ -89,6 +101,10 @@ nodes:
   - id: review
     name: 主 Agent 审查
     type: agent
+    prerequisites:
+      skills: [requesting-code-review]
+    resourceInstructions:
+      - { resource: requesting-code-review, instructions: 按 requesting-code-review 技能组织独立审查。 }
     dependsOn: [verification]
     inputs:
       - { node: implementation, artifact: results }

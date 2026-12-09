@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { packageRoot, projectPath, validName, type PlainObject } from '../config/index.js';
 import { parse, parseDocument, stringify } from 'yaml';
-import { agentDefinition, assertVscodeProfile, displayPath, expandTemplate, loadAgents, validProfileId, type AgentRegistry } from './agents.js';
+import { agentDefinition, assertVscodeProfile, displayPath, expandTemplate, loadAgents, validProfileId, vscodeProfiles, type AgentRegistry } from './agents.js';
 import { loadCatalog, type CatalogMcp, type ResourceCatalog } from './catalog.js';
 import { parseJsonc, stripJsonComments } from './jsonc.js';
 import { tomlServerNames } from './index.js';
@@ -98,6 +98,17 @@ export function resolveTarget(
 export async function mcpConfigTarget(root: string, agent: McpAgent, scope: McpScope, environment: NodeJS.ProcessEnv = process.env, profile?: string): Promise<McpConfigTarget> {
   const registry = await loadAgents(root, environment);
   return resolveTarget(registry, root, agent, scope, environment, profile);
+}
+
+/** 用户级 Copilot 配置按本机所有 VS Code profiles 展开；其他宿主保持单目标。 */
+export async function expandMcpConfigTargets(
+  root: string,
+  target: { agent: McpAgent; scope: McpScope; profile?: string },
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<{ agent: McpAgent; scope: McpScope; profile?: string }[]> {
+  if (target.agent !== 'copilot' || target.scope !== 'shared') return [target];
+  const profiles = await vscodeProfiles(root, environment);
+  return profiles.map(profile => ({ ...target, profile: profile.id }));
 }
 
 function digest(value: unknown): string {

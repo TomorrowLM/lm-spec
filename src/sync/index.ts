@@ -6,7 +6,8 @@ import { loadFlow, packageRoot, projectPath, readLayered, readYaml, resolveVaria
 
 export interface FlowNodeResources {
   skills: string[];
-  mcp: string[];
+  mcp: (string | PlainObject)[];
+  resourceInstructions?: { resource: string; instructions: string }[];
 }
 
 /** 单个流程的资源声明；nodes 之外的键是项目手写内容，同步时原样保留。 */
@@ -130,8 +131,14 @@ function nodeResources(node: PlainObject, flowName: string, warnings: string[]):
     else for (const item of mcps) {
       const server = typeof item === 'string' ? item : object(item, `流程 ${flowName} 节点 ${node.id} 的 mcp 声明`).server;
       if (typeof server !== 'string' || !server) { warnings.push(`流程 ${flowName} 节点 ${node.id} 的 mcp 声明缺少服务名称，已忽略`); continue; }
-      pushUnique(result.mcp, server);
+      if (!result.mcp.some(entry => (typeof entry === 'string' ? entry : entry.server) === server)) result.mcp.push(typeof item === 'string' ? item : { ...item });
     }
+  }
+  if (Array.isArray(node.resourceInstructions)) {
+    const allowed = new Set([...result.skills, ...result.mcp.map(item => typeof item === 'string' ? item : item.server)]);
+    result.resourceInstructions = node.resourceInstructions.filter((entry: unknown) =>
+      isRecord(entry) && typeof entry.resource === 'string' && allowed.has(entry.resource) && typeof entry.instructions === 'string',
+    );
   }
   return result;
 }
@@ -198,11 +205,11 @@ export function collectFlowResourcesFromContent(
   return result;
 }
 
-async function enabledFlows(root: string): Promise<{ enabled: string[]; variables: PlainObject }> {
+async function enabledFlows(root: string, teamOnly = false): Promise<{ enabled: string[]; variables: PlainObject }> {
   // 走分层生效视图：user.yaml 对 flows.enabled / variables 的覆盖同样影响同步范围。
   let raw: PlainObject;
   try {
-    raw = (await readLayered(root)).config;
+    raw = teamOnly ? await readYaml(await projectPath(root, '.spec/config.yaml')) : (await readLayered(root)).config;
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT' || (error as Error).message.includes('ENOENT')) throw new Error(`缺少 .spec/config.yaml，请先执行 lm-spec init 完成项目初始化`, { cause: error });
     throw error;
@@ -227,7 +234,7 @@ function describe(entry: FlowResourceEntry | undefined, name: string): string {
   const nodes = entry?.nodes ?? {};
   const parts = Object.entries(nodes)
     .filter(([, value]) => value.skills.length || value.mcp.length)
-    .map(([id, value]) => `${id}：技能 ${value.skills.join('/') || '无'}、MCP ${value.mcp.join('/') || '无'}`);
+    .map(([id, value]) => `${id}：技能 ${value.skills.join('/') || '无'}、MCP ${value.mcp.map(item => typeof item === 'string' ? item : item.server).join('/') || '无'}`);
   return `流程 ${name} 登记 ${Object.keys(nodes).length} 个节点${parts.length ? `：${parts.join('；')}` : '，未声明资源'}`;
 }
 
@@ -235,9 +242,9 @@ function describe(entry: FlowResourceEntry | undefined, name: string): string {
  * 预览「实际生效流程 YAML → .spec/config.yaml 的 flowResources」的单向同步。
  * flowResources 属团队资源索引，写在进 Git 的 config.yaml；flowName 省略时同步 flows.enabled 的全部流程，指定未启用流程时报错。
  */
-export async function previewSync(root: string, flowName?: string): Promise<SyncPreview> {
+export async function previewSync(root: string, flowName?: string, options: { teamOnly?: boolean } = {}): Promise<SyncPreview> {
   if (flowName !== undefined && flowName !== null) validName(flowName, '流程名称');
-  const { enabled, variables } = await enabledFlows(root);
+  const { enabled, variables } = await enabledFlows(root, options.teamOnly);
   if (flowName !== undefined && !enabled.includes(flowName)) throw new Error(`流程 ${flowName} 当前未启用，请先在 .spec/config.yaml 的 flows.enabled 中加入该流程再同步`);
   const flows = flowName !== undefined ? [flowName] : enabled;
   const baseline = await configFile(root);
@@ -255,6 +262,22 @@ export async function previewSync(root: string, flowName?: string): Promise<Sync
   const changes: string[] = [];
   for (const name of flows) {
     const next = scan.flowResources[name];
+    const oldNodes = isRecord(existing[name]) && isRecord(existing[name].nodes) ? existing[name].nodes : {};
+    for (const [id, node] of Object.entries(next.nodes)) {
+      const old = isRecord(oldNodes[id]) ? oldNodes[id] : {};
+      if (node.resourceInstructions === undefined && Array.isArray(old.resourceInstructions)) {
+        const available = new Set([...node.skills, ...node.mcp.map(item => typeof item === 'string' ? item : item.server)]);
+        node.resourceInstructions = old.resourceInstructions.filter((entry: unknown) => isRecord(entry) && typeof entry.resource === 'string' && available.has(entry.resource));
+      }
+      for (const kind of ['skills', 'mcp'] as const) {
+        const previous = Array.isArray(old[kind]) ? old[kind] : [];
+        (node[kind] as unknown[]) = node[kind].map(value => {
+          const name = typeof value === 'string' ? value : value.server;
+          const oldEntry = previous.find((entry: unknown) => isRecord(entry) && (kind === 'skills' ? entry.name : entry.server) === name);
+          return isRecord(oldEntry) && isRecord(value) ? { ...oldEntry, ...value } : oldEntry ?? value;
+        });
+      }
+    }
     document.setIn(['flowResources', name], document.createNode({ ...(isRecord(existing[name]) ? existing[name] : {}), ...next }));
     changes.push(describe(next, name));
   }

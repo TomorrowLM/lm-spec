@@ -4,7 +4,7 @@ import { collectFlowResources } from '../sync/index.js';
 import { previewInit, type InitPreview, type InitSelectionInput } from '../init/index.js';
 import { setupInitResources, type AgentTarget } from './init-resource-setup.js';
 import type { SkillInstallTarget } from '../resources/install.js';
-import { loadAgents, vscodeProfiles, type AgentDefinition } from '../resources/agents.js';
+import { loadAgents, type AgentDefinition } from '../resources/agents.js';
 import { WizardCancel, runSteps, type WizardIO, type WizardStep } from './wizard-engine.js';
 import { createTextIO } from './wizard-text.js';
 import { createTuiIO } from './wizard-tui.js';
@@ -49,7 +49,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
     })
     .catch(() => ({ mcpTargets: [] as { agent: string; scope: 'project' | 'shared'; profile?: string }[] }));
   // 步骤间共享的派生数据：流程变化时由 featuresMode 步骤重算推荐资源，回退后自动更新。
-  const derived: { flows?: string[]; defaultFlow?: string; skillOptions?: string[]; mcpOptions?: string[]; recommendedSkills?: string[]; recommendedMcps?: string[]; copilotProfile?: string; agentTargets?: AgentTarget[] } = {};
+  const derived: { flows?: string[]; defaultFlow?: string; skillOptions?: string[]; mcpOptions?: string[]; recommendedSkills?: string[]; recommendedMcps?: string[]; agentTargets?: AgentTarget[] } = {};
 
   const steps: WizardStep[] = [
     {
@@ -93,7 +93,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
         for (const entry of Object.values(scan.flowResources)) {
           for (const node of Object.values(entry.nodes)) {
             node.skills.forEach(name => recommendedSkills.add(name));
-            node.mcp.forEach(name => recommendedMcps.add(name));
+            node.mcp.forEach(item => recommendedMcps.add(typeof item === 'string' ? item : item.server));
           }
         }
         // 候选列表只取流程推荐 + 清单顶层技能，不扫本地目录；
@@ -146,7 +146,6 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
       ask: async (_io, state) => {
         const agentSelections = state.values.agentSelections as string[];
         const targets: AgentTarget[] = [];
-        let copilotProfile: string | undefined;
         for (const agentId of agentSelections) {
           const definition = registry.agents[agentId];
           if (!definition) continue;
@@ -158,22 +157,15 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
           if (!scopes.length) { io.log(`${definition.display} 没有可用的 MCP 配置位置，请检查 agents.yaml。`); continue; }
           const scope = await io.choose(`选择 ${definition.display} 的 MCP 配置位置`, scopes);
           if (scope !== 'project' && scope !== 'shared') throw new Error(`未知 MCP 配置位置：${scope}`);
-          const template = scope === 'project' ? definition.project : definition.shared;
           let profile: string | undefined;
-          if (scope === 'shared' && agentId === 'copilot') {
-            const profiles = await vscodeProfiles(root);
-            profile = profiles.length > 1
-              ? await io.choose('选择 Copilot 的 VS Code profile', profiles.map(item => ({ value: item.id, label: item.display })))
-              : profiles[0]?.id;
-            copilotProfile = profile;
-          } else if (template?.includes('{profile}')) {
+          const template = scope === 'project' ? definition.project : definition.shared;
+          if (template?.includes('{profile}')) {
             profile = await io.input(`${definition.display} profile`, savedTarget?.profile ?? definition.defaultProfile);
           }
           targets.push({ agent: agentId, scope, ...(profile ? { profile } : {}) });
         }
         if (!targets.length && agentSelections.length) io.log('选中的 Agent 工具没有可用 MCP 配置位置；MCP 只登记名称，不写入配置。');
         derived.agentTargets = targets;
-        derived.copilotProfile = copilotProfile;
         return {};
       },
     },
@@ -195,7 +187,6 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
         await setupInitResources(root, {
           skills: state.values.skills as string[],
           mcps: state.values.mcps as string[],
-          copilotProfile: derived.copilotProfile,
           agentTargets: derived.agentTargets ?? [],
           skillTarget: state.values.skillTarget as SkillInstallTarget,
           mcpMode: (state.values.mcpMode as 'gateway' | 'local') ?? 'local',
@@ -217,7 +208,6 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
           agentsMd: (state.values.agentsMd as 'inject' | 'skip') ?? 'inject', templates: 'copy',
           skillInstall: 'skip',
           selectedResources: { skills: state.values.skills as string[], mcps: state.values.mcps as string[] },
-          copilotProfile: derived.copilotProfile,
           mcpMode: (state.values.mcpMode as 'gateway' | 'local') ?? 'local',
           // 向导确认的宿主目标作为团队默认写入 config.yaml，换机器后 mcp config / setup 直接可用。
           ...(derived.agentTargets?.length ? { mcpTargets: derived.agentTargets } : {}),

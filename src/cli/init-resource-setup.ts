@@ -2,7 +2,7 @@ import { loadAgents } from '../resources/agents.js';
 import { loadCatalog, mcpGuidance, skillGuidance } from '../resources/catalog.js';
 import { probeResources } from '../resources/index.js';
 import { applySkillInstall, previewSkillInstall, type SkillInstallTarget } from '../resources/install.js';
-import { applyMcpConfig, previewMcpConfig, type McpScope } from '../resources/mcp-config.js';
+import { applyMcpConfig, expandMcpConfigTargets, previewMcpConfig, type McpScope } from '../resources/mcp-config.js';
 
 export interface ResourceSetupUi {
   choose(prompt: string, options: { value: string; label: string }[]): Promise<string>;
@@ -32,11 +32,11 @@ export interface AgentResourcePlan {
 
 export async function setupInitResources(
   root: string,
-  selection: { skills: string[]; mcps: string[]; copilotProfile?: string; agentTargets?: AgentTarget[]; skillTarget?: SkillInstallTarget; mcpMode?: 'gateway' | 'local' },
+  selection: { skills: string[]; mcps: string[]; agentTargets?: AgentTarget[]; skillTarget?: SkillInstallTarget; mcpMode?: 'gateway' | 'local' },
   ui: ResourceSetupUi,
 ): Promise<void> {
   const catalog = await loadCatalog(root);
-  const resources = await probeResources(root, selection.skills, selection.mcps, { copilotProfile: selection.copilotProfile, mcpMode: selection.mcpMode ?? 'local' });
+  const resources = await probeResources(root, selection.skills, selection.mcps, { mcpMode: selection.mcpMode ?? 'local' });
   for (const skill of resources.skills) {
     if (!skill.missing) {
       ui.log(`技能 ${skill.name} 已存在：${skill.found.map(hit => hit.display).join('、')}`);
@@ -130,10 +130,6 @@ export async function setupInitResources(
       await configureWithTargets(mcp.name, selection.agentTargets);
       continue;
     }
-    if (selection.copilotProfile !== undefined && mcp.found.length) {
-      ui.log(`MCP ${mcp.name} 在以下配置中存在：${mcp.found.map(hit => hit.display).join('、')}；仅检查服务名，未验证连接。`);
-      continue;
-    }
     ui.log(`MCP ${mcp.name} 未在项目或公共配置中找到。`);
     if (!entry || !entry.installable || entry.requiresAuth) { ui.log(mcpGuidance(catalog, mcp.name)); continue; }
     const action = await ui.choose(`是否为指定 Agent 配置 MCP ${mcp.name}？`, [
@@ -154,10 +150,7 @@ export async function setupInitResources(
     const scope = await ui.choose(`选择 ${definition.display} 的配置位置`, scopes);
     if (scope !== 'project' && scope !== 'shared') throw new Error(`未知 MCP 配置位置：${scope}`);
     const template = scope === 'project' ? definition.project : definition.shared;
-    const profile = agent === 'copilot' && scope === 'shared' && selection.copilotProfile
-      ? selection.copilotProfile
-      : template?.includes('{profile}') ? await ui.input('DSH profile', definition.defaultProfile) : undefined;
-    if (selection.copilotProfile !== undefined && agent !== 'copilot') ui.log('该配置不属于选定的 VS Code profile，无法满足本次流程的资源检测。');
+    const profile = template?.includes('{profile}') ? await ui.input('DSH profile', definition.defaultProfile) : undefined;
     let preview;
     try { preview = await previewMcpConfig(root, mcp.name, agent, scope as McpScope, profile); }
     catch (error) { ui.log(`配置 MCP ${mcp.name} 失败：${(error as Error).message}。请检查目标后重试。`); continue; }
@@ -190,8 +183,11 @@ export async function previewAgentResources(
   const entries: AgentResourcePlanEntry[] = [];
   for (const mcp of mcps) {
     for (const target of validTargets) {
-      const preview = await previewMcpConfig(root, mcp, target.agent, target.scope, target.profile);
-      entries.push({ target: { agent: target.agent, scope: target.scope }, preview, result: null });
+      const expanded = await expandMcpConfigTargets(root, target);
+      for (const expandedTarget of expanded) {
+        const preview = await previewMcpConfig(root, mcp, expandedTarget.agent, expandedTarget.scope, expandedTarget.profile);
+        entries.push({ target: { agent: expandedTarget.agent, scope: expandedTarget.scope }, preview, result: null });
+      }
     }
   }
   return { entries };

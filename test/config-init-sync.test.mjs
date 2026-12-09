@@ -24,7 +24,7 @@ test('初始化重写 config.yaml 默认配置，保留已有 AGENTS.md 与个�
     assert.match(agents, /原有规则/);
     assert.match(agents, /lm-spec:begin/);
     // 新版个人层只放真正的个人覆盖；第二次 init 应原样保留。
-    await writeFile(path.join(root, '.spec', 'user.yaml'), 'version: 2\nresources:\n  copilotProfile: mine\n', 'utf8');
+    await writeFile(path.join(root, '.spec', 'user.yaml'), 'version: 2\nresources:\n  skillInstall: project\n', 'utf8');
 
     const second = await previewInit(root, {
       flows: ['front-end'], defaultFlow: 'front-end', skills: [], mcps: [],
@@ -36,9 +36,9 @@ test('初始化重写 config.yaml 默认配置，保留已有 AGENTS.md 与个�
     assert.deepEqual(config2.flows, { enabled: ['front-end'], default: 'front-end' });
     assert.equal(config2.features.mode, 'page');
     assert.equal(config2.output.root, 'other');
-    // user.yaml 新格式保留，个人 profile 不被抹掉。
+    // user.yaml 新格式保留，个人技能安装偏好不被抹掉。
     const user2 = parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
-    assert.equal(user2.resources.copilotProfile, 'mine');
+    assert.equal(user2.resources.skillInstall, 'project');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -56,7 +56,7 @@ test('同步已启用流程的技能和 MCP 名称，不修改其他选择或流
     const config = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
     assert.equal(config.features.mode, 'page');
     assert.deepEqual(config.flowResources.other, { nodes: {} });
-    assert.deepEqual(config.flowResources.custom.nodes.design, { skills: ['api-contract'], mcp: ['swagger'] });
+    assert.deepEqual(config.flowResources.custom.nodes.design, { skills: ['api-contract'], mcp: [{ server: 'swagger', tools: ['get_swagger'], required: true }] });
     assert.equal(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'), userBefore);
     assert.equal(await readFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'utf8'), flow);
     await assert.rejects(() => previewSync(root, 'disabled'), /未启用/);

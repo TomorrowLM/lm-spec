@@ -38,7 +38,6 @@ export interface InitSelection {
   skillInstall: SkillInstallChoice;
   /** 向导明确选择的资源；缺省时保留既有自动汇总流程依赖的语义。 */
   selectedResources?: { skills: string[]; mcps: string[] };
-  copilotProfile?: string;
   /** MCP 接入模式：local（默认）逐个写宿主配置；gateway 宿主只配一条 lm-spec 聚合网关。 */
   mcpMode?: 'gateway' | 'local';
   /** MCP 写入目标团队默认：随 config.yaml 进 Git，换机器 clone 后 mcp config / setup 仍知道写哪个宿主。 */
@@ -58,7 +57,6 @@ export interface InitSelectionInput {
   templates?: string;
   skillInstall?: string;
   selectedResources?: { skills: string[]; mcps: string[] };
-  copilotProfile?: string;
   mcpMode?: string;
   mcpTargets?: { agent: string; scope: string; profile?: string }[];
 }
@@ -83,7 +81,7 @@ export interface InitPreview {
   hash: string;
   /** 供 CLI 报告结果，不参与写入。 */
   selection: InitSelection;
-  flowResources: Record<string, { nodes: Record<string, { skills: string[]; mcp: string[] }> }>;
+  flowResources: Record<string, { nodes: Record<string, { skills: string[]; mcp: (string | PlainObject)[]; resourceInstructions?: { resource: string; instructions: string }[] }> }>;
   /** 资源存在性探测结果，供用户确认哪些可用、哪些缺失。 */
   resources: ResourceProbe;
   /** 因缺失而被剔除的流程声明，避免不可用资源进入项目 YAML。 */
@@ -169,7 +167,6 @@ function assertSelection(selection: unknown): InitSelection {
   const pageSourceRoot = input.pageSourceRoot === undefined ? undefined : safeRelative(input.pageSourceRoot, 'pageSourceRoot');
   if (pageSourceRoot !== undefined && input.featuresMode !== 'page') throw new Error('pageSourceRoot 仅在 featuresMode 为 page 时使用');
   const selected = input.selectedResources === undefined ? undefined : object(input.selectedResources, 'selectedResources');
-  if (input.copilotProfile !== undefined && input.copilotProfile !== 'default') validProfileId(input.copilotProfile);
   const mcpMode = (input.mcpMode ?? 'local') as 'gateway' | 'local';
   if (!['gateway', 'local'].includes(mcpMode)) throw new Error("mcpMode 只能是 'gateway' 或 'local'");
   let mcpTargets: { agent: string; scope: string; profile?: string }[] | undefined;
@@ -179,7 +176,7 @@ function assertSelection(selection: unknown): InitSelection {
       const target = object(item, 'mcpTargets 中的目标');
       validName(target.agent, 'mcpTargets 的 agent');
       if (target.scope !== 'project' && target.scope !== 'shared') throw new Error("mcpTargets 的 scope 只能是 'project' 或 'shared'");
-      // VS Code profile id 可能形如 -464ae2bb，用与 copilotProfile 相同的校验。
+      // DSH profile 名称按宿主清单校验；VS Code Copilot 用户级配置会展开到全部 profile。
       if (target.profile !== undefined && target.profile !== 'default') validProfileId(target.profile);
       return { agent: target.agent, scope: target.scope, ...(target.profile !== undefined ? { profile: target.profile as string } : {}) };
     });
@@ -199,7 +196,6 @@ function assertSelection(selection: unknown): InitSelection {
     templates,
     skillInstall,
     ...(selectedResources ? { selectedResources } : {}),
-    ...(input.copilotProfile !== undefined ? { copilotProfile: input.copilotProfile as string } : {}),
     ...(pageSourceRoot !== undefined ? { pageSourceRoot } : {}),
     mcpMode,
     ...(mcpTargets?.length ? { mcpTargets } : {}),
@@ -214,7 +210,6 @@ function configDocument(selection: InitSelection, variables: PlainObject = {}, r
     flows: { enabled: selection.flows, default: selection.defaultFlow },
     features: { mode: selection.featuresMode },
     // 团队资源集与流程资源索引都落在团队层：B clone 即继承，无需重复 init。
-    // copilotProfile 作为团队默认写入，个人可在 user.yaml 覆盖。
     resources,
     flowResources,
     // 覆盖重写时保留原有项目变量，流程里的 {project.x} 才不会失效。
@@ -258,20 +253,20 @@ function configDocument(selection: InitSelection, variables: PlainObject = {}, r
 
 /**
  * 个人覆盖层 user.yaml（带注释头）：同名键覆盖 .spec/config.yaml，未写的沿用公共值。
- * 团队资源集（resources.skills/mcps、flowResources、copilotProfile 默认）现在都落在 config.yaml；
+ * 团队资源集（resources.skills/mcps、flowResources）现在都落在 config.yaml；
  * 本文件默认几乎为空，只在个人需要定制时取消注释填写——例如整体重写 resources.skills 精简掉不想要的技能。
  */
 function userDocument(): string {
   return [
     '# lm-spec 个人配置层：同名键覆盖 .spec/config.yaml 的团队默认，未写的沿用公共值。',
     '# 本文件属于个人定制，不进 Git（init 已把 .spec/user.yaml 加入 .gitignore）。',
-    '# 团队资源集与流程资源索引（resources.skills/mcps、flowResources）默认在 config.yaml；个人不想要某些技能/MCP 时，',
+    '# 团队资源集与流程资源索引（resources.skills/mcps、flowResources）默认在 config.yaml；Copilot 用户级 MCP 会写到本机所有 profiles。',
+    '# 个人不想要某些技能/MCP 时，',
     '# 取消下方注释并整体重写为自己要用的清单（数组是整体替换，不是追加）。',
     '# resources:',
     '#   skills: [an-ui, brainstorming]   # 只保留你要的技能，去掉即豁免',
     '#   mcps: [gitnexus]                 # 只保留你要的 MCP',
-    '#   copilotProfile: "<你的 profile>"  # 本机 VS Code profile 与团队默认不同时才填',
-    '# resources.skillInstall / mcpTargets 团队默认在 config.yaml（随 Git 分发，换机器仍生效）；个人不同才在此覆盖（lm-spec user config 保存）。',
+    '# resources.skillInstall / mcpTargets 团队默认在 config.yaml（随 Git 分发，换机器仍生效）；个人不同才在此覆盖（lm-spec config user 保存）。',
     '',
     'version: 2',
   ].join('\n');
@@ -420,7 +415,7 @@ async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-e
   if (parsed.version === 2) {
     // 旧版把 resources/flowResources 写在个人层：检测到 flowResources 即迁移，个人层重置为空模板（kept={}），
     // 资源清单改由本次 init 写入 config.yaml；个人真正需要的覆盖项在迁移后由用户自行按需填写。
-    if (parsed.initialization !== undefined || parsed.flowResources !== undefined) {
+    if (parsed.initialization !== undefined) {
       return { action: 'overwrite', kept: {}, note: '.spec/user.yaml 原把资源清单（resources/flowResources）写在个人层，本次已迁移到 config.yaml 团队层；个人层重置为空模板，如需个人豁免请在新版 user.yaml 整体重写 resources.skills/mcps。' };
     }
     return { action: 'skip-existing', kept: parsed, note: null };
@@ -514,13 +509,14 @@ export async function previewInit(root: string, selection: InitSelection | InitS
         if (!chosen.selectedResources || chosen.selectedResources.skills.includes(skill) || hasProjectFlow) declaredSkills.add(skill);
       }
       for (const mcp of node.mcp) {
-        if (chosen.selectedResources && !chosen.selectedResources.mcps.includes(mcp)) excludedMcps.add(mcp);
-        if (!chosen.selectedResources || chosen.selectedResources.mcps.includes(mcp) || hasProjectFlow) declaredMcps.add(mcp);
+        const name = typeof mcp === 'string' ? mcp : mcp.server;
+        if (chosen.selectedResources && !chosen.selectedResources.mcps.includes(name)) excludedMcps.add(name);
+        if (!chosen.selectedResources || chosen.selectedResources.mcps.includes(name) || hasProjectFlow) declaredMcps.add(name);
       }
     }
   }
   // gateway 模式下清单可代理的 MCP 视为可接入（宿主只需一条 lm-spec 服务）；local 模式按宿主配置逐个探测。
-  const resources = await probeResources(root, [...declaredSkills], [...declaredMcps], { copilotProfile: chosen.copilotProfile, mcpMode: chosen.mcpMode ?? 'local' });
+  const resources = await probeResources(root, [...declaredSkills], [...declaredMcps], { mcpMode: chosen.mcpMode ?? 'local' });
   const missingSkills = new Set(resources.skills.filter((item) => item.missing).map((item) => item.name));
   const missingMcps = new Set(resources.mcps.filter((item) => item.missing).map((item) => item.name));
   const actions: string[] = [];
@@ -560,7 +556,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     if (await exists(await projectPath(root, target))) {
       skipped.push(target);
       staleFlows.push(name);
-      warnings.push(`${target} 已存在，按不覆盖原则未改写，本次资源选择或缺失项剔除未应用；其中仍声明：${pruned.removed.map((item) => `${item.node} 的 ${item.kind} ${item.name}`).join('、')}。请按需手工调整后执行 lm-spec sync --flow ${name}`);
+      warnings.push(`${target} 已存在，按不覆盖原则未改写，本次资源选择或缺失项剔除未应用；其中仍声明：${pruned.removed.map((item) => `${item.node} 的 ${item.kind} ${item.name}`).join('、')}。请按需手工调整后执行 lm-spec update template --flow ${name}`);
       continue;
     }
     files.push({ path: target, content: pruned.content, action: 'create' });
@@ -573,7 +569,11 @@ export async function previewInit(root: string, selection: InitSelection | InitS
       const nodes = flowResources[name]?.nodes ?? {};
       for (const node of Object.values(nodes)) {
         node.skills = node.skills.filter((skill) => !missingSkills.has(skill));
-        node.mcp = node.mcp.filter((server) => !missingMcps.has(server));
+        node.mcp = node.mcp.filter((server) => !missingMcps.has(typeof server === 'string' ? server : server.server));
+        if (node.resourceInstructions) {
+          const allowed = new Set([...node.skills, ...node.mcp.map(item => typeof item === 'string' ? item : item.server)]);
+          node.resourceInstructions = node.resourceInstructions.filter(item => allowed.has(item.resource));
+        }
       }
     }
     warnings.push(`流程资源存在 ${removed.length} 项拟剔除声明（未选择或不可用），详见 removed 与 actions；已有流程文件不覆盖`);
@@ -589,8 +589,6 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   }
   if (chosen.featuresMode === 'page' && chosen.pageSourceRoot === undefined) warnings.push(`未指定 pageSourceRoot，按默认值 ${DEFAULTS.pageSourceRoot} 写入 output.features.pageSourceRoot，请按项目实际页面目录确认`);
 
-  // copilotProfile 团队默认取本次探测/选择结果；个人差异留在 user.yaml 由 deepMerge 覆盖。
-  const teamProfile = chosen.copilotProfile;
   const resourcesForConfig: PlainObject = {
     skills: available.skills,
     mcps: available.mcps,
@@ -598,9 +596,8 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     // 团队默认安装位置随 config.yaml 进 Git：换机器 clone 后 skill install / setup 仍知道往哪装。
     // skip 表示本次不补装，不是持久位置，落盘时归为默认 project；个人差异由 user.yaml 覆盖。
     skillInstall: chosen.skillInstall === 'shared' ? 'shared' : 'project',
-    // MCP 写入目标同理：团队默认进 Git，个人差异（如本机 profile）由 user.yaml 覆盖。
+    // MCP 写入目标作为团队默认进 Git；Copilot 用户级配置会在 setup 时覆盖本机全部 VS Code profiles。
     ...(chosen.mcpTargets?.length ? { mcpTargets: chosen.mcpTargets } : {}),
-    ...(teamProfile ? { copilotProfile: teamProfile } : {}),
   };
 
   // config.yaml 是 init 生成的默认配置：已存在时直接重写为本次选择（保留 variables），并承载团队资源集与 flowResources；无法解析才保留不动。
@@ -766,5 +763,7 @@ export async function applyInit(root: string, preview: InitPreview | InitPreview
   }
   const cache = await refreshCache(root);
   created.push(cache.configPath, ...cache.flowPaths);
+  const { establishInitialBaseline } = await import('../sync/bidirectional.js');
+  if (await establishInitialBaseline(root)) created.push('.spec/sync-baseline.json');
   return { created, overwritten, directories: madeDirectories, skipped };
 }
