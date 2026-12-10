@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 let ledgerModule;
+let ledgerStore;
 try {
-  ledgerModule = await import('../src/ledger/index.ts');
+  ledgerModule = await import('../src/controller/operations.ts');
+  ledgerStore = await import('../src/storage/ledger/index.ts');
 } catch (error) {
   if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
   ledgerModule = {};
+  ledgerStore = {};
 }
 
 test('运行 ID 防止旧运行提交并保留未确认的启动记录', async () => {
@@ -63,7 +66,7 @@ test('design 账本使用新字段并从运行记录恢复会话', async () => {
     assert.equal(unknown.tasks[0].runtimes[0].agent, undefined);
     const legacyFile = join(workspace, 'legacy.json');
     await writeFile(legacyFile, JSON.stringify({ schemaVersion: 1, revision: 0, changeId: 'old-design', flow: 'standard', nodes: [], tasks: [{ id: 'old', sessionRef }] }));
-    const legacy = await ledgerModule.readLedger(legacyFile);
+    const legacy = await ledgerStore.readLedger(legacyFile);
     assert.equal(legacy.designId, 'old-design');
     assert.deepEqual(ledgerModule.taskSession(legacy.tasks[0]), sessionRef);
     assert.equal(ledgerModule.taskReworkCount({ reworkCount: 2 }), 2);
@@ -84,8 +87,8 @@ test('接受 subagent 并拒绝旧的 multi-window 执行方式', async () => {
 });
 
 test('task completion, review, dependency and rework enforce the agreed lifecycle', async () => {
-  assert.equal(typeof ledgerModule.createLedger, 'function', 'ledger must expose createLedger');
-  assert.equal(typeof ledgerModule.applyOperation, 'function', 'ledger must expose applyOperation');
+  assert.equal(typeof ledgerModule.createLedger, 'function', 'controller must expose createLedger');
+  assert.equal(typeof ledgerModule.applyOperation, 'function', 'controller must expose applyOperation');
   const workspace = await mkdtemp(join(tmpdir(), 'lm-spec-ledger-'));
   try {
     await mkdir(join(workspace, 'results'));

@@ -8,9 +8,10 @@ const bin = fileURLToPath(new URL('../bin/lm-spec.js', import.meta.url));
 test('help presents project, task and document commands without project initialization', () => {
   const result = spawnSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  for (const name of ['init', 'doctor', 'sync', 'start', 'status', 'task', 'dispatch', 'submit', 'review', 'feature']) {
+  for (const name of ['init', 'doctor', 'update', 'task', 'feature', 'template']) {
     assert.match(result.stdout, new RegExp(`\\b${name}\\b`));
   }
+  for (const name of ['start', 'status', 'dispatch', 'submit', 'review']) assert.doesNotMatch(result.stdout, new RegExp(`\\b${name}\\b`));
 });
 
 test('unknown command reports an error and a nonzero exit status', () => {
@@ -20,7 +21,7 @@ test('unknown command reports an error and a nonzero exit status', () => {
 });
 
 test('每个命令的 --help 在未初始化目录下可用', () => {
-  const names = ['init', 'config', 'doctor', 'sync', 'skill', 'catalog', 'agents', 'mcp', 'clean', 'start', 'status', 'next', 'confirm', 'reject', 'task', 'dispatch', 'submit', 'review', 'rework', 'resume', 'feature', 'check', 'archive', 'template', 'runtime'];
+  const names = ['init', 'config', 'doctor', 'skill', 'catalog', 'agents', 'mcp', 'clean', 'task', 'feature', 'template', 'runtime'];
   for (const name of names) {
     const result = spawnSync(process.execPath, [bin, name, '--help'], { encoding: 'utf8' });
     assert.equal(result.status, 0, `${name} --help 失败：${result.stderr}`);
@@ -28,4 +29,8 @@ test('每个命令的 --help 在未初始化目录下可用', () => {
   }
   const unknown = spawnSync(process.execPath, [bin, 'not-a-command', '--help'], { encoding: 'utf8' });
   assert.notEqual(unknown.status, 0);
+  for (const name of ['start', 'status', 'dispatch', 'submit', 'review', 'sync', 'user']) {
+    const legacy = spawnSync(process.execPath, [bin, name], { encoding: 'utf8' });
+    assert.notEqual(legacy.status, 0, `${name} 不应保留旧入口`);
+  }
 });

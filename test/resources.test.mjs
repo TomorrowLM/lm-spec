@@ -4,9 +4,9 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
-import { previewInit, applyInit } from '../dist/init/index.js';
-import { probeResources } from '../dist/resources/index.js';
-import { previewSkillInstall, applySkillInstall } from '../dist/resources/install.js';
+import { previewInit, applyInit } from '../dist/project/init/index.js';
+import { probeResources } from '../dist/resources/probe.js';
+import { previewSkillInstall, applySkillInstall } from '../dist/resources/skills/install.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 /** 用临时公共技能目录与 MCP 配置隔离真实机器状态，保证断言可复现。 */

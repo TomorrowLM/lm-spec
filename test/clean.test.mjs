@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyClean, previewClean } from '../dist/clean/index.js';
+import { applyClean, previewClean } from '../dist/project/clean/index.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 const AGENTS_MD_BEGIN = '<!-- lm-spec:begin · written by lm-spec init -->';

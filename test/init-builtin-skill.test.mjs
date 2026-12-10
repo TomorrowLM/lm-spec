@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { previewInit, applyInit } from '../dist/init/index.js';
+import { previewInit, applyInit } from '../dist/project/init/index.js';
 
 test('预览确认后安装公共技能并幂等注入项目指令，不覆盖用户内容', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-builtin-'));

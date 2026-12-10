@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { setupInitResources } from '../dist/cli/init-resource-setup.js';
+import { setupInitResources } from '../dist/cli/wizard/resource-setup.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 import { parse } from 'yaml';
 

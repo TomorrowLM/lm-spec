@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { previewSkillInstall, applySkillInstall, installTargetDir } from '../dist/resources/install.js';
+import { previewSkillInstall, applySkillInstall, installTargetDir } from '../dist/resources/skills/install.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 test('安装目标必须落在技能根目录内，越界名称与伪造预览都被拒绝', async () => {

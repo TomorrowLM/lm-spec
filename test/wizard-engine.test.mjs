@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NavBack, NavGoto, NavSteps, WizardCancel, runSteps, renderProgress } from '../dist/cli/wizard-engine.js';
-import { decodeKey, renderFrame, optionLines } from '../dist/cli/wizard-tui.js';
+import { NavBack, NavGoto, NavSteps, WizardCancel, runSteps, renderProgress } from '../dist/cli/wizard/engine.js';
+import { decodeKey, renderFrame, optionLines } from '../dist/cli/wizard/tui.js';
 
 /** 可编程假 io：按脚本顺序返回答案，遇到 nav 指令抛信号；记录提问序列。 */
 function fakeIO(script) {

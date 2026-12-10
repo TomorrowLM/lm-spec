@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import * as setup from '../dist/cli/init-resource-setup.js';
+import * as setup from '../dist/cli/wizard/resource-setup.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 test('多 Agent 独立预览并注入缺失 MCP，已存在服务保留，预览不会写文件', async () => {

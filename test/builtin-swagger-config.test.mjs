@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { previewMcpConfig, applyMcpConfig } from '../dist/resources/mcp-config.js';
+import { previewMcpConfig, applyMcpConfig } from '../dist/mcp/config/index.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 test('内置 lm-swagger 生成可直接启动的 MCP 配置且保留已有配置', async () => {

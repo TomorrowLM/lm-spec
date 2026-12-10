@@ -130,6 +130,42 @@ flowchart TB
 
 运行进程与流程中控的关系如下。图中只将已明确由运行进程承载的流程中控画在进程边界内，任务管理、适配器及存储作为协作模块展示。
 
+源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责状态规则和流程状态视图，`tasks/` 包含任务创建、标识和续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查；配置和项目初始化、资源发现、MCP、文档及账本代码分别位于 `project/`、`resources/`、`mcp/`、`documents/` 和 `storage/`。旧源码入口已删除，调用方直接依赖职责模块。运行进程通过中控状态规则串行修改账本；当前部分派发、返工和流程推进仍由 CLI 命令协同节点、账本及适配器完成；将完整调度与节点执行迁入运行进程属于后续架构工作，不等同于目录整理。
+
+当前源码目录如下。npm 命令只从 `bin/lm-spec.js` 进入，再调用 `src/cli/index.ts` 的构建产物；模块搬迁后不保留旧路径的转发文件。构建先清理 `dist/`，避免旧编译入口混入安装包。
+
+```text
+src/
+├── adapters/                 # Copilot、DSH 与宿主适配
+├── cli/
+│   ├── commands/             # 命令处理
+│   └── wizard/               # 初始化和资源配置向导
+├── controller/               # 流程状态和账本操作规则
+├── documents/
+│   ├── design/               # 需求上下文与文档路径
+│   ├── features/             # 长期功能说明
+│   └── templates/            # 文档模板渲染
+├── mcp/
+│   ├── config/               # MCP 配置解析与写入
+│   ├── credentials/          # 凭据管理
+│   ├── gateway/              # 聚合网关
+│   └── servers/lm-swagger/   # 内置 Swagger MCP
+├── nodes/                    # 流程节点操作
+├── project/
+│   ├── clean/                # 项目初始化内容清理
+│   ├── config/               # 项目配置与合并缓存
+│   ├── init/                 # 项目初始化
+│   └── sync/                 # 团队配置与流程同步
+├── resources/
+│   ├── agents/               # Agent 清单与宿主配置位置
+│   ├── catalog/              # 技能和 MCP 来源清单
+│   └── skills/               # 技能发现和安装
+├── runtime/                  # 运行进程、客户端、通信和锁
+├── storage/
+│   └── ledger/               # 账本文件读写与结构
+└── tasks/                    # 任务标识、创建和返工
+```
+
 ```mermaid
 flowchart TB
     User["用户 / 主 Agent"] -->|命令、确认、提交结果| CLI["lm-spec CLI"]
@@ -415,7 +451,7 @@ Agent 不自己合并两层配置，也不按原始流程推断可用资源；CL
 
 缓存生成时会将 `outputs[].file` 中的配置引用展开为当前项目的有效路径。例如源模板写 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`，配置为 `docs`、`design`、`{date}-{slug}-design` 和 `index.md`，缓存流程会得到 `docs/design/{date}-{slug}-design/index.md`。只有日期、需求标识、任务编号等运行期值会保留到需求或任务创建后展开；输出声明不使用 `{designDir}` 这类 CLI 运行期别名。
 
-缓存在 `init`、`config`、`user config` 成功后重建；缓存缺失时运行 `lm-spec config` 即可补建。缓存由 CLI 覆盖生成，不手工编辑、不进 Git；lm-spec 技能指导 Agent 优先读这两个缓存文件。
+缓存在 `init`、`config`、`config user` 成功后重建；缓存缺失时运行 `lm-spec config` 即可补建。缓存由 CLI 覆盖生成，不手工编辑、不进 Git；lm-spec 技能指导 Agent 优先读这两个缓存文件。
 
 例如：项目启用 `standard` 或 `front-end` 时，分别使用 [standard.yaml](./assets/flows/standard.yaml) 或 [front-end.yaml](./assets/flows/front-end.yaml) 作为内置模板；如果项目存在同名 `.spec/flows/*.yaml`，则选用项目版本。`init`、`sync` 与配置解析已实现：优先读项目 `.spec/flows/`，缺失时回退包内同名模板。
 
@@ -764,7 +800,7 @@ flowchart TB
 | 完整 | 新增接口、表结构、状态机、权限、核心路由或交互模型 | 全部节点与确认，任务绑定规格，保留验收证据 |
 | 轻量 | 不改契约的 Bug 修复、文案样式微调、性能优化、内部重构 | 合并需求与方案确认，精简记录，保留目标、改动范围与验证依据 |
 
-判定在 `lm-spec start` 时完成并写入账本：`--level full|lightweight` 显式指定优先；否则用需求标题与说明文本匹配 `classify.full` 的关键词，命中即完整路径，未命中取 `classify.default`（缺省按完整处理）。`classify.full` 支持两种写法——字符串按名称匹配，映射项 `{ name, keywords: [...] }` 便于中英文与项目术语并存。判定结果与依据写进 `index.md`，边界不清时按完整路径处理并在方案阶段说明。
+判定在 `lm-spec task start` 时完成并写入账本：`--level full|lightweight` 显式指定优先；否则用需求标题与说明文本匹配 `classify.full` 的关键词，命中即完整路径，未命中取 `classify.default`（缺省按完整处理）。`classify.full` 支持两种写法——字符串按名称匹配，映射项 `{ name, keywords: [...] }` 便于中英文与项目术语并存。判定结果与依据写进 `index.md`，边界不清时按完整路径处理并在方案阶段说明。
 
 ### 6.3 确认节奏
 
@@ -773,7 +809,7 @@ flowchart TB
 3. 能从源码、既有文档或已确认结论得到的事实，不反问用户。
 4. 需求范围或已确认方案发生实质变化时，回到对应阶段重新确认，不按旧计划继续执行。
 
-轻量路径的合并方式：`start` 把 `classify.lightweight.mergeApprovals` 中的确认点记为 `mergedApprovals`，并把它们及其祖先节点记为 `mergeWindow`。窗口内的节点在建任务与派发时跳过组内确认点，因此需求、方案、计划可以连续产出；等到组内所有确认点的非依赖产物就绪，这些确认点一起转为 `waiting`，`next` 只给一条 `lm-spec confirm a,b`。窗口外的节点（例如实现任务）仍要求确认点 `confirmed`，HARD-GATE 不因合并而放宽。`reject` 一次只能拒绝一个确认点。
+轻量路径的合并方式：`task start` 把 `classify.lightweight.mergeApprovals` 中的确认点记为 `mergedApprovals`，并把它们及其祖先节点记为 `mergeWindow`。窗口内的节点在建任务与派发时跳过组内确认点，因此需求、方案、计划可以连续产出；等到组内所有确认点的非依赖产物就绪，这些确认点一起转为 `waiting`，`next` 只给一条 `lm-spec task confirm a,b`。窗口外的节点（例如实现任务）仍要求确认点 `confirmed`，HARD-GATE 不因合并而放宽。`reject` 一次只能拒绝一个确认点。
 
 ### 6.4 功能说明同步
 
@@ -877,7 +913,7 @@ completed →(审查不通过) rework_requested → running（新的运行 ID）
 关键约束：
 
 1. 子 Agent 只能把任务推进到 `completed`，不能自签 `reviewed`。
-2. `reviewed` 统一由主 Agent 通过 `lm-spec review` 给出；轻量任务可以简化审查深度，但仍需核对实际结果。
+2. `reviewed` 统一由主 Agent 通过 `lm-spec task review` 给出；轻量任务可以简化审查深度，但仍需核对实际结果。
 3. 前置任务未 `reviewed`、审批节点未 `confirmed` 时，不得派发下游任务。
 4. 返工保留原任务 ID，在 `reworks` 中保留返工要求与状态，通过 `runtimes[].reworkId` 关联实际运行。新账本的返工次数由列表长度计算。
 5. 结论格式不合法、自报成功但摘要为空、或结果文件缺失时，一律不进入 `completed`，而是转 `blocked` 并记录具体原因。
@@ -949,10 +985,10 @@ CLI 校验顺序（任一不满足即不进入 `completed`）：
 
 ```bash
 # 方式一：参数直传，适合简短结论
-lm-spec submit <taskId> --status succeeded --summary "..." --artifact spec/01-design.md
+lm-spec task submit <taskId> --status succeeded --summary "..." --artifact spec/01-design.md
 
 # 方式二：结论文件，适合摘要较长或含多条产出
-lm-spec submit <taskId> --verdict verdict.json --result results/task-3f2a.md
+lm-spec task submit <taskId> --verdict verdict.json --result results/task-3f2a.md
 ```
 
 结果文件本身的结构由节点模板约定，至少包含：做了什么、改了哪些文件、执行了哪些验证命令及结果、未覆盖项。结论 `summary` 只作简短指向，不替代结果文件。
@@ -979,7 +1015,7 @@ lm-spec config [--json]                                       # 输出合并后�
 lm-spec doctor                                                # 配置、模式、资源存在性（L06）、适配器与宿主检查
 lm-spec update template [--flow <name>] [--preview]           # 流程 YAML → 团队配置
 lm-spec update config [--flow <name>] [--preview]             # 团队配置 → 项目流程 YAML
-lm-spec user config                                           # 交互保存技能安装位置与 MCP 写入目标到 user.yaml；先问是否沿用当前合并 config，不沿用则继续 init 的技能/MCP 选择并整体替换个人清单；成功后重建缓存
+lm-spec config user                                           # 交互保存技能安装位置与 MCP 写入目标到 user.yaml；先问是否沿用当前合并 config，不沿用则继续 init 的技能/MCP 选择并整体替换个人清单；成功后重建缓存
 lm-spec setup [--preview]                                     # 按 config 同步技能/MCP，自动更新公共 lm-spec 技能；local 写入可自动配置的缺项，已有 MCP 不覆盖；重建缓存并返回状态
 lm-spec credentials login <服务名>                            # 引导获取 PAT → 粘贴（不回显）→ 真实校验 → 写入 ~/.lm-spec/credentials.yaml；全局命令，不依赖项目
 lm-spec credentials list                                      # 只列键名与来源（file/env/missing），绝不回显值
@@ -998,29 +1034,29 @@ lm-spec runtime                                              # 前台常驻运�
 lm-spec runtime stop                                         # 停止本工作区的运行进程；无进程时提示并正常退出
 
 # 需求与流程
-lm-spec start <slug> --title "..." [--flow <name>] [--level full|lightweight] [--date YYYY-MM-DD]
-lm-spec status                                               # 节点状态、依据、下一步动作
-lm-spec next [--limit <n>]                                   # 当前 ready / waiting 节点
-lm-spec confirm <node>[,<node>...] --note "..."              # 合并确认点可一次传多个
-lm-spec reject <node> --reason "..."                         # 回退意图取节点 onReject
-lm-spec check [--report md|json]                             # 门禁报告，error 时退出码非 0
+lm-spec task start <slug> --title "..." [--flow <name>] [--level full|lightweight] [--date YYYY-MM-DD]
+lm-spec task status                                          # 节点状态、依据、下一步动作
+lm-spec task next [--limit <n>]                              # 当前 ready / waiting 节点
+lm-spec task confirm <node>[,<node>...] --note "..."         # 合并确认点可一次传多个
+lm-spec task reject <node> --reason "..."                    # 回退意图取节点 onReject
+lm-spec task check [--report md|json]                        # 门禁报告，error 时退出码非 0
 
 # 任务与执行
 lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh]
 lm-spec task list [--status <state>]
 lm-spec task show <taskId>                                   # 含按节点渲染的任务简报
-lm-spec dispatch <taskId> [--agent copilot|dsh] [--manual]   # --manual 交主会话内联执行
-lm-spec submit <taskId> --status succeeded|blocked|failed --summary "..." [--artifact p]
-lm-spec submit <taskId> --verdict <file>
-lm-spec review <taskId> --pass|--rework --note "..." [--actor main]
-lm-spec rework <taskId> [--result <file>]                     # 续接原会话，否则 blocked
-lm-spec resume <taskId> --note "..."                          # blocked 补齐条件后回到 running
+lm-spec task dispatch <taskId> [--agent copilot|dsh] [--manual] # --manual 交主会话内联执行
+lm-spec task submit <taskId> --status succeeded|blocked|failed --summary "..." [--artifact p]
+lm-spec task submit <taskId> --verdict <file>
+lm-spec task review <taskId> --pass|--rework --note "..." [--actor main]
+lm-spec task rework <taskId> [--result <file>]                 # 续接原会话，否则 blocked
+lm-spec task resume <taskId> --note "..."                      # blocked 补齐条件后回到 running
 
 # 文档同步
 lm-spec feature preview --module <m> [--feature <f>] --content "..." | --file <f>
 lm-spec feature preview --page <pagePath> --content "..."
 lm-spec feature apply
-lm-spec archive                                              # 输出归档目标路径与计划，不自动移动文件
+lm-spec task archive                                         # 输出归档目标路径与计划，不自动移动文件
 ```
 
 `dispatch` 写出的任务简报除 §8.1 各节外，还会为声明了 `template` 的产出附上渲染后的文档骨架与模板来源，见 §5.5。
@@ -1055,15 +1091,15 @@ lm-spec archive                                              # 输出归档目�
 交付与收尾          pending     依赖 功能说明同步
 
 下一步：
-  lm-spec confirm discovery-approval --note "结论"
-  lm-spec review task-0001 --pass --note "..."
+  lm-spec task confirm discovery-approval --note "结论"
+  lm-spec task review task-0001 --pass --note "..."
 ```
 
 节点行的依据来自当前任务状态或阻塞提示；`next` 与 `status` 共用同一份推导结果，命令串可直接复制执行。
 
 ### 8.3 MCP 接入模式与聚合网关
 
-MCP 有两种接入模式，由合并配置的 `resources.mcpMode` 决定，init 向导与 `user config` 都可选择，默认 `local`：
+MCP 有两种接入模式，由合并配置的 `resources.mcpMode` 决定，init 向导与 `config user` 都可选择，默认 `local`：
 
 | 模式 | 宿主配置 | 工具名 | 凭据 | 可用性判定 |
 |---|---|---|---|---|
@@ -1095,7 +1131,7 @@ code chat --mode agent --reuse-window --add-file <任务规格> --add-file <参�
 ```
 
 - 创建任务时写入 `tasks/<taskId>.md`，派发通过 `--add-file` 引用原任务文件，不覆盖用户编辑。已有旧账本仍支持旧简报路径。
-- 子 Agent 完成后调用 `lm-spec submit` 回写结果，取代原来的 MCP 完成协议。未回写时任务保持「已启动，等待结果」；结果文件存在只辅助判定，不替代审查。
+- 子 Agent 完成后调用 `lm-spec task submit` 回写结果，取代原来的 MCP 完成协议。未回写时任务保持「已启动，等待结果」；结果文件存在只辅助判定，不替代审查。
 - `code chat` 返回成功只说明命令已送达 VS Code 主进程，不能作为任务完成证据；参考实现也没有会话 ID 回传，因此 `start` 不记录可用会话标识，只保留 `kind`。
 - 现有 `code chat --reuse-window` 没有稳定的按 ID 续聊能力，因此 `resume` 一律返回 `blocked` 并提示人工处理，绝不自动新建聊天；能力声明 `resume: false`。后续若实测支持，构造适配器时显式传 `supportsResume: true` 才会放行。
 - Windows 上 `code` 解析到 `.cmd` 垫片，Node 自 CVE-2024-27980 起不允许无 shell 启动 `.cmd`，适配器改为经 `cmd.exe` 手工加引号执行；cmd.exe 会重新解释换行与 `& | < > ^`，这类简报会被明确判为 `failed` 并提示改用 `--add-file` 或把 `LM_SPEC_CODE_CLI` 指向真实 `.exe`。
@@ -1147,7 +1183,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 ## 10. 门禁校验
 
-`lm-spec check` 给出可核查的阻断项与建议项。规则编号为草案命名，实现时固定。
+`lm-spec task check` 给出可核查的阻断项与建议项。规则编号为草案命名，实现时固定。
 
 | 编号 | 级别 | 校验内容 |
 | --- | --- | --- |

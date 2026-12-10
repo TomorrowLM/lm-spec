@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createTuiIO } from '../dist/cli/wizard-tui.js';
+import { createTuiIO } from '../dist/cli/wizard/tui.js';
 
 /**
  * 屏幕仿真：把 TUI 写出的 ANSI 流回放成最终屏幕文本，

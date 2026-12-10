@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { loadCatalog, catalogSkill, mcpGuidance, skillGuidance } from '../dist/resources/catalog.js';
+import { loadCatalog, catalogSkill, mcpGuidance, skillGuidance } from '../dist/resources/catalog/index.js';
 import { readFile } from 'node:fs/promises';
-import { previewSkillInstall } from '../dist/resources/install.js';
+import { previewSkillInstall } from '../dist/resources/skills/install.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 test('内置清单覆盖内置流程声明的全部技能，并记录嵌套技能的精确路径', async () => {

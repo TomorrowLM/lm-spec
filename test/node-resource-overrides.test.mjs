@@ -4,9 +4,9 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { parse } from 'yaml';
-import { loadProject, refreshCache } from '../dist/config/index.js';
-import { collectFlowResources, previewSync } from '../dist/sync/index.js';
-import { previewInit } from '../dist/init/index.js';
+import { loadProject, refreshCache } from '../dist/project/config/index.js';
+import { collectFlowResources, previewSync } from '../dist/project/sync/index.js';
+import { previewInit } from '../dist/project/init/index.js';
 
 test('缺少 prerequisites 的节点不保留资源专属指令，通用指令不变', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-orphan-instructions-'));

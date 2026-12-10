@@ -93,6 +93,12 @@ test('stopRuntime 停止运行中的进程并释放 lock，无进程时返回 fa
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.equal(await runtime.endpointListening(endpoint, 300), false, '停止后端点不再可连');
+    // 端点关闭与清理锁是两个异步步骤；等待锁清理完成，仍在超时后断言失败。
+    for (let attempt = 0; attempt < 60; attempt++) {
+      try { await readFile(join(workspace, '.spec', 'runtime.lock'), 'utf8'); }
+      catch (error) { if (error.code === 'ENOENT') break; throw error; }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     await assert.rejects(() => readFile(join(workspace, '.spec', 'runtime.lock'), 'utf8'), { code: 'ENOENT' });
     await server.close();
     assert.equal(await runtime.stopRuntime(workspace), false);

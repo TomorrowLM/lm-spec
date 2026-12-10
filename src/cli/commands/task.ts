@@ -1,0 +1,510 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../../controller/operations.js';
+import { readLedger } from '../../storage/ledger/index.js';
+import type { FlowNode, Ledger, Verdict } from '../../storage/ledger/types.js';
+import { createAdapter, detectHost } from '../../adapters/index.js';
+import { applyNodeResources, loadFlow, projectPath, readLayered, readYaml, validName, type PlainObject } from '../../project/config/index.js';
+import { hasFlag, flagValue, parseArgs, requireValue, workspaceRoot, type ParsedArgs } from '../args.js';
+import { deriveFlowView, mergePlan } from '../../controller/flow-state.js';
+import { runOperation } from '../../runtime/client.js';
+import { runtimeEndpoint } from '../../runtime/index.js';
+import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../../documents/design/context.js';
+import { nodeOutputPaths, nodeOutputSpecs } from '../../nodes/outputs.js';
+import { BUILTIN_TEMPLATE_NAMES, renderTemplate, resolveTemplate } from '../../documents/templates/index.js';
+import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../../project/init/index.js';
+import { syncBidirectional } from '../../project/sync/bidirectional.js';
+import { applyFeature, previewFeature, type FeaturePreview } from '../../documents/features/index.js';
+import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../../resources/skills/index.js';
+import { probeResources } from '../../resources/probe.js';
+import { type ResourceProbe } from '../../resources/types.js';
+import { previewSkillInstall, applySkillInstall, type SkillInstallApplyResult, type SkillInstallPreview, type SkillInstallTarget } from '../../resources/skills/install.js';
+import { loadCatalog } from '../../resources/catalog/index.js';
+import { loadAgents, type AgentDefinition } from '../../resources/agents/index.js';
+import { previewMcpConfig, expandMcpConfigTargets, applyMcpConfig, type McpAgent, type McpConfigPreview, type McpConfigApplyResult, type McpScope } from '../../mcp/config/index.js';
+import { previewResourceConfig, applyResourceConfig, previewUserResources, applyUserResources, type ResourceConfigPreview } from '../../project/config/user-resources.js';
+import { refreshCache, CONFIG_CACHE_PATH, FLOW_CACHE_DIR } from '../../project/config/cache.js';
+import { afterGitNexusInit, parseGitNexusChoice } from '../wizard/gitnexus.js';
+import { initWizard } from '../wizard/init.js';
+import { WizardCancel, runSteps, type WizardIO, type WizardStep } from '../wizard/engine.js';
+import { createTextIO } from '../wizard/text.js';
+import { createTuiIO } from '../wizard/tui.js';
+import { applyClean, previewClean, type CleanPreview } from '../../project/clean/index.js';
+import { decideApproval } from '../../nodes/approval.js';
+import { advanceDocumentNodes } from '../../nodes/document.js';
+import { selectDispatchAgent, startAgentTask } from '../../nodes/agent.js';
+import { checkDeclaredOutputs } from '../../nodes/check.js';
+import { resolveReworkContext, resumeOriginalSession } from '../../tasks/rework.js';
+import { createTask, prepareTaskNode } from '../../tasks/create.js';
+
+import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from '../shared.js';
+import { mcpDeclarations } from '../../mcp/config/declarations.js';
+export async function commandStart(root: string, parsed: ParsedArgs): Promise<void> {
+  const slug = parsed.positional[0];
+  if (!slug) throw new Error('start 需要 <slug>');
+  validName(slug, '需求标识');
+  const base = await loadProjectContext(root);
+  const flow = flagValue(parsed.flags, 'flow') ?? base.config.flows.default;
+  const context = await createDesignContext(root, slug, flow, flagValue(parsed.flags, 'date'));
+  const nodes: FlowNode[] = context.flow.nodes.map(node => ({ id: node.id, type: node.type, dependsOn: node.dependsOn ?? [] }));
+  const relative = await ledgerPath(context);
+  const title = flagValue(parsed.flags, 'title') ?? slug;
+  const requested = flagValue(parsed.flags, 'level');
+  if (requested && !['full', 'lightweight'].includes(requested)) throw new Error('level 只能是 full 或 lightweight');
+  const judged = classifyChange(context.flow, `${title} ${flagValue(parsed.flags, 'note') ?? ''}`);
+  const level = requested ?? judged.level;
+  const levelSource = requested ? '命令行显式指定' : judged.source;
+  await mkdir(context.designDir, { recursive: true });
+  for (const dir of [context.config.output.design.tasksDir ?? 'tasks', 'results', 'reworks', 'evidence', 'assets']) await mkdir(await projectPath(root, path.posix.join(context.designRef, dir)), { recursive: true });
+  // 旧流程可能仍声明 spec 路径；只为这些流程创建旧目录，保留已定制流程兼容。
+  const flowText = JSON.stringify(context.flow);
+  if (flowText.includes('{specDir}') || flowText.includes('{designDir}/spec/') || flowText.includes('{changeDir}/spec/')) await mkdir(await projectPath(root, path.posix.join(context.designRef, context.config.output.design.specDir ?? 'spec')), { recursive: true });
+  const plan = mergePlan(context.flow, level);
+  const ledger = await runOperation(root, relative, { type: 'initialize', designId: context.designId, flow: context.flowName, nodes, level, title, ...plan });
+  const entryRelative = path.posix.join(context.designRef, context.config.output.design.entry ?? 'index.md');
+  const entryAbsolute = await projectPath(root, entryRelative);
+  await mkdir(path.dirname(entryAbsolute), { recursive: true });
+  // 入口文件只记本次需求的定位信息；文档骨架随节点产出，见 dispatch 简报。
+  await writeFile(entryAbsolute, `# ${title}\n\n- 流程：${context.flowName}\n- 需求级别：${level}（${levelSource}${judged.matched.length ? `；命中 ${judged.matched.join('、')}` : ''}）\n`, { encoding: 'utf8', flag: 'wx' });
+  const view = deriveFlowView(ledger, context.flow);
+  output({ message: `需求已创建：${context.designId}`, ledgerPath: relative, entryFile: entryRelative, level, levelSource, matched: judged.matched, mergedApprovals: plan.mergedApprovals, flowStatus: view.flowStatus, next: view.nextActions });
+}
+
+/** CJK 名称按字符数 padEnd 会错位，按东亚宽度补齐空格。 */
+export function padDisplay(value: string, width: number): string {
+  let columns = 0;
+  for (const char of value) columns += /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(char) ? 2 : 1;
+  return value + ' '.repeat(Math.max(1, width - columns));
+}
+
+export async function renderStatus(root: string, context: DesignContext): Promise<void> {
+  const { ledger } = await currentLedger(root, context);
+  const view = deriveFlowView(ledger, context.flow);
+  const lines = [
+    `需求：${context.designId}    流程：${context.flowName}    级别：${ledger.level ?? 'full'}    流程状态：${view.flowStatus}`,
+    '',
+    ...view.nodes.map(node => {
+      const suffix = node.tasks.length ? `任务 ${node.tasks.length}（${node.tasks.map(task => task.status).join('/')}）` : (node.hint || '');
+      return `${padDisplay(node.name, 24)}${padDisplay(node.status, 12)}${suffix}`;
+    }),
+    ...ledger.tasks.filter(task => task.status === 'running' && currentRun(task)?.status === 'starting').map(task => `任务 ${task.id} 启动结果未确认（${currentRun(task)?.id}）；请检查宿主，勿重复派发。`),
+    '',
+    '下一步：',
+    ...(view.nextActions.length ? view.nextActions.map(action => `  ${action}`) : ['  无待办；可 lm-spec task check']),
+  ];
+  output(lines.join('\n'));
+}
+
+export async function commandNext(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'next', 0);
+  const { ledger } = await currentLedger(root, context);
+  const limit = Number(flagValue(parsed.flags, 'limit') ?? 3);
+  const view = deriveFlowView(ledger, context.flow);
+  const actionable = view.nodes.filter(node => ['ready', 'waiting'].includes(node.status)).slice(0, Number.isFinite(limit) ? limit : 3);
+  output({ flowStatus: view.flowStatus, nodes: actionable, nextActions: view.nextActions });
+}
+
+export async function commandApproval(root: string, parsed: ParsedArgs, approved: boolean): Promise<void> {
+  const command = approved ? 'confirm' : 'reject';
+  const target = requirePosition(parsed, 0, command, approved ? '<node> 与 --design <slug>' : '<node> --reason "..." --design <slug>');
+  const context = await resolveDesign(root, { ...parsed, positional: [] }, command);
+  const relative = await ledgerPath(context);
+  await syncNodeStatuses(root, context, relative);
+  const note = approved ? requireValue(parsed.flags, 'note', 'confirm') : requireValue(parsed.flags, 'reason', 'reject');
+  const wanted = target.split(',').map(item => item.trim()).filter(Boolean);
+  output(await decideApproval(root, context, relative, wanted, approved, note, flagValue(parsed.flags, 'actor')));
+}
+
+export async function commandTaskAdd(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'task add');
+  const nodeId = requirePosition(parsed, 0, 'task add', '<node> --title "..." --design <slug>');
+  const prepared = await prepareTaskNode(root, context, nodeId);
+  const title = requireValue(parsed.flags, 'title', 'task add');
+  const dependsOn = (flagValue(parsed.flags, 'depends-on') ?? '').split(',').map(item => item.trim()).filter(Boolean);
+  const resources = (flagValue(parsed.flags, 'resource') ?? '').split(',').map(item => item.trim()).filter(Boolean);
+  const writeScope = (flagValue(parsed.flags, 'write-scope') ?? '').split(',').map(item => item.trim()).filter(Boolean);
+  output(await createTask(root, context, prepared, { nodeId, title, id: flagValue(parsed.flags, 'id'), dependsOn, resources, writeScope,
+    agent: flagValue(parsed.flags, 'agent') ?? 'auto', manual: hasFlag(parsed.flags, 'manual'), parallel: hasFlag(parsed.flags, 'parallel') }));
+}
+
+export async function commandTaskList(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'task list');
+  const { ledger } = await currentLedger(root, context);
+  const status = flagValue(parsed.flags, 'status');
+  const tasks = ledger.tasks.filter(task => !status || task.status === status);
+  output(tasks.map(task => ({ id: task.id, node: task.nodeId, title: task.title, status: task.status, runId: currentRun(task)?.id ?? null, reworkCount: taskReworkCount(task), resultFile: task.resultFile, session: taskSession(task) ?? null, diagnostic: task.diagnostic ?? null })));
+}
+
+export async function commandTaskShow(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'task show');
+  const taskId = requirePosition(parsed, 0, 'task show', '<taskId>');
+  const { ledger } = await currentLedger(root, context);
+  const task = ledger.tasks.find(item => item.id === taskId);
+  if (!task) throw new Error(`任务不存在：${taskId}`);
+  const content = task.task ? await readFile(await projectPath(root, task.task), 'utf8') : await taskBrief(context, context.flow.nodes.find(node => node.id === task.nodeId)!, task as unknown as PlainObject, ledger.title);
+  output({ task, brief: content });
+}
+
+/** 适配器参数取项目配置 agents 段：dsh 的 profile/permissionMode、copilot 的 command。 */
+export function adapterOptions(context: DesignContext, kind: string): PlainObject {
+  const agents = (context.config.agents ?? {}) as PlainObject;
+  if (kind === 'dsh') {
+    const dsh = (agents.dsh ?? {}) as PlainObject;
+    return { profile: typeof dsh.profile === 'string' ? dsh.profile : undefined, permissionMode: typeof dsh.permissionMode === 'string' ? dsh.permissionMode : undefined };
+  }
+  const copilot = (agents.copilot ?? {}) as PlainObject;
+  return { command: typeof copilot.command === 'string' ? copilot.command : undefined };
+}
+
+export async function commandDispatch(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'dispatch');
+  const taskId = requirePosition(parsed, 0, 'dispatch', '<taskId>');
+  const relative = await ledgerPath(context);
+  await syncNodeStatuses(root, context, relative);
+  const ledger = await runOperation(root, relative, { type: 'dispatchIntent', taskId });
+  const task = ledger.tasks.find(item => item.id === taskId)!;
+  const runId = currentRun(task)?.id;
+  const node = context.flow.nodes.find(item => item.id === task.nodeId)!;
+  // 执行者优先级：--agent 显式 > 当前宿主（在 DSH 里用 DSH 子代理，在 VS Code/Copilot 里用 Copilot）> 任务登记值。
+  const kind = selectDispatchAgent(task, flagValue(parsed.flags, 'agent'), detectHost().host);
+  const briefRelative = task.task ?? path.posix.join(context.designRef, 'briefs', `${taskId}.md`);
+  const briefAbsolute = await projectPath(root, briefRelative);
+  await mkdir(path.dirname(briefAbsolute), { recursive: true });
+  if (!task.task) await writeFile(briefAbsolute, await taskBrief(context, node, task as unknown as PlainObject, ledger.title), 'utf8');
+  const files = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
+  const prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。完成后必须在工作区 ${root} 内执行 lm-spec task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
+  if (hasFlag(parsed.flags, 'manual')) {
+    await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
+    output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
+    return;
+  }
+  if (!kind) { const reason = '无法确认当前 Agent，请使用 --agent 指定 copilot 或 dsh'; await runOperation(root, relative, { type: 'block', taskId, reason }); throw new Error(reason); }
+  const launch = await startAgentTask({ root, ledgerPath: relative, taskId, runId, kind,
+    options: () => adapterOptions(context, kind),
+    request: { workspaceRoot: root, prompt, files, sessionId: taskSession(task)?.sessionId } });
+  if (launch.status === 'blocked') {
+    output({ message: `任务未启动：${taskId}`, reason: launch.reason, briefFile: briefRelative,
+      ...(launch.startError ? { note: '任务已记为 blocked；确认宿主可用后 lm-spec task resume 继续，或重新派发。' } : {}) });
+    process.exitCode = 1;
+    return;
+  }
+  output({ message: `已派发：${taskId}`, runId, executor: kind, briefFile: briefRelative, sessionRef: launch.sessionRef, note: '启动成功不等于任务完成；等待子 Agent 回写 submit，主 Agent 再用 review 判定 reviewed。' });
+}
+
+export async function commandSubmit(root: string, parsed: ParsedArgs): Promise<void> {
+  const taskId = requirePosition(parsed, 0, 'submit', '<taskId>');
+  const context = await resolveDesign(root, parsed, 'submit');
+  const relative = await ledgerPath(context);
+  const ledger = await readLedger(await projectPath(root, relative));
+  const task = ledger.tasks.find(item => item.id === taskId);
+  if (!task) throw new Error(`任务不存在：${taskId}`);
+  const runId = flagValue(parsed.flags, 'run-id');
+  if (task.attempt === undefined && !runId) throw new Error('submit 需要 --run-id <本次运行 ID>；请从派发结果取得');
+  let verdict: Verdict;
+  if (flagValue(parsed.flags, 'verdict')) {
+    const file = flagValue(parsed.flags, 'verdict')!;
+    const raw = await readJsonFile(root, file, '结论文件');
+    verdict = { status: raw.status, summary: raw.summary ?? '', reason: raw.reason ?? '', artifacts: raw.artifacts };
+  } else {
+    verdict = {
+      status: requireValue(parsed.flags, 'status', 'submit') as Verdict['status'],
+      summary: flagValue(parsed.flags, 'summary') ?? '',
+      reason: flagValue(parsed.flags, 'reason') ?? '',
+      artifacts: (flagValue(parsed.flags, 'artifact') ?? '').split(',').map(item => item.trim()).filter(Boolean),
+    };
+  }
+  const node = context.flow.nodes.find(item => item.id === task.nodeId)!;
+  const declaredOutputs = verdict.status === 'succeeded'
+    ? nodeOutputPaths(context, node, { nodeId: node.id, taskId: task.id, attempt: String(taskAttempt(task)), nodeEvidence: evidencePath(context, node.id) }).filter(item => !/\{|\}/.test(item))
+    : [];
+  const updated = await runOperation(root, relative, { type: 'submit', taskId, runId, attempt: task.attempt, verdict, expectedOutputs: declaredOutputs });
+  const current = updated.tasks.find(item => item.id === taskId)!;
+  output({ message: `回写结果：${current.status}`, taskId, runId, diagnostic: current.diagnostic ?? null, nextHint: current.status === 'completed' ? `等待主 Agent 执行 lm-spec task review ${taskId} --pass|--rework` : current.diagnostic });
+  if (current.status === 'blocked') process.exitCode = 1;
+}
+
+export async function commandReview(root: string, parsed: ParsedArgs): Promise<void> {
+  const taskId = requirePosition(parsed, 0, 'review', '<taskId> --pass|--rework --note "..."');
+  const context = await resolveDesign(root, parsed, 'review');
+  const passed = hasFlag(parsed.flags, 'pass');
+  if (!passed && !hasFlag(parsed.flags, 'rework')) throw new Error('review 需要 --pass 或 --rework');
+  const relative = await ledgerPath(context);
+  const ledger = await readLedger(await projectPath(root, relative));
+  const task = ledger.tasks.find(item => item.id === taskId);
+  if (!task) throw new Error(`任务不存在：${taskId}`);
+  const note = requireValue(parsed.flags, 'note', 'review');
+  const attempt = taskReworkCount(task) + 1;
+  let reworkContent: string | undefined;
+  if (!passed) {
+    const template = await resolveTemplate(root, context.templatesDir, 'rework');
+    if (template) {
+      reworkContent = renderTemplate(template.content, {
+        taskId, taskTitle: String(task.title ?? ''), resultFile: String(task.resultFile ?? ''),
+        attempt: String(attempt), reviewNote: note,
+        nextResultFile: task.execution ? task.resultFile : taskResultPath(context, taskId, taskAttempt(task) + 1),
+      }).text;
+    }
+  }
+  const configuredRework = task.execution ? reworkPath(context, taskId, taskReworkCount(task) + 2) : reworkPath(context, taskId, attempt);
+  const updated = await runOperation(root, relative, { type: 'review', taskId, passed, actor: flagValue(parsed.flags, 'actor') ?? 'main', note, reworkFile: passed ? undefined : configuredRework, reworkContent });
+  const current = updated.tasks.find(item => item.id === taskId)!;
+  if (passed) { output({ message: `审查通过：${taskId}`, status: current.status, next: deriveFlowView(updated, context.flow).nextActions }); return; }
+  const reworkFile = current.reworks?.find(item => item.id === current.currentRework)?.task ?? current.iterations?.at(-1)?.reworkFile;
+  output({ message: `已生成返工要求：${taskId}`, reworkFile, status: current.status, nextHint: `确认能续接原会话后执行 lm-spec task rework ${taskId}` });
+}
+
+export async function commandRework(root: string, parsed: ParsedArgs): Promise<void> {
+  const taskId = requirePosition(parsed, 0, 'rework', '<taskId> --design <slug>');
+  const context = await resolveDesign(root, parsed, 'rework');
+  const relative = await ledgerPath(context);
+  const ledger = await readLedger(await projectPath(root, relative));
+  const task = ledger.tasks.find(item => item.id === taskId);
+  if (!task) throw new Error(`任务不存在：${taskId}`);
+  if (task.status !== 'rework_requested') throw new Error(`任务 ${taskId} 当前为 ${task.status}，没有待执行的返工`);
+  const { session, kind, reworkFile, maxAttempts } = resolveReworkContext(context, task);
+  if (kind === 'manual') {
+    const manualResult = flagValue(parsed.flags, 'result') ?? (task.execution ? task.resultFile : taskResultPath(context, taskId, taskAttempt(task) + 1));
+    const updated = await runOperation(root, relative, { type: 'rework', taskId, maxAttempts, resumeConfirmed: true, resultFile: manualResult });
+    const current = updated.tasks.find(item => item.id === taskId)!;
+    if (current.status === 'blocked') { output({ message: `返工已暂停：${taskId}`, reason: current.diagnostic }); process.exitCode = 1; return; }
+    const runId = currentRun(current)?.id;
+    await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: taskSession(current)! });
+    output({ message: `返工已交主会话执行：${taskId}`, runId, resultFile: current.resultFile, reworkFile, note: `按返工要求修订后使用 --run-id ${runId ?? '<运行ID>'} 重新 submit。` });
+    return;
+  }
+  if (!session) {
+    await runOperation(root, relative, { type: 'block', taskId, reason: '原任务没有会话记录，无法确认应续接哪个会话' });
+    output({ message: `返工已暂停：${taskId}`, reason: '原任务没有会话记录，无法确认应续接哪个会话', note: 'CLI 不会自动新建会话替代原任务。' });
+    process.exitCode = 1;
+    return;
+  }
+  if (!['copilot-chat', 'dsh-headless'].includes(session.kind) || !session.sessionId?.trim()) {
+    const reason = `原任务会话 ${session.kind || '未知'} 没有可核验的会话 ID，无法确认续接目标`;
+    await runOperation(root, relative, { type: 'block', taskId, reason });
+    output({ message: `返工已暂停：${taskId}`, reason, options: ['回到原宿主会话人工处理返工'], note: 'CLI 不会自动新建会话替代原任务。' });
+    process.exitCode = 1;
+    return;
+  }
+  let adapter: ReturnType<typeof createAdapter>;
+  try { adapter = createAdapter(kind, adapterOptions(context, kind)); } catch (error: any) { await runOperation(root, relative, { type: 'block', taskId, reason: `适配器不可用：${error.message}` }); throw error; }
+  if (!adapter.supports('resume')) {
+    await runOperation(root, relative, { type: 'block', taskId, reason: `${kind} 不支持续接原会话，需人工决定` });
+    output({ message: `返工已暂停：${taskId}`, reason: `${kind} 当前无法确认续接原会话`, options: ['人工在原会话中处理返工'], note: 'CLI 不会自动新建会话替代原任务。' });
+    process.exitCode = 1;
+    return;
+  }
+  const prompt = `请继续 lm-spec 任务 ${taskId}，返工要求见 ${path.resolve(root, reworkFile)}，修复后更新结果文件并执行 lm-spec task submit。`;
+  const resume = await resumeOriginalSession(adapter, root, prompt, session);
+  if (!resume.confirmed) {
+    const reason = resume.reason;
+    await runOperation(root, relative, { type: 'block', taskId, reason });
+    output({ message: `返工未启动：${taskId}`, reason, note: '未生成新的运行记录，CLI 不会自动新建会话替代原任务。' });
+    process.exitCode = 1;
+    return;
+  }
+  const resultFile = flagValue(parsed.flags, 'result') ?? (task.execution ? task.resultFile : taskResultPath(context, taskId, taskAttempt(task) + 1));
+  const updated = await runOperation(root, relative, { type: 'rework', taskId, maxAttempts, resumeConfirmed: true, resultFile });
+  const current = updated.tasks.find(item => item.id === taskId)!;
+  await runOperation(root, relative, { type: 'markRunning', taskId, sessionRef: taskSession(current)! });
+  output({ message: `返工已续接：${taskId}`, runId: currentRun(current)?.id, resultFile: current.resultFile, reworkFile });
+}
+
+/** 阻塞任务在补齐条件后回到 running；不重发已执行过、可能带副作用的任务。 */
+export async function commandResume(root: string, parsed: ParsedArgs): Promise<void> {
+  const taskId = requirePosition(parsed, 0, 'resume', '<taskId> --note "补齐了什么"');
+  const context = await resolveDesign(root, parsed, 'resume');
+  const relative = await ledgerPath(context);
+  const ledger = await readLedger(await projectPath(root, relative));
+  const task = ledger.tasks.find(item => item.id === taskId);
+  if (!task) throw new Error(`任务不存在：${taskId}`);
+  if (task.status !== 'blocked') throw new Error(`任务 ${taskId} 当前为 ${task.status}，只有 blocked 任务可以恢复`);
+  const note = requireValue(parsed.flags, 'note', 'resume');
+  const session = taskSession(task);
+  if (!session) throw new Error(`任务 ${taskId} 没有会话记录，无法确认原执行者；请改用 lm-spec task review ${taskId} --rework 或重新建任务`);
+  const updated = await runOperation(root, relative, { type: 'markRunning', taskId, sessionRef: session });
+  const current = updated.tasks.find(item => item.id === taskId)!;
+  output({ message: `已恢复执行：${taskId}`, runId: currentRun(current)?.id, status: current.status, resultFile: current.resultFile, previousDiagnostic: task.diagnostic ?? null, resumeNote: note, nextHint: '阻塞原因消除后按原 resultFile 执行 submit；不要改写历史迭代文件。' });
+}
+
+export async function commandFeature(root: string, parsed: ParsedArgs): Promise<void> {
+  const action = parsed.positional[0];
+  if (!['preview', 'apply'].includes(action)) throw new Error('feature 需要 preview 或 apply');
+  const input = {
+    pagePath: flagValue(parsed.flags, 'page'),
+    module: flagValue(parsed.flags, 'module'),
+    feature: flagValue(parsed.flags, 'feature'),
+    content: flagValue(parsed.flags, 'file') ? await readFile(await projectPath(root, flagValue(parsed.flags, 'file')!), 'utf8') : flagValue(parsed.flags, 'content'),
+  };
+  const stateFile = path.join(root, '.spec', 'feature-preview.json');
+  if (action === 'preview') {
+    const preview = await previewFeature(root, input as Record<string, string>);
+    await writeFile(stateFile, JSON.stringify(preview, null, 2), 'utf8');
+    output({ message: '功能说明变更预览；确认后执行 lm-spec feature apply', ...preview });
+    return;
+  }
+  const preview = JSON.parse(await readFile(stateFile, 'utf8')) as FeaturePreview;
+  const applied = await applyFeature(root, preview, true);
+  // 功能说明已落库：把当前需求的 doc 节点推进为 reviewed，否则流程无法走到交付。
+  const advanced: string[] = [];
+  let advanceNote: string | undefined;
+  try {
+    const context = await resolveDesign(root, parsed, 'feature apply');
+    await advanceDocumentNodes(root, context, applied.target, advanced);
+    if (!advanced.length) advanceNote = '当前需求没有待落库的 doc 节点，功能说明已写入但流程状态未变化';
+  } catch (error) {
+    // 没有需求上下文时只写功能说明；其余失败要提示，避免流程静默卡住。
+    advanceNote = `功能说明已写入，但未能推进流程节点：${error instanceof Error ? error.message : String(error)}`;
+  }
+  output({ ...applied, ...(advanced.length ? { advancedNodes: advanced } : {}), ...(advanceNote ? { note: advanceNote } : {}) });
+}
+
+export async function commandCheck(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'check', 0);
+  const relative = await ledgerPath(context);
+  let ledger: Ledger;
+  const findings: { level: 'error' | 'warn'; code: string; message: string }[] = [];
+  try { ledger = await syncNodeStatuses(root, context, relative); }
+  catch (error: any) { output({ passed: false, findings: [{ level: 'error', code: 'L01', message: error.message }] }); process.exitCode = 1; return; }
+  const absoluteLedger = await projectPath(root, relative);
+  try { await readLedger(absoluteLedger); } catch (error: any) { findings.push({ level: 'error', code: 'L01', message: error.message }); ledger = { ...ledger, tasks: [], nodes: [] }; }
+
+  const view = deriveFlowView(ledger, context.flow);
+  if (!ledger.tasks.length && !view.nodes.some(node => ['confirmed', 'waiting'].includes(node.status))) findings.push({ level: 'error', code: 'L02', message: '账本中没有任何任务记录，流程尚未执行' });
+  for (const node of view.nodes) {
+    if (node.status === 'running') findings.push({ level: 'error', code: 'L02', message: `节点 ${node.name} 仍有 running 任务未回写结论；中断后需先核对结果文件与宿主会话，不自动重发` });
+    else if (['blocked', 'failed'].includes(node.status)) findings.push({ level: 'error', code: 'L02', message: `节点 ${node.name} 处于 ${node.status}${node.tasks.find(task => task.diagnostic)?.diagnostic ? `：${node.tasks.find(task => task.diagnostic)!.diagnostic}` : ''}` });
+    else if (node.type === 'approval' && ['pending', 'ready', 'rejected'].includes(node.status)) findings.push({ level: 'error', code: 'L02', message: `确认节点 ${node.name} 尚未确认（${node.status}）` });
+    else if (node.type !== 'approval' && ['pending', 'ready'].includes(node.status)) findings.push({ level: 'error', code: 'L02', message: `节点 ${node.name} 尚无结果（${node.status}）` });
+  }
+
+  for (const task of ledger.tasks) {
+    if (!['completed', 'reviewed'].includes(task.status)) continue;
+    const absolute = await projectPath(root, task.resultFile);
+    let text = '';
+    try { text = await readFile(absolute, 'utf8'); } catch { findings.push({ level: 'error', code: 'L03', message: `任务 ${task.id} 的结果文件缺失：${task.resultFile}` }); continue; }
+    if (!text.trim()) findings.push({ level: 'error', code: 'L03', message: `任务 ${task.id} 的结果文件为空：${task.resultFile}` });
+    if (!task.verdict || !['succeeded', 'blocked', 'failed'].includes(task.verdict.status)) findings.push({ level: 'error', code: 'L10', message: `任务 ${task.id} 缺少有效结构化结论` });
+    for (const dependency of task.dependsOn) {
+      const prior = ledger.tasks.find(item => item.id === dependency);
+      if (!prior) findings.push({ level: 'error', code: 'L04', message: `任务 ${task.id} 依赖 ${dependency} 不存在` });
+      else if (prior.status !== 'reviewed') findings.push({ level: 'error', code: 'L04', message: `任务 ${task.id} 的前置 ${dependency} 为 ${prior.status}，尚未 reviewed` });
+    }
+    for (const artifact of task.verdict?.artifacts ?? []) {
+      try { await projectPath(root, artifact); await readFile(await projectPath(root, artifact), 'utf8'); }
+      catch { findings.push({ level: 'warn', code: 'L10', message: `任务 ${task.id} 结论声明的产出无法读取：${artifact}` }); }
+    }
+  }
+
+  for (const node of view.nodes.filter(item => item.type === 'approval')) {
+    if (node.status === 'waiting') findings.push({ level: 'error', code: 'L05', message: `确认节点 ${node.name} 尚未有结论` });
+    if (['ready', 'running', 'pending'].includes(node.status) && ledger.tasks.some(task => task.nodeId === node.dependsOn[0] && task.status === 'reviewed')) findings.push({ level: 'warn', code: 'L05', message: `确认节点 ${node.name} 需要人工确认` });
+    if (['confirmed', 'rejected'].includes(node.status)) {
+      const recorded = ledger.nodes.find(item => item.id === node.id);
+      if (!recorded?.decisionNote) findings.push({ level: 'warn', code: 'L05', message: `确认节点 ${node.name} 已判为 ${node.status}，但账本没有留确认理由，无法回溯依据` });
+      else if (!recorded.decidedBy) findings.push({ level: 'warn', code: 'L05', message: `确认节点 ${node.name} 有确认理由但未记录确认人，无法回溯是谁放行` });
+    }
+  }
+
+  await checkDeclaredOutputs(root, context, ledger, findings);
+
+  for (const node of context.flow.nodes) {
+    for (const mcp of mcpDeclarations(node)) {
+      if (mcp.required && ledger.tasks.some(task => task.nodeId === node.id && task.status === 'blocked' && task.diagnostic?.includes('MCP'))) findings.push({ level: 'warn', code: 'L06', message: `节点 ${node.id} 的必需 MCP ${mcp.server} 在执行中缺失` });
+    }
+    // sources 声明了必填记录字段时，逐条核对已完成任务的结果文件是否出现这些字段名。
+    const requiredSources = (node.sources ?? []).filter((source: PlainObject) => source.required && Array.isArray(source.record) && source.record.length);
+    if (requiredSources.length) {
+      const finished = ledger.tasks.filter(task => task.nodeId === node.id && ['completed', 'reviewed'].includes(task.status));
+      for (const task of finished) {
+        let text: string;
+        try { text = await readFile(await projectPath(root, task.resultFile), 'utf8'); }
+        catch { continue; } // 结果文件缺失由 L03 报告，这里不重复。
+        for (const source of requiredSources) {
+          const missing = source.record.filter((field: string) => !text.includes(String(field)));
+          if (missing.length) findings.push({ level: 'warn', code: 'L12', message: `任务 ${task.id} 的 ${source.kind} 来源缺少记录字段：${missing.join('、')}` });
+        }
+      }
+    }
+    if (node.batches?.length && ledger.tasks.filter(task => task.nodeId === node.id && task.status === 'running').length > 1) findings.push({ level: 'warn', code: 'L11', message: `节点 ${node.id} 存在多个 running 任务，请核对是否在已确认的并行批次内` });
+    if (node.mergeChecks?.length && ledger.tasks.some(task => task.nodeId === node.id && task.status === 'reviewed')) findings.push({ level: 'warn', code: 'L13', message: `节点 ${node.id} 声明了合流检查项，请确认每个批次结束后均有记录` });
+  }
+
+  const passed = !findings.some(finding => finding.level === 'error');
+  if (hasFlag(parsed.flags, 'report') && flagValue(parsed.flags, 'report') === 'md') {
+    output([`# lm-spec task check：${context.designId}`, '', `- 结论：${passed ? '通过' : '不通过'}`, `- 流程状态：${view.flowStatus}`, '', ...findings.map(finding => `- [${finding.level}] ${finding.code} ${finding.message}`)].join('\n'));
+  } else {
+    output({ designId: context.designId, flowStatus: view.flowStatus, passed, findings });
+  }
+  if (!passed) process.exitCode = 1;
+}
+
+/**
+ * 清除 lm-spec init 生成的文件和内容：项目 .spec、AGENTS.md 标记段、项目外公共技能。
+ * 默认只预览，加 --yes 才执行；删 .spec 时若含 .gitnexus 索引一并注销 GitNexus 注册表。
+ */
+/** 预览展示用：去掉 baseline/content，避免把整篇 AGENTS.md 原文打印到终端。 */
+export function describeCleanPreview(preview: CleanPreview): Omit<CleanPreview, 'agentsMd'> & { agentsMd: { path: string; action: string; note: string } } {
+  const { agentsMd, ...rest } = preview;
+  return { ...rest, agentsMd: { path: agentsMd.path, action: agentsMd.action, note: agentsMd.note } };
+}
+
+export async function commandClean(root: string, parsed: ParsedArgs): Promise<void> {
+  const preview: CleanPreview = await previewClean(root, { keepShared: hasFlag(parsed.flags, 'keep-shared') });
+  if (preview.empty) { output({ message: '没有可清除内容', plan: describeCleanPreview(preview) }); return; }
+  if (hasFlag(parsed.flags, 'preview')) { output({ message: '以下为拟清除内容，去掉 --preview 即执行删除。公共技能位于用户目录，删除会影响本机所有 lm-spec 项目。', plan: describeCleanPreview(preview) }); return; }
+  const result = await applyClean(root, preview);
+  output({ message: '清理完成', ...result });
+}
+
+/**
+ * 归档：计算归档目标路径并展示计划，首版不自动移动文件。
+ */
+export async function commandArchive(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'archive', 0);
+  const archive = context.config.output.archive;
+  if (!archive?.enabled) { output({ message: '归档未启用', hint: '在 .spec/config.yaml 设置 output.archive.enabled: true 后重试' }); return; }
+  const { ledger } = await currentLedger(root, context);
+  const view = deriveFlowView(ledger, context.flow);
+  if (view.flowStatus !== 'completed') { output({ message: '流程未完成，不能归档', flowStatus: view.flowStatus, pending: view.nodes.filter(node => !['reviewed', 'confirmed'].includes(node.status)).map(node => node.name) }); process.exitCode = 1; return; }
+  const variables = { ...nodeVariables(context), date: new Date().toISOString().slice(0, 10), slug: context.designId, designsDir: context.designsDir };
+  const target = expandPlaceholders(archive.dir ?? '{designsDir}/archive/{date}-{slug}', variables, 'output.archive.dir');
+  output({ message: '归档目标已计算', target, note: '首版仅计算目标路径并展示计划，不自动移动文件；确认后再执行移动，避免误删需求过程记录。' });
+}
+
+/**
+ * 查看模板：列出可用模板及其来源，或输出指定模板骨架。
+ * 证据与功能说明这两类文档不由 dispatch 生成骨架，用这条命令按需取得。
+ */
+export async function commandTemplate(root: string, parsed: ParsedArgs): Promise<void> {
+  const base = await loadProjectContext(root);
+  const name = parsed.positional[0];
+  if (!name) {
+    const items = [];
+    for (const item of BUILTIN_TEMPLATE_NAMES) {
+      const resolved = await resolveTemplate(root, base.templatesDir, item);
+      items.push({ name: item, source: resolved?.source ?? '缺失' });
+    }
+    output({ templatesDir: base.templatesDir, templates: items, note: `在 ${base.templatesDir}/<名称>.md 放同名文件即可覆盖内置模板` });
+    return;
+  }
+  const resolved = await resolveTemplate(root, base.templatesDir, name);
+  if (!resolved) throw new Error(`模板 ${name} 不存在；可用模板：${BUILTIN_TEMPLATE_NAMES.join('、')}`);
+  const provided: PlainObject = {};
+  for (const pair of flagValue(parsed.flags, 'var')?.split(',') ?? []) {
+    const index = pair.indexOf('=');
+    if (index > 0) provided[pair.slice(0, index).trim()] = pair.slice(index + 1).trim();
+  }
+  const rendered = renderTemplate(resolved.content, { ...base.variables, templatesDir: base.templatesDir, date: today(), ...provided });
+  // 取骨架时直接输出 Markdown，便于重定向到目标文件；元信息走 stderr。
+  if (hasFlag(parsed.flags, 'json')) output({ name, source: resolved.source, unresolved: rendered.unresolved, content: rendered.text });
+  else {
+    process.stderr.write(`模板 ${name} 来源：${resolved.source}${rendered.unresolved.length ? `；未替换占位符 ${rendered.unresolved.join('、')}` : ''}\n`);
+    process.stdout.write(rendered.text);
+  }
+}
+
+/**
+ * 交互式保存技能与 MCP 的写入位置，或沿用已有配置。
+ * 只改 .spec/user.yaml，不安装技能、不写宿主配置；后续命令读取这些默认值执行。
+ */

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { loadAgents, agentDefinition, expandProbeGlob } from '../dist/resources/agents.js';
-import { vscodeProfiles } from '../dist/resources/agents.js';
-import { mcpConfigCandidates, probeResources } from '../dist/resources/index.js';
-import { mcpConfigTarget } from '../dist/resources/mcp-config.js';
+import { loadAgents, agentDefinition, expandProbeGlob } from '../dist/resources/agents/index.js';
+import { vscodeProfiles } from '../dist/resources/agents/index.js';
+import { mcpConfigCandidates } from '../dist/mcp/config/probe.js';
+import { probeResources } from '../dist/resources/probe.js';
+import { mcpConfigTarget } from '../dist/mcp/config/index.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 const ENV_KEYS = ['HOME', 'USERPROFILE', 'APPDATA', 'LM_SPEC_AGENTS', 'LM_SPEC_MCP_CONFIG', 'LM_SPEC_SHARED_SKILLS'];

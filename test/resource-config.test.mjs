@@ -45,7 +45,7 @@ async function initializedRoot() {
 
 /** 非交互文本向导按固定顺序喂答案：沿用 config、选择 codex、项目技能、local 模式、codex 用户配置。 */
 function resourceConfig(root) {
-  return run(root, ['user', 'config'], ['yes', 'codex', '1', 'local', '1', 'yes']);
+  return run(root, ['config', 'user'], ['yes', 'codex', '1', 'local', '1', 'yes']);
 }
 
 test('user config 保存 skillInstall 与 mcpTargets，保留注释和其他个人配置', async () => {
@@ -91,7 +91,7 @@ test('user config 幂等保存，old 单层格式和缺失 user.yaml 都先报�
     const legacy = path.join(root, 'legacy');
     await mkdir(path.join(legacy, '.spec'), { recursive: true });
     await writeFile(path.join(legacy, '.spec', 'user.yaml'), 'initialization: {}\n');
-    const rejected = run(legacy, ['user', 'config'], ['yes', '', '', '', 'no']);
+    const rejected = run(legacy, ['config', 'user'], ['yes', '', '', '', 'no']);
     assert.equal(rejected.status, 1, rejected.text);
     assert.match(rejected.text, /旧格式/);
   } finally {
@@ -133,7 +133,7 @@ test('init 把 skillInstall 团队默认写入 config.yaml，换机器无 user �
     assert.equal(install.status, 0, install.text);
     assert.match(install.text, /shared-skills/);
     // user config 保存个人 project 后，个人层覆盖团队默认。
-    const saved = run(root, ['user', 'config'], ['yes', 'codex', 'project', 'local', '1', 'yes']);
+    const saved = run(root, ['config', 'user'], ['yes', 'codex', 'project', 'local', '1', 'yes']);
     assert.equal(saved.status, 0, saved.text);
     const user = parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
     assert.equal(user.resources.skillInstall, 'project');

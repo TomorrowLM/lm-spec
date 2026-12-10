@@ -4,9 +4,9 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
-import { previewMcpConfig, applyMcpConfig, mcpConfigTarget } from '../dist/resources/mcp-config.js';
-import { probeResources } from '../dist/resources/index.js';
-import { parseJsonc } from '../dist/resources/jsonc.js';
+import { previewMcpConfig, applyMcpConfig, mcpConfigTarget } from '../dist/mcp/config/index.js';
+import { probeResources } from '../dist/resources/probe.js';
+import { parseJsonc } from '../dist/mcp/config/jsonc.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 /**

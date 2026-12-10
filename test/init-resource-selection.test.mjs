@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
-import { previewInit, applyInit } from '../dist/init/index.js';
+import { previewInit, applyInit } from '../dist/project/init/index.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 test('明确选择的资源决定新建流程副本；已有流程不被覆盖且保留实际资源', async () => {

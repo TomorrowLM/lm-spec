@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { applyFeature, previewFeature } from '../dist/features/index.js';
+import { applyFeature, previewFeature } from '../dist/documents/features/index.js';
 
 test('feature preview follows the selected mode and refuses stale updates', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-features-'));

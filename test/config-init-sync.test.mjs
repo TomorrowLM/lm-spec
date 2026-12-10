@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
-import { previewInit, applyInit } from '../dist/init/index.js';
-import { previewSync, applySync } from '../dist/sync/index.js';
+import { previewInit, applyInit } from '../dist/project/init/index.js';
+import { previewSync, applySync } from '../dist/project/sync/index.js';
 
 test('初始化重写 config.yaml 默认配置，保留已有 AGENTS.md 与个人层 user.yaml', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-init-'));

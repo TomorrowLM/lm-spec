@@ -33,10 +33,10 @@ test('init 复制内置模板，简报套用骨架，项目同名文件覆盖内
 
     await writeFile(path.join(root, '.spec', 'templates', 'requirements.md'), '# 自定义需求骨架 {title}\n\n## 项目专有章节\n\n- 工单：{ticket}\n', 'utf8');
 
-    assert.equal(cli(root, 'start', 'orders', '--title', '订单列表页').status, 0);
+    assert.equal(cli(root, 'task', 'start', 'orders', '--title', '订单列表页').status, 0);
     const id = await changeOf(root);
     cli(root, 'task', 'add', 'p1-discovery', '--title', '页面调研', '--change', id);
-    const dispatched = cli(root, 'dispatch', 'task-0001', '--manual', '--change', id);
+    const dispatched = cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
     const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', 'task-0001.md'), 'utf8');
     assert.match(brief, /自定义需求骨架 订单列表页/, `简报未套用项目模板：\n${brief}`);
@@ -48,12 +48,12 @@ test('init 复制内置模板，简报套用骨架，项目同名文件覆盖内
     const changeDir = path.join(root, 'docs', 'design', id);
     await writeFile(path.join(changeDir, 'index.md'), '# 调研\n已有内容\n', 'utf8');
     await writeFile(path.join(changeDir, 'results', 'task-0001.md'), '# 结果\n', 'utf8');
-    assert.equal(cli(root, 'submit', 'task-0001', '--status', 'succeeded', '--summary', '完成', '--change', id).status, 0);
-    assert.equal(cli(root, 'review', 'task-0001', '--pass', '--note', '通过', '--change', id).status, 0);
-    assert.equal(cli(root, 'confirm', 'p1-approval', '--note', '范围确认', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '完成', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'review', 'task-0001', '--pass', '--note', '通过', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'confirm', 'p1-approval', '--note', '范围确认', '--change', id).status, 0);
 
     cli(root, 'task', 'add', 'p2-design', '--title', '页面方案', '--change', id);
-    const second = cli(root, 'dispatch', 'task-0002', '--manual', '--change', id);
+    const second = cli(root, 'task', 'dispatch', 'task-0002', '--manual', '--change', id);
     assert.equal(second.status, 0, second.text);
     const brief2 = await readFile(path.join(root, 'docs', 'design', id, 'tasks', 'task-0002.md'), 'utf8');
     assert.match(brief2, /技术方案/);
@@ -89,10 +89,10 @@ test('templates skip 不落盘模板，但内置版本仍然可用', async () =>
     await assert.rejects(() => readFile(path.join(root, '.spec', 'templates', 'requirements.md'), 'utf8'), { code: 'ENOENT' });
 
     // 未落盘时 resolveTemplate 回退内置版本，start 与 dispatch 不受影响。
-    assert.equal(cli(root, 'start', 'orders', '--title', '订单列表页').status, 0);
+    assert.equal(cli(root, 'task', 'start', 'orders', '--title', '订单列表页').status, 0);
     const id = await changeOf(root);
     cli(root, 'task', 'add', 'p1-discovery', '--title', '页面调研', '--change', id);
-    assert.equal(cli(root, 'dispatch', 'task-0001', '--manual', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id).status, 0);
     const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', 'task-0001.md'), 'utf8');
     assert.match(brief, /需求与现状调研/);
     assert.match(brief, /内置 requirements\.md/);
@@ -104,15 +104,15 @@ test('review --rework 生成的返工文档使用模板并填入迭代信息', a
   try {
     assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs').status, 0);
     await writeFile(path.join(root, '.spec', 'templates', 'rework.md'), '# 返工 {attempt}\n- 任务 {taskId}：{taskTitle}\n- 下一版结果：{nextResultFile}\n\n## 问题\n\n{reviewNote}\n', 'utf8');
-    assert.equal(cli(root, 'start', 'fix', '--title', '修复导出').status, 0);
+    assert.equal(cli(root, 'task', 'start', 'fix', '--title', '修复导出').status, 0);
     const id = await changeOf(root);
     cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
-    cli(root, 'dispatch', 'task-0001', '--manual', '--change', id);
+    cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
     const changeDir = path.join(root, 'docs', 'design', id);
     await writeFile(path.join(changeDir, 'index.md'), '# 调研结论\n补充内容避免产出为空\n', 'utf8');
     await writeFile(path.join(changeDir, 'results', 'task-0001.md'), '# 结果 v1\n', 'utf8');
-    assert.equal(cli(root, 'submit', 'task-0001', '--status', 'succeeded', '--summary', '完成', '--change', id).status, 0, 'submit 应通过');
-    const reviewed = cli(root, 'review', 'task-0001', '--rework', '--note', '缺少权限口径', '--change', id);
+    assert.equal(cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '完成', '--change', id).status, 0, 'submit 应通过');
+    const reviewed = cli(root, 'task', 'review', 'task-0001', '--rework', '--note', '缺少权限口径', '--change', id);
     assert.equal(reviewed.status, 0, reviewed.text);
     const reworkFile = path.join(root, reviewed.json.reworkFile.split('/').join(path.sep));
     const text = await readFile(reworkFile, 'utf8');

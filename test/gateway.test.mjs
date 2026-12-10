@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveEnabledServers, routeToolName } from '../dist/gateway/index.js';
+import { resolveEnabledServers, routeToolName } from '../dist/mcp/gateway/index.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 const bin = fileURLToPath(new URL('../bin/lm-spec.js', import.meta.url));

@@ -1,0 +1,49 @@
+export type TaskStatus = 'pending' | 'running' | 'blocked' | 'completed' | 'failed' | 'rework_requested' | 'reviewed';
+export type NodeStatus = 'pending' | 'ready' | 'running' | 'waiting' | 'completed' | 'reviewed' | 'confirmed' | 'rejected' | 'blocked' | 'failed';
+export interface FlowNode {
+  id: string;
+  type: string;
+  dependsOn?: string[];
+  status?: NodeStatus;
+  /** 确认节点的人工结论与时间，仅由 confirm 写入，作为审计依据。 */
+  decisionNote?: string;
+  /** 给出结论的执行者，仅作记录，不做身份认证。 */
+  decidedBy?: string;
+  decidedAt?: string;
+  /** doc 节点经确认写入的功能说明文件，作为完成依据。 */
+  appliedTargets?: string[];
+}
+export interface Verdict { status: 'succeeded' | 'blocked' | 'failed'; summary: string; reason: string; artifacts?: string[]; }
+export interface SessionRef { kind: string; sessionId?: string; [key: string]: unknown; }
+export interface TaskInput { id: string; nodeId: string; title: string; dependsOn: string[]; executor?: string; resultFile: string; task?: string; writeScope?: string[]; execution?: { mode: 'inline' | 'subagent'; agent: string; parallel?: boolean }; resources?: string[]; maxAttempts?: number; }
+export interface Iteration { attempt: number; resultFile: string; verdict?: Verdict; reviewNote?: string; reworkFile?: string; }
+export interface Task extends TaskInput { status: TaskStatus; attempt: number; reworkCount?: number; sessionRef?: SessionRef; verdict?: Verdict; reviewNote?: string; diagnostic?: string; dispatch?: 'intent' | 'started'; iterations?: Iteration[]; previousResultHash?: string; currentRework?: string; reworks?: { id: string; iteration?: number; reason: string; task: string; status: 'requested' | 'running' | 'completed' | 'reviewed' }[]; runtimes?: { id?: string; iteration?: number; agent?: string; sessionRef?: SessionRef; reworkId?: string; status: string; startedAt: string; completedAt?: string }[]; }
+export interface Ledger {
+  schemaVersion: 1 | 2;
+  revision: number;
+  designId: string;
+  flow: string;
+  /** 需求标题，仅用于简报与文档渲染；缺失时按 designId 处理。 */
+  title?: string;
+  level?: string;
+  /** 轻量路径合并评审的确认点，由中控按流程 classify 计算后一次性写入，作为门禁判定数据。 */
+  mergedApprovals?: string[];
+  /** 允许把上述确认点延后到同一次评审的节点集合（合并窗口）。 */
+  mergeWindow?: string[];
+  nodes: FlowNode[];
+  tasks: Task[];
+}
+
+export type Operation =
+  | { type: 'status' }
+  | { type: 'addTask'; task: TaskInput }
+  | { type: 'dispatchIntent'; taskId: string; runId?: string }
+  | { type: 'markRunning'; taskId: string; runId?: string; sessionRef: SessionRef }
+  | { type: 'submit'; taskId: string; runId?: string; attempt?: number; verdict: Verdict; expectedOutputs?: string[] }
+  | { type: 'review'; taskId: string; passed: boolean; actor: string; note: string; reworkFile?: string; reworkContent?: string }
+  | { type: 'rework'; taskId: string; runId?: string; maxAttempts?: number; resumeConfirmed: boolean; resultFile?: string }
+  | { type: 'block'; taskId: string; reason: string }
+  | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }
+  | { type: 'docApplied'; nodeId: string; targets: string[] }
+  | { type: 'syncNodes'; statuses: Record<string, NodeStatus> };
+

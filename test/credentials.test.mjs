@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
-import { credentialsFile, readCredentials, writeServerCredentials, resolveCredentials, credentialStatuses } from '../dist/credentials/index.js';
-import { loadCatalog } from '../dist/resources/catalog.js';
+import { credentialsFile, readCredentials, writeServerCredentials, resolveCredentials, credentialStatuses } from '../dist/mcp/credentials/index.js';
+import { loadCatalog } from '../dist/resources/catalog/index.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 test('凭据写入用户级文件，按服务合并保留，读取顺序为文件优先 env 兜底', async () => {

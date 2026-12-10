@@ -22,7 +22,7 @@ function expectOk(label, ...args) {
 }
 
 expectOk('init', 'init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'page', '--page-source-root', 'src/pages', '--docs-root', 'docs');
-const started = expectOk('start', 'start', 'demo', '--title', '订单导出');
+const started = expectOk('start', 'task', 'start', 'demo', '--title', '订单导出');
 const changeId = started.json?.message?.match(/需求已创建：(\S+)/)?.[1] ?? (await readdir(path.join(root, 'docs', 'design')))[0];
 const changeDir = path.join(root, 'docs', 'design', changeId);
 await mkdir(path.join(changeDir, 'spec'), { recursive: true });
@@ -32,7 +32,7 @@ async function completeAgent(nodeId, title, outputs) {
   const added = expectOk(`task add ${nodeId}`, 'task', 'add', nodeId, '--title', title);
   const taskId = added.json?.message?.match(/任务已登记：(\S+)/)?.[1];
   if (!taskId) { failures.push(`${nodeId} 未拿到任务 ID`); return; }
-  expectOk(`dispatch ${nodeId}`, 'dispatch', taskId, '--manual');
+  expectOk(`dispatch ${nodeId}`, 'task', 'dispatch', taskId, '--manual');
   const listed = run('task', 'show', taskId);
   const resultFile = listed.json?.task?.resultFile;
   if (resultFile) {
@@ -45,8 +45,8 @@ async function completeAgent(nodeId, title, outputs) {
     await mkdir(path.dirname(absolute), { recursive: true });
     await writeFile(absolute, `# ${title}\n\n实际产出内容。\n`, 'utf8');
   }
-  expectOk(`submit ${nodeId}`, 'submit', taskId, '--status', 'succeeded', '--summary', `${title} 已完成`);
-  expectOk(`review ${nodeId}`, 'review', taskId, '--pass', '--note', '与结果文件一致，通过');
+  expectOk(`submit ${nodeId}`, 'task', 'submit', taskId, '--status', 'succeeded', '--summary', `${title} 已完成`);
+  expectOk(`review ${nodeId}`, 'task', 'review', taskId, '--pass', '--note', '与结果文件一致，通过');
 }
 
 const entry = `docs/design/${changeId}/index.md`;
@@ -54,9 +54,9 @@ const plan = `docs/design/${changeId}/spec/implementation-plan.md`;
 
 // module 模式已改为 page，功能说明用 --page；这里保留 standard 的模块写法用于对比。
 await completeAgent('discovery', '需求调研', [entry]);
-expectOk('confirm 需求', 'confirm', 'discovery-approval', '--note', '范围与验收标准已确认');
+expectOk('confirm 需求', 'task', 'confirm', 'discovery-approval', '--note', '范围与验收标准已确认');
 await completeAgent('design-and-plan', '方案与计划', [plan]);
-expectOk('confirm 方案', 'confirm', 'plan-approval', '--note', '方案与实施计划已确认');
+expectOk('confirm 方案', 'task', 'confirm', 'plan-approval', '--note', '方案与实施计划已确认');
 await completeAgent('implementation', '编码实现', []);
 await completeAgent('verification', '验证与验收', []);
 await completeAgent('review', '主 Agent 审查', []);
@@ -66,14 +66,14 @@ const appliedFeature = expectOk('feature apply', 'feature', 'apply');
 console.log(`feature apply => ${JSON.stringify(appliedFeature.json)}`);
 await completeAgent('delivery', '交付收尾', []);
 
-const status = run('status');
+const status = run('task', 'status');
 console.log(status.text);
-const checked = run('check');
+const checked = run('task', 'check');
 console.log(`check exit=${checked.status}`);
 console.log(checked.text.slice(0, 1200));
 
 // 第二条流程：front-end（末节点为 approval，含 check 节点）
-const pageStart = expectOk('start page', 'start', 'orders-page', '--title', '订单列表页', '--flow', 'front-end');
+const pageStart = expectOk('start page', 'task', 'start', 'orders-page', '--title', '订单列表页', '--flow', 'front-end');
 const pageId = pageStart.json?.message?.match(/需求已创建：(\S+)/)?.[1];
 if (pageId) {
   const pageRef = `docs/design/${pageId}`;
@@ -91,7 +91,7 @@ if (pageId) {
     const added = run('task', 'add', nodeId, '--title', title, '--change', pageId);
     if (added.status !== 0) { failures.push(`page ${nodeId} 建任务失败: ${added.text.trim().slice(0, 200)}`); break; }
     const taskId = added.json?.message?.match(/任务已登记：(\S+)/)?.[1];
-    expectOk(`page dispatch ${nodeId}`, 'dispatch', taskId, '--manual', '--change', pageId);
+    expectOk(`page dispatch ${nodeId}`, 'task', 'dispatch', taskId, '--manual', '--change', pageId);
     const shown = run('task', 'show', taskId, '--change', pageId);
     const resultFile = shown.json?.task?.resultFile;
     if (resultFile) {
@@ -108,14 +108,14 @@ if (pageId) {
       await mkdir(path.dirname(absolute), { recursive: true });
       await writeFile(absolute, `# ${title}\n\n实际产出。\n`, 'utf8');
     }
-    expectOk(`page submit ${nodeId}`, 'submit', taskId, '--status', 'succeeded', '--summary', `${title} 完成`, '--change', pageId);
-    expectOk(`page review ${nodeId}`, 'review', taskId, '--pass', '--note', '通过', '--change', pageId);
-    if (approval) expectOk(`page confirm ${approval}`, 'confirm', approval, '--note', '已确认', '--change', pageId);
+    expectOk(`page submit ${nodeId}`, 'task', 'submit', taskId, '--status', 'succeeded', '--summary', `${title} 完成`, '--change', pageId);
+    expectOk(`page review ${nodeId}`, 'task', 'review', taskId, '--pass', '--note', '通过', '--change', pageId);
+    if (approval) expectOk(`page confirm ${approval}`, 'task', 'confirm', approval, '--note', '已确认', '--change', pageId);
   }
   expectOk('page feature preview', 'feature', 'preview', '--page', 'orders/list', '--content', '# 订单列表页\n\n展示与筛选。\n', '--change', pageId);
   expectOk('page feature apply', 'feature', 'apply', '--change', pageId);
-  expectOk('page confirm delivery', 'confirm', 'p6-delivery', '--note', '交付确认', '--change', pageId);
-  const pageCheck = run('check', '--change', pageId);
+  expectOk('page confirm delivery', 'task', 'confirm', 'p6-delivery', '--note', '交付确认', '--change', pageId);
+  const pageCheck = run('task', 'check', '--change', pageId);
   console.log(`\npage check exit=${pageCheck.status} flowStatus=${pageCheck.json?.flowStatus}`);
   if (pageCheck.json?.findings?.length) console.log(JSON.stringify(pageCheck.json.findings, null, 2).slice(0, 800));
   void savedChange;
