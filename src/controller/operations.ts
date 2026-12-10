@@ -87,7 +87,9 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
     if (!task.execution) assertString(task.executor, 'task.executor'); assertString(task.resultFile, 'task.resultFile');
     if (!/^[A-Za-z0-9_-]+$/.test(task.id)) throw new Error('任务 ID 只能使用字母、数字、下划线和短横线');
     if (ledger.tasks.some(item => item.id === task.id)) throw new Error(`任务 ID 重复：${task.id}`);
-    if (ledger.nodes.length && !ledger.nodes.some(node => node.id === task.nodeId)) throw new Error(`节点不存在：${task.nodeId}`);
+    const ownerNode = ledger.nodes.find(node => node.id === task.nodeId);
+    if (ledger.nodes.length && !ownerNode) throw new Error(`节点不存在：${task.nodeId}`);
+    if (ownerNode && ownerNode.taskExecution !== true && !(ownerNode.taskSplit === true && ownerNode.taskTarget === undefined)) throw new Error(`节点 ${task.nodeId} 未声明 taskExecution: true；task 仅用于编码实现节点`);
     if (!Array.isArray(task.dependsOn) || task.dependsOn.some(id => !ledger.tasks.some(item => item.id === id))) throw new Error('任务依赖的前置任务不存在');
     if (task.maxAttempts !== undefined && (!Number.isInteger(task.maxAttempts) || task.maxAttempts < 1)) throw new Error('maxAttempts 必须是正整数');
     assertInside(workspaceRoot, task.resultFile);
@@ -96,6 +98,23 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
     if (task.execution && (!['inline', 'subagent'].includes(task.execution.mode) || !task.execution.agent)) throw new Error('任务执行方式无效');
     const inputTask = { ...task }; if (inputTask.execution) { delete inputTask.executor; delete inputTask.maxAttempts; }
     ledger.tasks.push({ ...inputTask, status: 'pending', ...(task.execution ? { attempt: undefined as unknown as number, reworks: [], runtimes: [] } : { attempt: 1, reworkCount: 0, iterations: [{ attempt: 1, resultFile: task.resultFile }] }) });
+  } else if (operation.type === 'completeNode') {
+    const node = ledger.nodes.find(item => item.id === operation.nodeId);
+    if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
+    if (!['agent', 'check'].includes(node.type)) throw new Error(`节点 ${operation.nodeId} 类型为 ${node.type}，不能通过 node complete 完成`);
+    if (node.taskExecution === true || (node.taskSplit === true && node.taskTarget === undefined)) throw new Error(`节点 ${operation.nodeId} 是编码 task 节点；完成状态由所属 task 的 review 推导`);
+    if (node.status !== 'ready') throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}，只有 ready 阶段可以 complete`);
+    if (ledger.tasks.some(task => task.nodeId === operation.nodeId)) throw new Error(`节点 ${operation.nodeId} 已有关联 task，不能通过 node complete 绕过 task 审查`);
+    if (!Array.isArray(operation.outputs)) throw new Error(`节点 ${operation.nodeId} 的 outputs 格式无效`);
+    const outputs = [...new Set(operation.outputs)];
+    for (const output of outputs) {
+      assertString(output, 'output');
+      const content = await readWorkspaceFile(workspaceRoot, output);
+      if (!content.trim()) throw new Error(`节点 ${operation.nodeId} 的输出文件为空：${output}`);
+    }
+    node.status = 'completed';
+    node.completedOutputs = outputs;
+    node.completedAt = new Date().toISOString();
   } else if (operation.type === 'confirm') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node || node.type !== 'approval') throw new Error('确认节点不存在');

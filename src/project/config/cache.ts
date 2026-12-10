@@ -10,7 +10,7 @@ export const FLOW_CACHE_DIR = `${CACHE_DIR}/flow`;
 
 // Stable field order for cached node declarations. Fields not yet known to lm-spec follow alphabetically.
 const NODE_FIELD_ORDER = [
-  'id', 'name', 'type', 'dependsOn',
+  'id', 'name', 'type', 'dependsOn', 'taskSplit', 'taskTarget', 'taskExecution',
   'commands', 'forbidParallel', 'mergeChecks', 'sources', 'source', 'confirmRequired', 'onReject',
   'inputs', 'prerequisites', 'resourceInstructions', 'instructions', 'prompt', 'outputs',
 ];

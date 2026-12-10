@@ -3,6 +3,12 @@ export type NodeStatus = 'pending' | 'ready' | 'running' | 'waiting' | 'complete
 export interface FlowNode {
   id: string;
   type: string;
+  /** Planner node that can register implementation tasks; legacy task nodes omit taskTarget. */
+  taskSplit?: boolean;
+  /** Implementation node that owns tasks registered by a taskSplit planner. */
+  taskTarget?: string;
+  /** Node whose status is derived from its implementation tasks. */
+  taskExecution?: boolean;
   dependsOn?: string[];
   status?: NodeStatus;
   /** 确认节点的人工结论与时间，仅由 confirm 写入，作为审计依据。 */
@@ -12,6 +18,9 @@ export interface FlowNode {
   decidedAt?: string;
   /** doc 节点经确认写入的功能说明文件，作为完成依据。 */
   appliedTargets?: string[];
+  /** 非 task 阶段通过 node complete 登记的输出证据。 */
+  completedOutputs?: string[];
+  completedAt?: string;
 }
 export interface Verdict { status: 'succeeded' | 'blocked' | 'failed'; summary: string; reason: string; artifacts?: string[]; }
 export interface SessionRef { kind: string; sessionId?: string; [key: string]: unknown; }
@@ -44,6 +53,7 @@ export type Operation =
   | { type: 'rework'; taskId: string; runId?: string; maxAttempts?: number; resumeConfirmed: boolean; resultFile?: string }
   | { type: 'block'; taskId: string; reason: string }
   | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }
+  | { type: 'completeNode'; nodeId: string; outputs: string[] }
   | { type: 'docApplied'; nodeId: string; targets: string[] }
   | { type: 'syncNodes'; statuses: Record<string, NodeStatus> };
 

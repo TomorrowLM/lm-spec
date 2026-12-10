@@ -554,7 +554,7 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 流程文件负责「有哪些节点、依赖什么、需要什么能力、产出到哪里」。
 
-缓存中的所有节点使用统一字段顺序：`id`、`name`、`type`、`dependsOn`，节点控制字段（如 `commands`、`forbidParallel`、`mergeChecks`、`sources`、`source`、`confirmRequired`、`onReject`），`inputs`、`prerequisites`、`resourceInstructions`、`instructions`、`prompt`、`outputs`。节点未使用的字段省略；扩展字段排在已知字段后并按名称排序。`taskSplit` 当前无 CLI 行为，不在模板中声明。
+缓存中的节点字段顺序包含 `id`、`name`、`type`、`dependsOn`、`taskSplit`、`taskTarget`、`taskExecution`，以及节点控制字段、`inputs`、`prerequisites`、`resourceInstructions`、`instructions`、`prompt`、`outputs`。未使用字段省略；扩展字段排在已知字段后并按名称排序。`taskSplit: true` 表示 agent 阶段可登记编码 task；可用 `taskTarget` 指定任务归属的执行节点。`taskExecution: true` 表示节点状态由所属 task 推导；`executionModeRequired: true` 要求登记任务时显式指定执行方式。
 
 ```yaml
 version: 1
@@ -598,7 +598,7 @@ nodes:
     instructions: |
       凡能从源码或既有文档确认的事实，不反问用户。
     outputs:
-      - template: design
+      - template: standard/design
         file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.specDir}/{seq}-design.md"
 
   - id: design-approval
@@ -628,14 +628,14 @@ nodes:
 
 | type | 独有字段 | 中控等待什么 | 结果判定 |
 | --- | --- | --- | --- |
-| `agent` | `executor`、`prerequisites`、`instructions`、`outputs`、`batches`、`forbidParallel`、`mergeChecks`、`sources`、`maxAttempts`、`onFail` | `submit` 回写结构化结论 | 结论合法且结果文件非空才 `completed` |
+| `agent` | `taskSplit`、`taskTarget`、`taskExecution`、`executor`、`prerequisites`、`instructions`、`outputs`、`batches`、`forbidParallel`、`mergeChecks`、`sources`、`maxAttempts`、`onFail` | 普通阶段与任务规划阶段用 `node complete`；`taskExecution: true` 节点由 task 状态推进 | 普通阶段声明的 outputs 均存在且非空才 `completed`；无 outputs 的阶段可直接完成；执行节点按 task 状态聚合 |
 | `approval` | `prompt`、`onReject` | `confirm` 或 `reject` | 人工决定，无自动通过路径 |
-| `check` | `commands`、`outputs` | `submit` 回写结论，命令由执行者在项目内运行 | 结论合法且 `outputs[].file` 产物非空；CLI 不代为执行 `commands`，也不读取退出码 |
+| `check` | `commands`、`outputs` | 执行声明的命令并写入 outputs，再用 `node complete` | 声明的 outputs 均存在且非空；CLI 不代为执行 `commands`，也不读取退出码 |
 | `doc` | `outputs`、`source`、`confirmRequired` | `feature preview` 后由你确认 `feature apply` | 确认后才写入功能说明；未确认不写入，实际写入路径记入账本 |
 
-首版对 `check` 节点的处理是：与 `agent` 一样可以 `task add` / `dispatch` / `submit` / `review`，把 `commands` 写进简报并提示按 `outputs[].file` 写入检查记录，执行与退出码由执行者负责。声明的输出文件会计入必需产出，缺失或为空时 `submit` 拒绝、`check` 报告。自动执行命令并据退出码判定尚未实现，不能把它当作已有能力。
+`agent` 不自动等于编码任务。只有流程节点显式声明 `taskSplit: true` 才允许 `task add`；配置 `taskTarget` 后，任务写入指定执行节点，拆分计划节点本身仍可用 `node complete` 完成。`taskExecution: true` 的 agent 节点根据所属 task 状态推进。未配置 `taskTarget` 的旧流程继续把 taskSplit 节点自身作为任务执行节点。调研、方案、验收、审查等普通 agent 阶段直接执行并用 `node complete` 登记；节点可不声明 outputs。`check` 节点也不创建 task：执行者运行 `commands`、填写 `outputs` 后调用 `node complete`。CLI 校验所有已声明的输出文件存在且非空，但不代为执行命令，也不读取退出码。
 
-四类节点的推进路径互不混用：`agent` 与 `check` 走任务与结论回写，`approval` 走 `confirm` / `reject`，`doc` 走 `feature preview` / `apply`。对不支持派任务的节点，`task add` 会直接说明应改用哪条命令。
+四类节点按用途选择推进路径：声明 `taskSplit: true` 的 agent 阶段可登记 task；task 归属 `taskTarget` 或旧式 taskSplit 自身；`taskExecution: true` 节点走 task 生命周期。普通 `agent` 与 `check` 阶段走 `node complete`；`approval` 走 `confirm` / `reject`；`doc` 走 `feature preview` / `apply`。未声明 `taskSplit: true` 的节点调用 `task add` 会被拒绝。
 
 通用字段：
 
@@ -646,6 +646,10 @@ nodes:
 | `classify` | 决定走完整还是轻量路径，以及轻量路径允许合并哪些确认点 |
 | `nodes[].id` | 节点唯一标识，`dependsOn` 与状态查询都以此为准 |
 | `dependsOn` | 前置节点 ID 列表；构成流程拓扑，也是门控的实现方式 |
+| `taskSplit` | agent 任务规划节点标记；设为 `true` 后允许按已确认计划创建编码 task |
+| `taskTarget` | 可选的执行节点 ID；任务登记后归属此节点，目标须为 `taskExecution: true` 的 agent 节点 |
+| `taskExecution` | 标记编码任务执行节点；该节点状态由所属 task 的执行与审查状态推导 |
+| `executionModeRequired` | 要求 `task add` 必须提供 `--mode inline|subagent`；CLI 将人工选择写入账本 |
 | `outputs` | 该节点的文件产物列表，每项用 `file` 声明文件地址；需要套用文档骨架时可声明 `template`。地址按 `output` 配置变量解析 |
 
 公共流程草案使用 `inputs` 按上游节点引用产物：`node` 指向来源节点，`artifact` 标识 `outputs` 或任务 `results`。首版 `dispatch` 会按 `inputs` 列出上游节点与产物类型写入简报，并要求「必须先读取」；产物路径的自动核对按节点 `outputs[].file` 在 `submit` 时执行，`inputs` 的逐文件存在性校验待后续补齐。任务 `results` 路径按项目 `output.design.results` 和账本记录解析，不在流程中写死任务 ID。
@@ -679,14 +683,14 @@ nodes:
 
 通用流程通过 `outputs[].file` 声明需求文档、实施计划、任务结果与验收证据，并使用 `inputs` 将这些产物与确认、执行及后续节点关联；功能说明文件由 `feature apply` 根据当前页面或模块配置确定，实际写入地址记入账本。轻量路径的确认合并已实现（组内确认点一起进入待确认，`confirm` 可一次传多个）；产物裁剪规则仍待设计。
 
-页面流程按六阶段展开，包含 13 个节点、5 个确认闸门：
+页面流程按六阶段展开，包含 12 个节点、4 个 approval 确认闸门：
 
 | 阶段 | 节点 | 类型 |
 | --- | --- | --- |
 | Phase 1 | `p1-discovery` → `p1-approval` | `agent` → `approval` |
 | Phase 2 | `p2-design` → `p2-approval` | `agent` → `approval` |
-| Phase 3 | `p3-split` → `p3-approval` | `agent` → `approval` |
-| Phase 4 | `p4-implement` → `p4-merge-check` | `agent` → `check` |
+| Phase 3 | `p3-split` | `agent` |
+| Phase 4 | `p4-implement` → `p4-merge-check` | `agent`（计划选择、任务登记与编码）→ `check` |
 | Phase 5 | `p5-verify` + `p5-review` → `p5-approval` | `agent` → `approval` |
 | Phase 6 | `p6-feature-sync` → `p6-delivery` | `doc` → `approval` |
 
@@ -694,11 +698,11 @@ nodes:
 
 | 规则 | 实现方式 |
 | --- | --- |
-| Phase 4 前禁止写业务代码 | `p4-implement` 依赖 `p3-approval`，未确认时中控不派发 |
-| 各阶段产出必须展示并等确认 | 每阶段后接一个 `approval` 节点 |
+| Phase 4 前禁止写业务代码 | `p4-implement` 依赖 `p3-split`；该节点先取得人工拆分方案与执行方式选择，再登记 task |
+| 关键阶段产出需人工确认 | Phase1、Phase2、Phase5 与交付阶段使用 `approval` 节点；Phase3 计划由 Phase4 在登记任务前确认 |
 | 验收确认被拒绝 | `p5-approval.onReject: p4-implement`；检查或审查失败的返工另见 §7.2 |
 | 依赖任务须前置 `reviewed` | §7.2 全局约束，节点无需重复声明 |
-| 小改动允许合并 Phase1-3 确认 | `classify.lightweight.mergeApprovals` |
+| 小改动允许合并需求与技术方案确认 | `classify.lightweight.mergeApprovals` 配置 Phase1、Phase2 确认节点 |
 | 统一 `tasks.json` 账本 | `config.yaml` 的 `output.design.ledger` |
 
 项目可直接选用该内置流程，也可在 `.spec/flows/` 下同名覆盖。换技术栈时保持 `type` 与阶段结构，只调整 `commands`、`prerequisites` 和 `sources`；例如 VS Code 插件项目把 `p4-merge-check` 的命令换成 `npm run build` 加启动冒烟，并删除浏览器验收相关技能声明。
@@ -729,30 +733,35 @@ MCP 的「声明」与「获取」分离：
 
 模板回答「这类文档长什么样」，流程 YAML 回答「这次要产出哪几份」。两者分离，项目只改模板就能调整全部同类文档的结构。
 
-内置模板随 `lm-spec` 分发在包内 `assets/templates/`，文件名即模板名：
+内置模板随 `lm-spec` 分发在包内 `assets/templates/<流程>/`，所有内置模板都使用流程命名空间：
 
 | 模板 | 用途 | 使用位置 |
 | --- | --- | --- |
-| `requirements` | 通用需求与现状调研骨架 | CLI `lm-spec template requirements` |
 | `standard/requirements` | 通用流程的需求与现状调研 | `standard.yaml` 的 `outputs[].template` |
-| `front-end/requirements` | 前端流程的需求与现状调研 | `front-end.yaml` 的 `outputs[].template` |
-| `design` | 技术方案 | 流程 `outputs[].template: design` |
-| `plan` | 实施计划与任务拆分 | 流程 `outputs[].template: plan` |
-| `rework` | 返工要求 | `review --rework` 生成返工文档 |
-| `evidence` | 节点验收证据 | `lm-spec template evidence` 取骨架 |
+| `standard/design` / `standard/plan` | 通用技术方案 / 实施计划骨架 | `lm-spec template standard/design` / `standard/plan` |
+| `standard/design-plan` | 通用流程合并的方案与计划文档 | `standard.yaml` 的方案节点输出 |
+| `standard/task-result` | 通用编码 task 的实现与验证结果 | `standard.yaml` 的实现 task 输出 |
+| `standard/feature` | 通用流程的功能说明 | `standard.yaml` 的功能说明输出 |
+| `standard/rework` | 通用流程的返工要求 | `review --rework` 按当前流程生成 |
+| `standard/delivery` | 通用流程的交付摘要 | `standard.yaml` 的收尾输出 |
 | `standard/evidence` | 通用流程的节点验收证据 | `standard.yaml` 的 `outputs[].template` |
+| `front-end/feature-design` | 前端需求与重点技术实现方案骨架 | `front-end.yaml` 的 p2 与 p3 文档输出 |
+| `front-end/task-result` | 前端编码 task 的实现与验证结果 | `front-end.yaml` 的 p4 编码 task 输出 |
 | `front-end/evidence` | 前端流程的节点验收证据 | `front-end.yaml` 的 `outputs[].template` |
-| `feature` | 功能说明 | `lm-spec template feature` 取骨架，配合 `feature preview` |
+| `front-end/feature` | 前端流程的功能说明 | `front-end.yaml` 的功能说明输出 |
+| `front-end/rework` | 前端流程的返工要求 | `review --rework` 按当前流程生成 |
 
-`outputs[].template` 写的是模板 ID，不会按当前流程名称猜测模板。需要流程专属文档时显式写 `front-end/requirements`；多个流程共用时显式写同一个 ID，例如 `requirements`。模板 ID 对应 `assets/templates/<templateId>.md`，项目覆盖文件对应 `templates.dir/<templateId>.md`（默认 `.spec/templates/<templateId>.md`）。解析只匹配完整 ID：先项目同 ID 文件，再包内同 ID 文件；不会从一个流程目录回退到全局或另一个流程的模板。两处都没有时，简报标明模板缺失并保留节点说明的执行方式。
+流程模板彼此独立；相同用途的模板（如两个流程的 `evidence`、`feature` 和 `rework`）是不同文件，可以各自演进。前端流程每个已声明的 `outputs[]` 都指定模板 ID；p1 调研节点不声明 outputs，因此不生成文档。项目模板默认从 `.spec/templates/<流程>/<模板名>.md` 按完整 ID 查找，`config.yaml` 的 `templates.dir` 可整体改写该根目录；项目同 ID 文件优先于包内模板，不会回退到其他流程。
 
-`lm-spec template` 列出内置模板和项目模板目录中的自定义模板；可用 `lm-spec template front-end/requirements` 查看指定骨架。`init --templates copy` 会复制全局模板，并额外复制本次选中流程实际引用的流程级模板；已存在文件不会覆盖。选择 `--templates skip` 时不复制，仍可使用包内版本。
+`outputs[].template` 写的是完整模板 ID，不会按当前流程名称猜测模板。模板 ID 对应 `assets/templates/<flow>/<name>.md`，项目覆盖文件对应 `templates.dir/<flow>/<name>.md`（默认 `.spec/templates/<flow>/<name>.md`）。解析只匹配完整 ID：先项目同 ID 文件，再包内同 ID 文件；不会回退到全局或另一个流程的模板。两处都没有时，简报标明模板缺失并保留节点说明的执行方式。
+
+`lm-spec template` 列出内置模板和项目模板目录中的自定义模板；可用 `lm-spec template front-end/feature-design` 查看前端功能文档骨架。`init --templates copy` 只复制本次选中流程引用的模板（包括该流程的返工模板）；已存在文件不会覆盖。选择 `--templates skip` 时不复制，仍可使用包内版本。
 
 生效方式分三类：
 
 1. **节点产出**：`dispatch` 按节点声明的完整模板 ID 读取骨架，把套用了变量的内容写进任务简报「产出文档骨架」一节；简报同时报告模板来源与未替换的占位符。
-2. **中控写入**：`review --rework` 生成的返工文档使用 `rework` 模板，填入任务、迭代次数、审查意见和下一版结果路径。
-3. **按需取用**：`evidence` 与 `feature` 不由命令自动生成，用 `lm-spec template <名称> [--var k=v,...] [--json]` 取得骨架后重定向到目标文件。
+2. **中控写入**：`review --rework` 按当前流程生成返工文档，使用 `<flow>/rework` 模板。
+3. **按需取用**：证据、功能说明等模板不由命令自动生成，用完整 ID（如 `standard/evidence`、`front-end/feature`）运行 `lm-spec template <模板ID> [--var k=v,...] [--json]` 取得骨架后重定向到目标文件。
 
 渲染只替换已知变量（`title`、`designId`、`flow`、`nodeId`、`nodeName`、`taskId`、`taskTitle`、`attempt`、`resultFile`、`nextResultFile`、`reviewNote`、`specDir`、`designDir`、`date` 及项目变量），未知占位符原样保留并在输出中列出名称，避免静默留空。
 
@@ -760,18 +769,22 @@ MCP 的「声明」与「获取」分离：
 
 ### 6.1 需求研发总体流程
 
-以下以通用流程为例；实际节点与确认点以项目选用的流程 YAML 为准。调研、方案、编码和验证等执行节点都通过任务管理，确认节点与文档节点按各自的门禁推进。
+以下以通用流程为例；实际节点与确认点以项目选用的流程 YAML 为准。调研、方案、验证和审查是阶段节点，按 outputs（可为空）登记完成；任务经方案确认后由 `taskSplit` 节点登记，再归属 `taskTarget` 指定的 `taskExecution` 节点执行。确认节点与文档节点按各自门禁推进。
 
 ```mermaid
 flowchart TB
-    Start["创建 design<br/>建立需求目录与 tasks.json"] --> Discover["需求调研与现状分析<br/>创建并执行调研任务"]
-    Discover --> ReqGate{"需求确认"}
-    ReqGate -->|"确认"| Design["技术方案<br/>创建并执行方案任务"]
+    Start["创建 design<br/>建立需求目录与 tasks.json"] --> Discover["需求调研与现状分析<br/>直接执行阶段，写入 outputs"]
+    Discover --> DiscoverDone["node complete<br/>登记调研阶段完成"]
+    DiscoverDone --> ReqGate{"需求确认"}
+    ReqGate -->|"确认"| Design["技术方案阶段<br/>直接执行并写入 outputs"]
     ReqGate -->|"未确认"| Discover
-    Design --> PlanGate{"方案与任务安排确认"}
-    PlanGate -->|"确认"| Create["拆分并登记实现任务<br/>tasks.json + tasks/任务说明"]
+    Design --> DesignDone["node complete<br/>登记方案阶段完成"]
+    DesignDone --> PlanGate{"方案与任务安排确认"}
+    PlanGate -->|"确认"| Create["任务规划节点 taskSplit: true<br/>登记归属 taskTarget 的编码任务"]
     PlanGate -->|"未确认"| Design
-    Create --> Ready{"依赖和并行条件满足？"}
+    Create --> CreateDone["node complete<br/>规划阶段完成"]
+    CreateDone --> Implement["taskExecution 节点<br/>执行并审查所属任务"]
+    Implement --> Ready{"依赖和并行条件满足？"}
     Ready -->|"否"| Wait["等待依赖审查或调整冲突范围"]
     Wait --> Ready
     Ready -->|"是"| Dispatch["派发任务<br/>记录运行 ID"]
@@ -789,7 +802,7 @@ flowchart TB
     DispatchRework --> Submit
     Done --> More{"还有待执行任务？"}
     More -->|"有"| Ready
-    More -->|"无"| Verify["验证与审查节点<br/>记录验收证据"]
+    More -->|"无"| Verify["验证与审查阶段<br/>写入 outputs 后 node complete"]
     Verify --> Feature["整理功能说明变更<br/>preview 展示"]
     Feature --> FeatureGate{"确认写入？"}
     FeatureGate -->|"确认"| Apply["apply 写入功能说明"]
@@ -797,7 +810,7 @@ flowchart TB
     Apply --> Delivery["交付与收尾<br/>归档按项目配置"]
 ```
 
-`tasks.json` 持续记录节点、任务、返工与运行状态；任务说明、结果和验收证据保存在配置指定的路径。新账本的派发及续接返回运行 ID，提交时必须携带该 ID；旧账本按原协议处理。图中的回环表示需要处理后重新判断，不表示 CLI 自动派发或自动回退：`reject` 目前只提示回退意图，不自动改写上游状态。轻量路径可以依照流程配置合并确认；Copilot 和 DSH 的原会话自动续接在无法确认时暂停。
+`tasks.json` 持续记录阶段节点、编码 task、返工与运行状态；阶段产物、任务说明、结果和验收证据保存在配置指定的路径。普通阶段通过 `node complete` 写入完成状态；编码节点按其 task 状态聚合。新账本的派发及续接返回运行 ID，提交时必须携带该 ID；旧账本按原协议处理。图中的回环表示需要处理后重新判断，不表示 CLI 自动派发或自动回退：`reject` 目前只提示回退意图，不自动改写上游状态。轻量路径可以依照流程配置合并确认；Copilot 和 DSH 的原会话自动续接在无法确认时暂停。
 
 ### 6.2 分级路径
 
@@ -864,7 +877,7 @@ flowchart TB
 
 #### 节点与任务的关系
 
-`node` 是流程中的一个阶段或门禁；`task` 是阶段下的一项具体工作，通过 `nodeId` 关联节点。一个执行节点可以有多个任务，例如“编码实现”节点可拆成列表和详情任务。任务各自执行并审查，节点状态由所属任务及节点依赖共同推导。
+`node` 是流程中的一个阶段或门禁；`task` 只表示编码实现工作，通过 `nodeId` 关联 `taskTarget` 或旧式 `taskSplit` 编码节点。普通 agent/check 阶段不创建 task，执行后写入 outputs 并运行 `lm-spec node complete <node>`；任务规划节点可在计划确认后登记任务，目标编码节点可拆成列表和详情等多个 task，各自执行并审查，节点状态由所属 task 聚合推导。
 
 ```mermaid
 flowchart TB
@@ -880,7 +893,7 @@ flowchart TB
     AGG -->|"有任务阻塞或失败"| BLOCK["节点 blocked 或 failed"]
 ```
 
-例如，列表任务已 `reviewed`，详情任务仍为 `running`，则节点为 `running`。`completed` 表示结果已提交；所属任务全部达到 `reviewed` 才能使执行节点达到 `reviewed`。如果同时存在不同状态，具体推导以 CLI 的 `status` 结果为准。确认节点使用 `waiting`、`confirmed` 或 `rejected` 等门禁状态，不创建执行任务；`doc` 节点通过确认写入功能说明推进。
+例如，列表 task 已 `reviewed`，详情 task 仍为 `running`，则编码节点为 `running`。`completed` 表示 task 结果已提交；所属 task 全部达到 `reviewed` 才能使编码节点达到 `reviewed`。普通阶段节点由 `node complete` 在校验 outputs 文件存在且非空后记为 `completed`。确认节点使用 `waiting`、`confirmed` 或 `rejected` 等门禁状态，不创建编码 task；`doc` 节点通过确认写入功能说明推进。
 
 #### 修改范围和并行
 
@@ -1043,12 +1056,13 @@ lm-spec runtime stop                                         # 停止本工作�
 lm-spec task start <slug> --title "..." [--flow <name>] [--level full|lightweight] [--date YYYY-MM-DD]
 lm-spec task status                                          # 节点状态、依据、下一步动作
 lm-spec task next [--limit <n>]                              # 当前 ready / waiting 节点
+lm-spec node complete <node> [--design <slug>]               # 校验阶段 outputs 并登记完成
 lm-spec task confirm <node>[,<node>...] --note "..."         # 合并确认点可一次传多个
 lm-spec task reject <node> --reason "..."                    # 回退意图取节点 onReject
 lm-spec task check [--report md|json]                        # 门禁报告，error 时退出码非 0
 
 # 任务与执行
-lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh]
+lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent]
 lm-spec task list [--status <state>]
 lm-spec task show <taskId>                                   # 含按节点渲染的任务简报
 lm-spec task dispatch <taskId> [--agent copilot|dsh] [--manual] # --manual 交主会话内联执行
@@ -1086,7 +1100,7 @@ lm-spec task archive                                         # 输出归档目�
 ```text
 需求：2026-12-06-order-export-design    流程：standard    级别：full    流程状态：waiting_confirmation
 
-需求与现状调研      completed   任务 1（completed）
+需求与现状调研      completed   阶段已完成；输出 docs/design/.../index.md
 需求确认            waiting     等待确认：需求确认
 技术方案与实施计划  pending     依赖 需求确认
 方案和计划确认      pending     依赖 技术方案与实施计划
@@ -1098,10 +1112,9 @@ lm-spec task archive                                         # 输出归档目�
 
 下一步：
   lm-spec task confirm discovery-approval --note "结论"
-  lm-spec task review task-0001 --pass --note "..."
 ```
 
-节点行的依据来自当前任务状态或阻塞提示；`next` 与 `status` 共用同一份推导结果，命令串可直接复制执行。
+阶段节点行的依据来自 `node complete` 记录的输出文件；编码节点依据所属 task 状态聚合；`next` 与 `status` 共用同一份推导结果，命令串可直接复制执行。
 
 ### 8.3 MCP 接入模式与聚合网关
 

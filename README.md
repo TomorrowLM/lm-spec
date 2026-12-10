@@ -68,7 +68,7 @@ lm-spec init
 
 `output` 决定文档根目录、功能说明和需求文档的实际路径。流程和文档模板的项目副本可按项目需要调整。
 
-流程节点在 `outputs[].template` 中显式填写模板 ID。不同流程可以使用不同文档，例如 `standard/requirements` 与 `front-end/requirements`；对应文件放在 `assets/templates/<模板ID>.md`，项目定制副本放在 `.spec/templates/<模板ID>.md`。项目文件按完整 ID 覆盖同 ID 的内置模板，不会跨流程回退。初始化时会复制全局模板和所选流程引用的流程级模板；也可以运行 `lm-spec template front-end/requirements` 查看骨架。
+流程节点在每个 `outputs[]` 中显式填写完整模板 ID。所有内置模板都按流程命名空间存放，例如 `standard/requirements`、`standard/evidence` 和 `front-end/feature-design`；内置文件放在 `assets/templates/<流程>/<模板名>.md`，项目定制副本默认从 `.spec/templates/<流程>/<模板名>.md` 读取，也可由 `config.yaml` 的 `templates.dir` 改写。项目文件只覆盖同 ID 模板，不跨流程回退。初始化时只复制所选流程引用的模板；可用 `lm-spec template front-end/feature-design` 查看指定骨架。
 
 ## 团队配置与个人配置
 
@@ -144,18 +144,26 @@ lm-spec task start login --title "登录功能" --flow standard
 lm-spec task status
 lm-spec task next
 
-# 为当前就绪的调研节点添加任务
-lm-spec task add discovery --title "调研登录需求" --id task-discovery
+# 调研节点由当前 Agent 直接执行，写好 outputs 后登记阶段完成
+lm-spec node complete discovery
+
+# 完成方案阶段后确认，再进入编码实现节点
+lm-spec task confirm discovery-approval --note "需求范围已确认"
+lm-spec node complete design-and-plan
+lm-spec task confirm plan-approval --note "方案和计划已确认"
+
+# 在 taskSplit 规划节点登记编码 task；可用 --mode 明确记录执行方式
+lm-spec task add implementation --title "实现登录功能" --id task-0001 --mode inline --write-scope src/pages/login
 
 # 按任务说明交给当前会话内联执行
-lm-spec task dispatch task-discovery --manual
+lm-spec task dispatch task-0001 --manual
 ```
 
 派发后记下输出的 `runId`，按任务说明完成要求，填写结果文件和节点声明的产出文件。`succeeded` 要求结果文件存在且非空，并满足节点的产出要求。下方 `RUN_ID` 替换为本次派发返回的值；返工或恢复后使用新返回的运行 ID。
 
 ```powershell
-lm-spec task submit task-discovery --run-id RUN_ID --status succeeded --summary "已完成需求调研"
-lm-spec task review task-discovery --pass --note "已核对调研结果"
+lm-spec task submit task-0001 --run-id RUN_ID --status succeeded --summary "已实现登录功能"
+lm-spec task review task-0001 --pass --note "已核对实现结果"
 lm-spec task status
 ```
 
@@ -169,13 +177,13 @@ lm-spec task confirm discovery-approval --note "需求范围已确认"
 
 任务目录默认由 `output.design.tasksDir: tasks` 配置；返工文件默认由 `output.design.reworks: 'reworks/{taskId}/iteration-{attempt}.md'` 配置。创建任务时生成任务说明，派发不会覆盖用户修改；账本记录依赖、执行设置、返工及运行记录，每次运行使用独立 ID，提交时检查是否为当前运行。新任务返工复用结果文件，必须更新内容后才可提交。旧账本保留原来的迭代路径规则。
 
-任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent）。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
+任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent），通过 `task add --mode inline|subagent` 传入并由 CLI 写入账本。节点声明 `executionModeRequired: true` 时必须明确选择；派发时 CLI 按账本中的模式执行。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
 
-`tasks.json` 中，`nodes` 记录流程阶段或确认门禁，`tasks` 记录各阶段的具体工作，两者的状态分别描述阶段与任务。例如编码节点下列表任务已审查通过、详情任务仍在运行时，节点仍显示 `running`。确认节点由确认操作推进，不派发执行任务。
+`tasks.json` 中，`nodes` 记录流程阶段或确认门禁，`tasks` 只记录编码实现工作。普通 agent/check 阶段写入 `outputs` 后用 `lm-spec node complete` 登记完成；没有 outputs 的阶段也可登记完成。`taskSplit: true` 的规划节点可登记编码 task，配置 `taskTarget` 时任务归属目标执行节点；`taskExecution: true` 的节点根据所属 task 的执行和审查状态推进。例如列表任务已审查通过、详情任务仍在运行时，执行节点仍显示 `running`。确认节点由确认操作推进，不派发执行任务。
 
 `writeScope` 是任务计划修改的项目内文件或目录。例如 `src/pages/users/list` 与 `src/pages/users/detail` 不重叠；`src/pages/users` 与前者存在父子包含，不能同时派发。该检查不覆盖接口或数据库等非文件共享资源，需要在拆分任务时另外判断。节点与任务的关系和流程图见 [设计文档](./DESIGN.md#71-账本结构)。
 
-实际可执行节点、任务和确认点以所选流程、当前账本状态与 `lm-spec task next` 的输出为准。Copilot、DSH 的自动派发还取决于当前宿主和适配器是否可用。
+实际可执行节点、任务和确认点以所选流程、当前账本状态与 `lm-spec task next` 的输出为准。只有流程节点声明 `taskSplit: true` 才会提示创建编码 task；`taskTarget` 指定任务归属，`taskExecution: true` 标记任务执行节点。未配置 `taskTarget` 的旧流程仍允许任务直接归属 taskSplit 节点。Copilot、DSH 的自动派发还取决于当前宿主和适配器是否可用。
 
 ## MCP 接入
 
@@ -227,7 +235,8 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task reject` | 拒绝流程确认点 |
 | `lm-spec task check` | 检查流程状态和产物 |
 | `lm-spec task archive` | 查看归档计划，当前不自动移动文件 |
-| `lm-spec task add` | 添加子任务 |
+| `lm-spec task add` | 在声明 `taskSplit: true` 的规划节点添加 task；可通过 `taskTarget` 指向执行节点 |
+| `lm-spec node complete` | 校验阶段输出并登记非 task 节点完成 |
 | `lm-spec task list` | 查看子任务列表 |
 | `lm-spec task show` | 查看单个任务和执行说明 |
 | `lm-spec task dispatch` | 将任务派发到宿主或交给主会话内联执行 |

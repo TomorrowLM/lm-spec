@@ -3,7 +3,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
 import { packageRoot, projectPath, readLayered, readYaml, validName, loadFlow, type FeatureMode, type PlainObject, refreshCache } from '../config/index.js';
-import { BUILTIN_GLOBAL_TEMPLATE_NAMES, validTemplateId, resolveTemplate } from '../../documents/templates/index.js';
+import { isBuiltinTemplate, validTemplateId, resolveTemplate } from '../../documents/templates/index.js';
 import { copySkillFiles, listSharedSkills, sharedSkillsRoot } from '../../resources/skills/index.js';
 import { probeResources } from '../../resources/probe.js';
 import { type ResourceProbe } from '../../resources/types.js';
@@ -252,10 +252,12 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   return state;
 }
 
-/** 收集所选流程明确引用的文档模板 ID，供 init 只复制这些流程级模板。 */
+/** 收集所选流程引用的模板 ID，并包含该流程的返工模板。 */
 async function selectedFlowTemplateIds(root: string, flows: string[], projectVars: PlainObject): Promise<string[]> {
   const names = new Set<string>();
   for (const flowName of flows) {
+    const reworkTemplate = `${flowName}/rework`;
+    if (isBuiltinTemplate(reworkTemplate)) names.add(reworkTemplate);
     const flow = await loadFlow(root, flowName, projectVars);
     for (const node of flow.nodes) {
       if (node.outputs === undefined) continue;
@@ -448,9 +450,8 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   }
 
   if (chosen.templates === 'copy') {
-    // 全局模板继续作为公共骨架提供；流程级模板只落地用户本次选中的流程所引用的部分。
+    // 模板只按所选流程引用落地；相同用途的不同流程模板保持独立。
     const templateNames = new Set([
-      ...BUILTIN_GLOBAL_TEMPLATE_NAMES,
       ...await selectedFlowTemplateIds(root, chosen.flows, existing.variables),
     ]);
     for (const name of templateNames) {
@@ -459,7 +460,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
       try {
         const resolved = await resolveTemplate(root, existing.templatesDir, name);
         if (!resolved) {
-          warnings.push(`流程或公共模板引用 ${name}，但项目和 lm-spec 包内都没有对应模板`);
+          warnings.push(`流程模板引用 ${name}，但项目和 lm-spec 包内都没有对应模板`);
           continue;
         }
         files.push({ path: target, content: resolved.content, action: 'create' });

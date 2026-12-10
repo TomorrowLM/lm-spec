@@ -1,5 +1,4 @@
-# 通用开发流程模板草案；具体资源和验证方式由项目及需求决定。
-# 本文件是流程设计示例，lm-spec CLI 和调度规则尚未实现。
+# 通用开发流程；具体资源和验证方式由项目及需求决定。
 version: 1
 name: standard
 title: 通用软件开发
@@ -29,8 +28,9 @@ nodes:
       明确目标、范围、约束和验收标准，调研相关文档与现有实现。
       能从资料确认的事实不重复询问；无法确认的关键问题交用户决定。
       按需求和项目选择技能、MCP 及工具；不要假定某种技术栈。
+      本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete discovery。
     outputs:
-      - { template: requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
+      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
 
   - id: discovery-approval
     name: 需求确认
@@ -50,8 +50,9 @@ nodes:
       根据已确认需求确定技术方案、文件范围、任务依赖和验证方式。
       有可选实现方式时说明取舍；仅在任务相互独立时规划并行。
       按项目和本次变更的实际情况确定所需资源与检查命令。
+      本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete design-and-plan。
     outputs:
-      - { template: plan, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.specDir}/implementation-plan.md" }
+      - { template: standard/plan, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.specDir}/implementation-plan.md" }
 
   - id: plan-approval
     name: 方案和计划确认
@@ -64,15 +65,16 @@ nodes:
   - id: implementation
     name: 实现任务
     type: agent
+    taskSplit: true
     dependsOn: [plan-approval]
     inputs:
       - { node: design-and-plan, artifact: outputs }
     instructions: |
-      根据已确认计划生成并执行任务，仅修改允许的范围。
+      根据已确认计划使用 lm-spec task add 登记编码实现任务，并仅修改允许的范围。
       依赖任务须经主 Agent 审查后才可解锁；仅计划明确允许的任务可以并行。
       任务结果和返工迭代按账本记录；原会话不能确认续接时暂停并提示。
     outputs:
-      - { file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.results}" }
+      - { template: standard/task-result, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.results}" }
 
   - id: verification
     name: 验证与验收
@@ -85,8 +87,9 @@ nodes:
     instructions: |
       按已确认的验收标准和项目实际配置选择检查方式并记录证据。
       如实区分通过、失败、未验证和不适用；失败时记录问题并交主 Agent 处理。
+      本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete verification。
     outputs:
-      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: review
     name: 主 Agent 审查
@@ -98,8 +101,9 @@ nodes:
     instructions: |
       核对任务结果、实际变更和验证证据；审查通过后才能标记 reviewed。
       不通过时生成返工要求；修复后重新验证和审查受影响部分。
+      本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete review。
     outputs:
-      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: feature-sync
     name: 功能说明同步
@@ -113,7 +117,7 @@ nodes:
       - { node: verification, artifact: evidence }
       - { node: review, artifact: evidence }
     outputs:
-      - { file: "{output.root}/{output.features.dir}/{output.features.document}" }
+      - { template: standard/feature, file: "{output.root}/{output.features.dir}/{output.features.document}" }
     # outputs.file 是当前 mode 的默认功能说明路径；feature apply 会按输入参数得到实际文件并记入账本。
 
   - id: delivery
@@ -127,3 +131,6 @@ nodes:
     instructions: |
       汇总实际改动、验证结果、迭代记录和未解决问题。
       提交、推送或发布等操作遵循用户授权及项目约定。
+      本阶段不创建编码 task；将交付摘要追加到需求入口后执行 lm-spec node complete delivery。
+    outputs:
+      - { template: standard/delivery, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }

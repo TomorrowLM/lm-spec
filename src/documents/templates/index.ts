@@ -4,15 +4,15 @@ import path from 'node:path';
 import { packageRoot, projectPath, type PlainObject } from '../../project/config/index.js';
 
 /**
- * 全局模板可由 CLI 直接取用；流程模板使用 <flow>/<name> 命名空间，避免不同流程互相覆盖。
+ * 内置文档模板都按流程命名空间组织，避免不同流程共用同一份骨架。
  * 项目可在 config.templates.dir（默认 .spec/templates）下按模板 ID 放置同名文件覆盖。
  */
-export const BUILTIN_GLOBAL_TEMPLATE_NAMES = ['requirements', 'design', 'plan', 'rework', 'evidence', 'feature'] as const;
 export const BUILTIN_FLOW_TEMPLATE_NAMES = [
-  'standard/requirements', 'standard/evidence',
-  'front-end/requirements', 'front-end/evidence',
+  'standard/requirements', 'standard/design', 'standard/plan', 'standard/design-plan',
+  'standard/task-result', 'standard/evidence', 'standard/feature', 'standard/rework', 'standard/delivery',
+  'front-end/feature-design', 'front-end/implementation-plan', 'front-end/task-result', 'front-end/evidence', 'front-end/feature', 'front-end/rework',
 ] as const;
-export const BUILTIN_TEMPLATES = [...BUILTIN_GLOBAL_TEMPLATE_NAMES, ...BUILTIN_FLOW_TEMPLATE_NAMES] as const;
+export const BUILTIN_TEMPLATES = [...BUILTIN_FLOW_TEMPLATE_NAMES] as const;
 
 /** 内置模板 ID 清单；init 会结合所选流程筛选流程级模板。 */
 export const BUILTIN_TEMPLATE_NAMES: string[] = [...BUILTIN_TEMPLATES];

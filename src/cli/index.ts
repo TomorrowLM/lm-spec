@@ -34,6 +34,7 @@ import { applyClean, previewClean, type CleanPreview } from '../project/clean/in
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from './shared.js';
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
 import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
+import { commandNodeComplete } from './commands/node.js';
 import { commandUserConfig, commandUpdate } from './commands/user.js';
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
   init: commandInit,
@@ -175,11 +176,14 @@ const COMMAND_USAGE: Record<string, string[]> = {
   task: [
     'lm-spec task start|status|next|confirm|reject|check|archive',
     'lm-spec task dispatch|submit|review|rework|resume <taskId>',
-    'lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--manual] [--parallel --write-scope path,...]',
+    'lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent] [--manual] [--parallel --write-scope path,...]',
     'lm-spec task list [--status <state>]',
     'lm-spec task show <taskId>',
     '',
-    'agent 与 check 节点可派任务；approval 用 confirm，doc 用 feature preview / apply。',
+    'taskSplit 节点可按 taskTarget 将编码 task 登记到 taskExecution 节点；普通 agent/check 阶段用 node complete 登记 outputs。',
+  ],
+  node: [
+    'lm-spec node complete <node> [--design <slug>]   校验已声明的 outputs 并登记阶段完成',
   ],
   feature: [
     'lm-spec feature preview --module <m> [--feature <f>] --content "..." | --file <f>',
@@ -230,6 +234,12 @@ export async function main(argv: string[]): Promise<void> {
     const handler = sub ? handlers[sub] : undefined;
     if (!handler) throw new Error('task 需要 start|status|next|confirm|reject|check|archive|add|list|show|dispatch|submit|review|rework|resume');
     await handler(root, parsed);
+    return;
+  }
+  if (name === 'node') {
+    const sub = parsed.positional.shift();
+    if (sub !== 'complete') throw new Error('node 需要 complete');
+    await commandNodeComplete(root, parsed);
     return;
   }
   if (name === 'runtime') {

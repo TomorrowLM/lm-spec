@@ -47,7 +47,8 @@ export async function commandStart(root: string, parsed: ParsedArgs): Promise<vo
   const base = await loadProjectContext(root);
   const flow = flagValue(parsed.flags, 'flow') ?? base.config.flows.default;
   const context = await createDesignContext(root, slug, flow, flagValue(parsed.flags, 'date'));
-  const nodes: FlowNode[] = context.flow.nodes.map(node => ({ id: node.id, type: node.type, dependsOn: node.dependsOn ?? [] }));
+  const nodes: FlowNode[] = context.flow.nodes.map(node => ({ id: node.id, type: node.type, taskSplit: node.taskSplit === true,
+    ...(typeof node.taskTarget === 'string' ? { taskTarget: node.taskTarget } : {}), taskExecution: node.taskExecution === true, dependsOn: node.dependsOn ?? [] }));
   const relative = await ledgerPath(context);
   const title = flagValue(parsed.flags, 'title') ?? slug;
   const requested = flagValue(parsed.flags, 'level');
@@ -124,8 +125,11 @@ export async function commandTaskAdd(root: string, parsed: ParsedArgs): Promise<
   const dependsOn = (flagValue(parsed.flags, 'depends-on') ?? '').split(',').map(item => item.trim()).filter(Boolean);
   const resources = (flagValue(parsed.flags, 'resource') ?? '').split(',').map(item => item.trim()).filter(Boolean);
   const writeScope = (flagValue(parsed.flags, 'write-scope') ?? '').split(',').map(item => item.trim()).filter(Boolean);
+  const mode = flagValue(parsed.flags, 'mode');
+  if (mode && mode !== 'inline' && mode !== 'subagent') throw new Error('--mode 只能是 inline 或 subagent');
+  if (mode && hasFlag(parsed.flags, 'manual')) throw new Error('--mode 与 --manual 不能同时使用');
   output(await createTask(root, context, prepared, { nodeId, title, id: flagValue(parsed.flags, 'id'), dependsOn, resources, writeScope,
-    agent: flagValue(parsed.flags, 'agent') ?? 'auto', manual: hasFlag(parsed.flags, 'manual'), parallel: hasFlag(parsed.flags, 'parallel') }));
+    agent: flagValue(parsed.flags, 'agent') ?? 'auto', manual: hasFlag(parsed.flags, 'manual'), mode: mode as 'inline' | 'subagent' | undefined, parallel: hasFlag(parsed.flags, 'parallel') }));
 }
 
 export async function commandTaskList(root: string, parsed: ParsedArgs): Promise<void> {
@@ -173,13 +177,37 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   await mkdir(path.dirname(briefAbsolute), { recursive: true });
   if (!task.task) await writeFile(briefAbsolute, await taskBrief(context, node, task as unknown as PlainObject, ledger.title), 'utf8');
   const files = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
-  const prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。完成后必须在工作区 ${root} 内执行 lm-spec task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
-  if (hasFlag(parsed.flags, 'manual')) {
+  let prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。完成后必须在工作区 ${root} 内执行 lm-spec task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
+  if ((task.execution ? task.execution.mode === 'inline' : false) || hasFlag(parsed.flags, 'manual')) {
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
     output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
     return;
   }
   if (!kind) { const reason = '无法确认当前 Agent，请使用 --agent 指定 copilot 或 dsh'; await runOperation(root, relative, { type: 'block', taskId, reason }); throw new Error(reason); }
+  if (kind === 'dsh') {
+    const sections: string[] = [prompt, `\n工作区：${root}`, `任务简报：\n${await readFile(briefAbsolute, 'utf8')}`];
+    const includedSkills: string[] = [];
+    const missingSkills: string[] = [];
+    for (const resource of (task.resources ?? []) as string[]) {
+      const candidates = [path.isAbsolute(resource) ? resource : path.resolve(root, resource), path.resolve(root, context.designRef, resource)];
+      let content: string | undefined;
+      for (const candidate of candidates) { try { content = await readFile(candidate, 'utf8'); break; } catch { /* try next declared location */ } }
+      if (content !== undefined) sections.push(`\n附加资料 ${resource}：\n${content}`);
+    }
+    const skillNames = (node.prerequisites as PlainObject | undefined)?.skills;
+    for (const skillName of Array.isArray(skillNames) ? skillNames : []) {
+      if (typeof skillName !== 'string') continue;
+      const skillPaths = [path.join(projectSkillsRoot(root), skillName, 'SKILL.md'), path.join(sharedSkillsRoot(), skillName, 'SKILL.md')];
+      for (const skillPath of skillPaths) {
+        try { sections.push(`\n技能 ${skillName}（${skillPath}）完整指令：\n${await readFile(skillPath, 'utf8')}`); includedSkills.push(skillName); break; } catch { /* try shared skills */ }
+      }
+      if (!includedSkills.includes(skillName)) missingSkills.push(skillName);
+    }
+    const nativePrompt = sections.join('\n');
+    output({ message: `已准备原生子代理任务包：${taskId}`, executor: 'dsh-native-subagent', runId, tool: 'lm_spec_start_subagent', arguments: { prompt: nativePrompt, label: task.title }, briefFile: briefRelative, files, includedSkills, missingSkills,
+      instructions: '在当前 DSH 主会话调用 lm_spec_start_subagent，并将 arguments 原样传入。工具返回子代理结果后，确认其已按简报执行 lm-spec task submit；若启动或执行失败，使用 lm-spec task block 回写失败。缺失技能要先补齐或按 blocked 处理。' });
+    return;
+  }
   const launch = await startAgentTask({ root, ledgerPath: relative, taskId, runId, kind,
     options: () => adapterOptions(context, kind),
     request: { workspaceRoot: root, prompt, files, sessionId: taskSession(task)?.sessionId } });
@@ -237,7 +265,7 @@ export async function commandReview(root: string, parsed: ParsedArgs): Promise<v
   const attempt = taskReworkCount(task) + 1;
   let reworkContent: string | undefined;
   if (!passed) {
-    const template = await resolveTemplate(root, context.templatesDir, 'rework');
+    const template = await resolveTemplate(root, context.templatesDir, `${context.flowName}/rework`);
     if (template) {
       reworkContent = renderTemplate(template.content, {
         taskId, taskTitle: String(task.title ?? ''), resultFile: String(task.resultFile ?? ''),

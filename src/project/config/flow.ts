@@ -54,8 +54,30 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
     const node = object(candidate, '流程节点'); validName(node.id, '节点 ID');
     if (nodes.has(node.id)) throw new Error(`流程 ${name} 存在重复节点: ${node.id}`);
     if (!['agent', 'approval', 'check', 'doc'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
+    if (node.taskSplit !== undefined && typeof node.taskSplit !== 'boolean') throw new Error(`节点 ${node.id} 的 taskSplit 必须是布尔值`);
+    if (node.executionModeRequired !== undefined && typeof node.executionModeRequired !== 'boolean') throw new Error(`节点 ${node.id} 的 executionModeRequired 必须是布尔值`);
+    if (node.executionModeRequired === true && node.taskSplit !== true) throw new Error(`节点 ${node.id} 设置 executionModeRequired 时必须声明 taskSplit: true`);
+    if (node.taskTarget !== undefined && typeof node.taskTarget !== 'string') throw new Error(`节点 ${node.id} 的 taskTarget 必须是节点 ID`);
+    if (node.taskExecution !== undefined && typeof node.taskExecution !== 'boolean') throw new Error(`节点 ${node.id} 的 taskExecution 必须是布尔值`);
+    if ((node.taskSplit === true || node.taskExecution === true) && node.type !== 'agent') throw new Error(`节点 ${node.id} 只有 agent 节点可以声明 taskSplit/taskExecution`);
+    if (node.taskTarget !== undefined && node.taskSplit !== true) throw new Error(`节点 ${node.id} 声明 taskTarget 时必须设置 taskSplit: true`);
+    if (node.taskExecution === true && node.taskSplit === true) throw new Error(`节点 ${node.id} 不能同时作为任务拆分节点和任务执行节点`);
     if (node.dependsOn !== undefined && (!Array.isArray(node.dependsOn) || node.dependsOn.some((id: any) => typeof id !== 'string'))) throw new Error(`节点 ${node.id} 依赖格式无效`);
     nodes.set(node.id, node);
+  }
+  for (const node of nodes.values()) {
+    if (node.taskTarget !== undefined) {
+      const target = nodes.get(node.taskTarget);
+      if (!target) throw new Error(`节点 ${node.id} 的 taskTarget 不存在：${node.taskTarget}`);
+      if (target.type !== 'agent' || target.taskExecution !== true) throw new Error(`节点 ${node.id} 的 taskTarget ${node.taskTarget} 必须是 taskExecution: true 的 agent 节点`);
+      const dependsOnPlanner = (id: string, seen = new Set<string>()): boolean => {
+        if (id === node.id) return true;
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return (nodes.get(id)?.dependsOn ?? []).some((dependency: string) => dependsOnPlanner(dependency, seen));
+      };
+      if (!dependsOnPlanner(target.id)) throw new Error(`节点 ${node.id} 的任务执行目标 ${target.id} 必须依赖该任务拆分节点`);
+    }
   }
   const visiting = new Set<string>(), visited = new Set<string>();
   function visit(id: string): void {

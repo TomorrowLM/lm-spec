@@ -214,25 +214,38 @@ test('适配器不可用时任务转 blocked，不会停在 running', async () =
   } finally { await rmAll(root); }
 });
 
-test('派发执行者随当前宿主：DSH 环境用 dsh，VS Code 环境用 copilot，--agent 仍最高', async () => {
+test('DSH 环境输出包含简报与技能正文的原生子代理任务包', async () => {
   const root = await workspace();
   try {
-    cli(root, 'task', 'start', 'demo', '--title', '示例');
+    await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
+    await mkdir(path.join(root, '.agents', 'skills', 'test-skill'), { recursive: true });
+    await writeFile(path.join(root, '.agents', 'skills', 'test-skill', 'SKILL.md'), '# Skill injection evidence\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'handoff.yaml'), [
+      'version: 1', 'name: handoff', 'title: Native handoff test', 'nodes:',
+      '  - id: implementation', '    type: agent', '    taskSplit: true', '    prerequisites:', '      skills: [test-skill]',
+      '    instructions: Implement the task.', '',
+    ].join('\n'));
+    await writeFile(path.join(root, '.spec', 'config.yaml'), [
+      'version: 1', 'flows:', '  enabled: [standard, handoff]', '  default: handoff',
+      'output:', '  root: docs', '  features:', '    dir: features', '  changes:', '    dir: design',
+      'agents:', '  default: copilot', '',
+    ].join('\n'));
+    await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\ninitialization:\n  skills: [test-skill]\n');
+    cli(root, 'task', 'start', 'demo', '--title', '示例', '--flow', 'handoff');
     const id = await changeId(root);
-    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
-    // 任务登记 executor=copilot（agents.default），但 DSH 环境变量存在时应改用 dsh 适配器。
-    // LM_SPEC_DSH_CLI 指向 node 本体：进程收到 CLI 参数立即报错退出，不会真正启动 DSH 会话；
-    // 派发输出 executor=dsh、账本 sessionRef.kind=dsh-headless 证明宿主判定生效。
-    const inDsh = cliEnv(root, { DSH_SHELL: '1', LM_SPEC_DSH_CLI: process.execPath }, 'task', 'dispatch', 'task-0001', '--change', id);
+    cli(root, 'task', 'add', 'implementation', '--title', '实现', '--change', id);
+    // DSH 环境不启动独立 headless 进程，而输出由当前主 Agent 调用宿主原生工具的任务包。
+    const inDsh = cliEnv(root, { DSH_SHELL: '1' }, 'task', 'dispatch', 'task-0001', '--change', id);
     assert.equal(inDsh.status, 0, inDsh.text);
-    assert.equal(inDsh.json.executor, 'dsh');
+    assert.equal(inDsh.json.executor, 'dsh-native-subagent');
+    assert.equal(inDsh.json.tool, 'lm_spec_start_subagent');
+    assert.deepEqual(inDsh.json.includedSkills, ['test-skill']);
+    assert.deepEqual(inDsh.json.missingSkills, []);
+    assert.match(inDsh.json.arguments.prompt, /# lm-spec 任务简报/);
+    assert.match(inDsh.json.arguments.prompt, /Skill injection evidence/);
+    assert.match(inDsh.json.arguments.prompt, /lm-spec task submit task-0001/);
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
-    assert.equal(ledger.tasks[0].runtimes[0].sessionRef.kind, 'dsh-headless');
-    // 显式 --agent 覆盖宿主判定：新任务登记 executor=copilot，DSH 环境下显式指定 nope 应报未知类型而非选 dsh。
-    cli(root, 'task', 'add', 'discovery', '--title', '调研2', '--id', 'task-0002', '--change', id);
-    const explicit = cliEnv(root, { DSH_SHELL: '1' }, 'task', 'dispatch', 'task-0002', '--agent', 'nope', '--change', id);
-    assert.equal(explicit.status, 1);
-    assert.match(explicit.text, /串行|未知的 Agent 类型/);
+    assert.equal(ledger.tasks[0].runtimes[0].status, 'starting');
   } finally { await rmAll(root); }
 });
 

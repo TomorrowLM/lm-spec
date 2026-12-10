@@ -20,7 +20,8 @@ export interface FlowView {
   mergedGroup: string[];
 }
 
-const FINAL_NODE_STATUSES = ['reviewed', 'confirmed'];
+const REVIEWED_NODE_STATUSES = ['reviewed', 'confirmed'];
+const isTaskExecutor = (node: PlainObject): boolean => node.taskExecution === true || (node.taskSplit === true && node.taskTarget === undefined);
 
 /**
  * 按流程与需求级别计算合并评审计划，供 `start` 写入账本。
@@ -96,12 +97,20 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
   const isGroupApproval = (id: string): boolean => group.includes(id) && views.get(id)?.type === 'approval';
   // 合并窗口内的节点把组内确认点延后到同一次评审；窗口外的节点仍按确认点门禁。
   const gatingDeps = (view: NodeView): string[] => (window.has(view.id) ? view.dependsOn.filter(id => !isGroupApproval(id)) : view.dependsOn);
-  const dependenciesSatisfied = (view: NodeView): boolean => gatingDeps(view).every(id => FINAL_NODE_STATUSES.includes(views.get(id)?.status ?? 'pending'));
+  const dependencyComplete = (id: string): boolean => {
+    const dependency = views.get(id);
+    if (!dependency) return false;
+    if (REVIEWED_NODE_STATUSES.includes(dependency.status)) return true;
+    // 普通阶段完成 outputs 校验即可解锁；编码 task 节点必须等所有任务 reviewed。
+    return dependency.status === 'completed' && !isTaskExecutor(definitions.get(id) ?? {});
+  };
+  const dependenciesSatisfied = (view: NodeView): boolean => gatingDeps(view).every(dependencyComplete);
   const sequence = topoOrder(views);
 
   // 第一遍：先推导执行节点。组内确认点在第一遍按未完成对待，因此下游（如实现任务）不会被合并评审放宽。
   for (const id of sequence) {
     const view = views.get(id)!;
+    const definition = definitions.get(id) ?? {};
     if (view.type === 'approval') continue;
     // doc 节点没有任务，完成依据是已确认落库的功能说明；已记录则保留，不被推导重置。
     if (view.type === 'doc' && (ledger.nodes.find(item => item.id === id)?.appliedTargets?.length ?? 0) > 0) {
@@ -109,13 +118,21 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
       view.hint = '功能说明已确认写入';
       continue;
     }
+    const recordedNode = ledger.nodes.find(item => item.id === id);
+    if (view.type !== 'approval' && !isTaskExecutor(definition) && view.tasks.length === 0 && recordedNode?.status === 'completed') {
+      view.status = 'completed';
+      view.hint = `阶段已完成${recordedNode.completedOutputs?.length ? `；输出 ${recordedNode.completedOutputs.join('、')}` : ''}`;
+      continue;
+    }
     const aggregate = taskAggregate(view.tasks);
     if (view.tasks.length && aggregate !== 'pending') view.status = aggregate;
-    else if (!dependenciesSatisfied(view)) { view.status = 'pending'; view.waitingOn = gatingDeps(view).filter(dep => !FINAL_NODE_STATUSES.includes(views.get(dep)?.status ?? 'pending')).map(dep => views.get(dep)?.name ?? dep).join('、'); view.hint = `依赖 ${view.waitingOn}`; }
+    else if (!dependenciesSatisfied(view)) { view.status = 'pending'; view.waitingOn = gatingDeps(view).filter(dep => !dependencyComplete(dep)).map(dep => views.get(dep)?.name ?? dep).join('、'); view.hint = `依赖 ${view.waitingOn}`; }
     else {
       view.status = 'ready';
       if (view.type === 'check') view.hint = '按节点声明的 commands 在项目内执行检查，并把结果写入 evidence 文件';
       else if (view.type === 'doc') view.hint = '整理功能说明变更，经 lm-spec feature preview / apply 确认后落库';
+      else if (definition.taskExecution === true && view.tasks.length === 0) view.hint = '等待任务拆分节点登记归属此节点的编码 task';
+      else if (['agent', 'check'].includes(view.type) && !isTaskExecutor(definition)) view.hint = `执行阶段并写入 outputs，完成后运行 lm-spec node complete ${view.id}`;
       else if (group.length && window.has(view.id) && view.dependsOn.some(isGroupApproval)) view.hint = '轻量路径：可与合并确认点一起评审';
     }
   }
@@ -125,7 +142,7 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
     const view = views.get(id)!;
     if (['confirmed', 'rejected'].includes(view.status)) return true;
     const source = gatingDeps(view);
-    return source.length > 0 && source.every(dep => ['completed', 'reviewed'].includes(views.get(dep)?.status ?? 'pending'));
+    return source.length > 0 && source.every(dep => dependencyComplete(dep));
   });
   for (const id of sequence) {
     const view = views.get(id)!;
@@ -140,15 +157,15 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
       view.status = groupSourcesReady ? 'waiting' : 'pending';
       view.waitingOn = view.status === 'waiting'
         ? group.filter(item => item !== view.id).map(item => views.get(item)?.name ?? item).join('、')
-        : source.filter(node => !['completed', 'reviewed'].includes(node.status)).map(node => node.name).join('、');
+        : source.filter(node => !dependencyComplete(node.id)).map(node => node.name).join('、');
       view.hint = view.status === 'waiting'
         ? (group.length > 1 ? `与 ${view.waitingOn} 合并为一次确认` : `等待确认：${view.name}`)
         : `依赖 ${view.waitingOn}`;
       continue;
     }
-    const ready = view.dependsOn.length > 0 && source.every(node => node.status === 'completed' || node.status === 'reviewed');
+    const ready = view.dependsOn.length > 0 && source.every(node => dependencyComplete(node.id));
     view.status = ready ? 'waiting' : 'pending';
-    view.waitingOn = ready ? '' : view.dependsOn.filter(dep => !['completed', 'reviewed'].includes(views.get(dep)?.status ?? 'pending')).map(dep => views.get(dep)?.name ?? dep).join('、');
+    view.waitingOn = ready ? '' : view.dependsOn.filter(dep => !dependencyComplete(dep)).map(dep => views.get(dep)?.name ?? dep).join('、');
     view.hint = ready ? `等待确认：${view.name}` : `依赖 ${view.waitingOn}`;
   }
 
@@ -156,7 +173,7 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
   const waiting = ordered.filter(node => node.status === 'waiting');
   const blocked = ordered.filter(node => ['blocked', 'failed'].includes(node.status));
   const active = ordered.filter(node => ['ready', 'running'].includes(node.status));
-  const finished = ordered.filter(node => FINAL_NODE_STATUSES.includes(node.status) || node.status === 'waiting');
+  const finished = ordered.filter(node => dependencyComplete(node.id) || node.status === 'waiting');
 
   let flowStatus: FlowView['flowStatus'] = 'running';
   if (waiting.length) flowStatus = 'waiting_confirmation';
@@ -173,7 +190,16 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
     nextActions.push(`lm-spec task confirm ${node.id} --note "结论"`);
   }
   for (const node of blocked) nextActions.push(`先处理 ${node.name} 的阻塞原因，再 lm-spec task list --status blocked`);
-  for (const node of active.filter(item => item.status === 'ready' && item.type === 'agent')) nextActions.push(`lm-spec task add ${node.id} --title "..."`);
+  for (const node of active.filter(item => item.status === 'ready' && item.type === 'agent')) {
+    const definition = definitions.get(node.id) ?? {};
+    if (definition.taskSplit === true) nextActions.push(`lm-spec task add ${node.id} --title "..."${typeof definition.taskTarget === 'string' ? `（任务归属 ${definition.taskTarget}）` : ''}`);
+    else if (definition.taskExecution === true && !node.tasks.length) nextActions.push(`等待任务拆分节点登记 ${node.id} 的编码 task`);
+    else if (definition.taskExecution === true) {
+      for (const task of node.tasks.filter(item => item.status === 'pending')) nextActions.push(`lm-spec task dispatch ${task.id}`);
+    }
+    else nextActions.push(`执行阶段 ${node.id} 并写入 outputs，然后运行 lm-spec node complete ${node.id}`);
+  }
+  for (const node of active.filter(item => item.status === 'ready' && item.type === 'check' && !isTaskExecutor(definitions.get(item.id) ?? {}))) nextActions.push(`执行检查并写入 outputs，然后运行 lm-spec node complete ${node.id}`);
   for (const task of ledger.tasks.filter(item => item.status === 'rework_requested')) nextActions.push(`lm-spec task rework ${task.id} --result <新结果文件>`);
   for (const task of ledger.tasks.filter(item => item.status === 'completed')) nextActions.push(`lm-spec task review ${task.id} --pass --note "..."`);
   return { nodes: ordered, flowStatus, nextActions, mergedGroup: pendingGroup };
