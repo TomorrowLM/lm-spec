@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
-import { packageRoot, projectPath, readLayered, readYaml, validName, type FeatureMode, type PlainObject, refreshCache } from '../config/index.js';
-import { BUILTIN_TEMPLATE_NAMES, builtinTemplatePath } from '../../documents/templates/index.js';
+import { packageRoot, projectPath, readLayered, readYaml, validName, loadFlow, type FeatureMode, type PlainObject, refreshCache } from '../config/index.js';
+import { BUILTIN_GLOBAL_TEMPLATE_NAMES, validTemplateId, resolveTemplate } from '../../documents/templates/index.js';
 import { copySkillFiles, listSharedSkills, sharedSkillsRoot } from '../../resources/skills/index.js';
 import { probeResources } from '../../resources/probe.js';
 import { type ResourceProbe } from '../../resources/types.js';
@@ -252,6 +252,25 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   return state;
 }
 
+/** 收集所选流程明确引用的文档模板 ID，供 init 只复制这些流程级模板。 */
+async function selectedFlowTemplateIds(root: string, flows: string[], projectVars: PlainObject): Promise<string[]> {
+  const names = new Set<string>();
+  for (const flowName of flows) {
+    const flow = await loadFlow(root, flowName, projectVars);
+    for (const node of flow.nodes) {
+      if (node.outputs === undefined) continue;
+      if (!Array.isArray(node.outputs)) throw new Error(`流程 ${flowName} 节点 ${node.id} 的 outputs 必须是列表`);
+      for (const output of node.outputs) {
+        if (!isRecord(output)) throw new Error(`流程 ${flowName} 节点 ${node.id} 的 outputs 每项必须是对象`);
+        if (output.template === undefined) continue;
+        validTemplateId(output.template, `流程 ${flowName} 节点 ${node.id} 的 outputs.template`);
+        names.add(output.template);
+      }
+    }
+  }
+  return [...names];
+}
+
 /**
  * 生成初始化预览：只读项目与内置资源，不写任何文件。
  * 已存在的文件一律标记 skip-existing，applyInit 不会覆盖或追加修改。
@@ -263,6 +282,22 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   const skipped: string[] = [];
   const warnings: string[] = [];
   const existing = await readExistingState(root, chosen);
+
+  // 将用户选中的内置流程作为项目副本落到 .spec/flows，供团队按项目定制。
+  // 已存在的同名流程是项目覆盖文件，始终保留，不用包内版本覆盖。
+  for (const flowName of chosen.flows) {
+    const target = `.spec/flows/${flowName}.yaml`;
+    if (await exists(await projectPath(root, target))) {
+      skipped.push(target);
+      continue;
+    }
+    const source = path.join(packageRoot, 'assets', 'flows', `${flowName}.yaml`);
+    try {
+      files.push({ path: target, content: await readFile(source, 'utf8'), action: 'create' });
+    } catch (error) {
+      throw new Error(`无法复制所选流程 ${flowName} 到 ${target}：${(error as Error).message}`, { cause: error });
+    }
+  }
 
   // 先按流程声明与用户选择汇总需要检查的资源，再逐项探测真实存在性。
   const declaredScan = await collectFlowResources(root, chosen.flows, existing.variables);
@@ -413,17 +448,32 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   }
 
   if (chosen.templates === 'copy') {
-    for (const name of BUILTIN_TEMPLATE_NAMES) {
+    // 全局模板继续作为公共骨架提供；流程级模板只落地用户本次选中的流程所引用的部分。
+    const templateNames = new Set([
+      ...BUILTIN_GLOBAL_TEMPLATE_NAMES,
+      ...await selectedFlowTemplateIds(root, chosen.flows, existing.variables),
+    ]);
+    for (const name of templateNames) {
       const target = `${existing.templatesDir}/${name}.md`;
       if (await exists(await projectPath(root, target))) { skipped.push(target); continue; }
       try {
-        files.push({ path: target, content: await readFile(builtinTemplatePath(name), 'utf8'), action: 'create' });
-      } catch {
-        warnings.push(`内置模板 ${name} 缺失，本项目将只使用包内版本，请确认 lm-spec 安装完整`);
+        const resolved = await resolveTemplate(root, existing.templatesDir, name);
+        if (!resolved) {
+          warnings.push(`流程或公共模板引用 ${name}，但项目和 lm-spec 包内都没有对应模板`);
+          continue;
+        }
+        files.push({ path: target, content: resolved.content, action: 'create' });
+        const segments = name.split('/');
+        for (let index = 1; index < segments.length; index++) {
+          const directory = `${existing.templatesDir}/${segments.slice(0, index).join('/')}`;
+          if (!(await exists(await projectPath(root, directory))) && !directories.includes(directory)) directories.push(directory);
+        }
+      } catch (error) {
+        warnings.push(`无法复制文档模板 ${name}：${(error as Error).message}`);
       }
     }
   } else {
-    warnings.push('本次未复制内置文档模板，流程节点套用模板时直接使用 lm-spec 包内版本；需要定制时执行 lm-spec init --templates copy');
+    warnings.push('本次未复制文档模板；已有项目模板照常使用，缺少时回退到 lm-spec 包内版本；需要复制模板供定制时执行 lm-spec init --templates copy');
   }
   if (available.mcps.length) warnings.push(`MCP ${available.mcps.join('、')} 已在宿主配置中命中，lm-spec 只登记名称，不安装服务也不修改宿主配置`);
 

@@ -42,6 +42,8 @@ lm-spec init
 
 向导确认的资源安装或 MCP 配置可能立即生效；最后取消项目初始化不会撤销已经确认的资源操作。
 
+初始化会把所选流程的 YAML 复制到 `.spec/flows/`，后续可直接在项目中定制；已有同名文件会保留。CLI 从 `.spec/flows/` 读取项目流程，并将合并结果生成到 `.spec/.cache/flow/`。
+
 ## 项目目录
 
 初始化结果取决于选择与项目已有文件，常用位置如下：
@@ -65,6 +67,8 @@ lm-spec init
 ```
 
 `output` 决定文档根目录、功能说明和需求文档的实际路径。流程和文档模板的项目副本可按项目需要调整。
+
+流程节点在 `outputs[].template` 中显式填写模板 ID。不同流程可以使用不同文档，例如 `standard/requirements` 与 `front-end/requirements`；对应文件放在 `assets/templates/<模板ID>.md`，项目定制副本放在 `.spec/templates/<模板ID>.md`。项目文件按完整 ID 覆盖同 ID 的内置模板，不会跨流程回退。初始化时会复制全局模板和所选流程引用的流程级模板；也可以运行 `lm-spec template front-end/requirements` 查看骨架。
 
 ## 团队配置与个人配置
 

@@ -12,7 +12,6 @@ import { runOperation } from '../runtime/client.js';
 import { runtimeEndpoint } from '../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/outputs.js';
-import { BUILTIN_TEMPLATE_NAMES, renderTemplate, resolveTemplate } from '../documents/templates/index.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../project/init/index.js';
 import { syncBidirectional } from '../project/sync/bidirectional.js';
 import { applyFeature, previewFeature, type FeaturePreview } from '../documents/features/index.js';
@@ -189,10 +188,10 @@ const COMMAND_USAGE: Record<string, string[]> = {
   ],
   template: [
     'lm-spec template                       列出模板及其来源',
-    'lm-spec template <name> [--var k=v,..] [--json]',
+    'lm-spec template <templateId> [--var k=v,..] [--json]',
     '',
     '默认输出 Markdown 骨架，元信息走 stderr；--json 输出结构化结果。',
-    '项目 templates.dir 下的同名文件覆盖内置模板。',
+    'template ID 可写为 flow/name；项目 templates.dir/<template ID>.md 优先于包内模板。',
   ],
   runtime: [
     'lm-spec runtime          前台常驻运行进程，Ctrl+C 退出',

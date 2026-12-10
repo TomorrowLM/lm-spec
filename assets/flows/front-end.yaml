@@ -51,7 +51,7 @@ nodes:
       外部 PRD / 设计稿的技术细节与现行源码冲突时，列出偏差交下一步确认。
       截图本阶段只用于调研。
     outputs:
-      - { template: requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
+      - { template: front-end/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
 
   - id: p1-approval
     name: Phase1 确认
@@ -143,7 +143,7 @@ nodes:
       - "{flow.lint}"
       - "{flow.build}"
     outputs:
-      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   # ── Phase 5 验收与审查 ─────────────────────────────────────
   - id: p5-verify
@@ -158,7 +158,7 @@ nodes:
       每项记录通过 / 失败 / 未验证 / 阻塞；工具能力缺失导致无法验证的写未验证，不推断为通过。
       验收失败时记录证据并发起返工；修复后重新执行受影响的验证。
     outputs:
-      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: p5-review
     name: 代码审查
@@ -171,7 +171,7 @@ nodes:
       Minor 记录处理状态，不把未处理的写成无问题。
       审查不通过时记录问题和证据并发起返工；修复后重新审查受影响部分。
     outputs:
-      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: p5-approval
     name: Phase5 确认验收结论

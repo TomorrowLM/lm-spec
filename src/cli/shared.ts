@@ -12,7 +12,6 @@ import { runOperation } from '../runtime/client.js';
 import { runtimeEndpoint } from '../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/outputs.js';
-import { BUILTIN_TEMPLATE_NAMES, renderTemplate, resolveTemplate } from '../documents/templates/index.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../project/init/index.js';
 import { syncBidirectional } from '../project/sync/bidirectional.js';
 import { applyFeature, previewFeature, type FeaturePreview } from '../documents/features/index.js';

@@ -289,7 +289,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 如果项目已有配置，初始化保留原内容，不静默改动默认流程或资源选择；用户的新选择与已有配置冲突时，报告未应用的内容。非交互场景应由调用方明确提供选择和确认，无法确定时暂停并提示，不把预选项当作已确认。
 
-内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent 工具、流程、功能说明模式与文档目录、`AGENTS.md` 是否注入、技能放置与技能、MCP 放置与 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`AGENTS.md` 只提供注入与不注入两项；缺失模板固定复制供项目定制。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。项目需要定制时，可在 `.spec/flows/` 创建同名 YAML 作为覆盖，已有同名文件保留。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
+内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent 工具、流程、功能说明模式与文档目录、`AGENTS.md` 是否注入、技能放置与技能、MCP 放置与 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`init` 会把所选内置流程 YAML 复制到 `.spec/flows/`；同名项目流程保留。`AGENTS.md` 只提供注入与不注入两项；模板默认复制供项目定制，也可选择跳过。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
 
 流程 YAML 的占位符直接引用**合并配置树**：整个 YAML 就是变量空间，`{output.root}`、`{output.features.dir}`、`{agents.default}` 等带点路径按层取值，无需预注册变量；用户改配置后自动跟随。`{project.*}` 读项目 `variables`，`{flow.*}` 读本流程 `variables`（其值先按配置树解析）。例如 front-end 的页面注册表默认 `pageRegistry: "{output.root}/{output.features.dir}/pages.yaml"`——`features.dir` 改成 `pages` 后自动指向 `docs/pages/pages.yaml`，不写死路径。dispatch 简报的 instructions 同样展开这些路径占位符。
 
@@ -401,7 +401,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
   → 项目 .spec/config.yaml（团队公共：流程、路径、命名、默认 features.mode、执行宿主）  进 Git
     → 项目 .spec/user.yaml（个人覆盖：本机相关与写入位置，可覆盖任意同名键）  不进 Git
       → 项目 flows/<name>.yaml（同名覆盖内置流程）
-        → 项目 .spec/templates/<name>.md（同名覆盖内置模板，目录由 templates.dir 配置）
+        → 项目 .spec/templates/<templateId>.md（同 ID 覆盖内置模板；templateId 可含 flow/name）
 ```
 
 `config.yaml` 是团队共享基线，被视为 init 生成的默认配置：重跑 `lm-spec init` 会按本次选择直接重写它（`variables` 原样保留，避免流程里的 `{project.x}` 失效），再由团队编辑并提交。`user.yaml` 是本机状态与个人定制层：新分层格式保留个人覆盖，只由 init/setup 更新 `resources.skills/mcps`；旧版 `initialization` 与 `flowResources` 迁移时移除，其他个人偏好保留；无法解析时保留原文件不动。init 同时把 `.spec/user.yaml` 追加到项目 `.gitignore`（已有则不重复）。个人可在 `user.yaml` 写任意同名键覆盖公共值，例如 `features: { mode: module }` 只改自己的功能说明组织方式，或 `flows: { default: front-end }` 改个人默认流程；未写的键沿用团队配置。
@@ -582,7 +582,7 @@ nodes:
           required: false
       tools: [read, search]
     outputs:
-      - template: requirements
+      - template: standard/requirements
         file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}"
 
   - id: design
@@ -733,18 +733,24 @@ MCP 的「声明」与「获取」分离：
 
 | 模板 | 用途 | 使用位置 |
 | --- | --- | --- |
-| `requirements` | 需求与现状调研 | 流程 `outputs[].template: requirements` |
+| `requirements` | 通用需求与现状调研骨架 | CLI `lm-spec template requirements` |
+| `standard/requirements` | 通用流程的需求与现状调研 | `standard.yaml` 的 `outputs[].template` |
+| `front-end/requirements` | 前端流程的需求与现状调研 | `front-end.yaml` 的 `outputs[].template` |
 | `design` | 技术方案 | 流程 `outputs[].template: design` |
 | `plan` | 实施计划与任务拆分 | 流程 `outputs[].template: plan` |
 | `rework` | 返工要求 | `review --rework` 生成返工文档 |
 | `evidence` | 节点验收证据 | `lm-spec template evidence` 取骨架 |
+| `standard/evidence` | 通用流程的节点验收证据 | `standard.yaml` 的 `outputs[].template` |
+| `front-end/evidence` | 前端流程的节点验收证据 | `front-end.yaml` 的 `outputs[].template` |
 | `feature` | 功能说明 | `lm-spec template feature` 取骨架，配合 `feature preview` |
 
-解析顺序与 §5.1 一致：先看项目 `templates.dir`（默认 `.spec/templates`）下的同名文件，缺失时回退包内版本，两者都没有时按无模板处理并在简报中说明，不因此让命令失败。`init` 默认把六个模板复制到项目模板目录（`--templates copy`），此后项目编辑这些文件即可定制；选择 `--templates skip` 时不落盘，始终使用包内版本，需要定制时再执行一次 `init --templates copy`（已存在文件不会被覆盖）。
+`outputs[].template` 写的是模板 ID，不会按当前流程名称猜测模板。需要流程专属文档时显式写 `front-end/requirements`；多个流程共用时显式写同一个 ID，例如 `requirements`。模板 ID 对应 `assets/templates/<templateId>.md`，项目覆盖文件对应 `templates.dir/<templateId>.md`（默认 `.spec/templates/<templateId>.md`）。解析只匹配完整 ID：先项目同 ID 文件，再包内同 ID 文件；不会从一个流程目录回退到全局或另一个流程的模板。两处都没有时，简报标明模板缺失并保留节点说明的执行方式。
+
+`lm-spec template` 列出内置模板和项目模板目录中的自定义模板；可用 `lm-spec template front-end/requirements` 查看指定骨架。`init --templates copy` 会复制全局模板，并额外复制本次选中流程实际引用的流程级模板；已存在文件不会覆盖。选择 `--templates skip` 时不复制，仍可使用包内版本。
 
 生效方式分三类：
 
-1. **节点产出**：`dispatch` 把套用了变量的骨架直接写进任务简报的「产出文档骨架」一节，子 Agent 不必再猜结构；简报同时报告模板来源与未替换的占位符。
+1. **节点产出**：`dispatch` 按节点声明的完整模板 ID 读取骨架，把套用了变量的内容写进任务简报「产出文档骨架」一节；简报同时报告模板来源与未替换的占位符。
 2. **中控写入**：`review --rework` 生成的返工文档使用 `rework` 模板，填入任务、迭代次数、审查意见和下一版结果路径。
 3. **按需取用**：`evidence` 与 `feature` 不由命令自动生成，用 `lm-spec template <名称> [--var k=v,...] [--json]` 取得骨架后重定向到目标文件。
 
@@ -1211,7 +1217,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 | 版本 | 范围 |
 | --- | --- |
-| 首版 | 已实现：`init` / `setup` / `update` / `doctor` / `sync` / `skill` / `catalog` / `agents` / `mcp config` / `template`、配置与变量解析、内置流程加载与同名覆盖、六个内置文档模板及项目同名覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、人工确认与合并确认、任务派发与结构化回写、返工迭代历史、功能说明定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。执行宿主以 `--manual` 内联路径完成端到端验证；Copilot 与 DSH 适配器的命令组装与保守阻塞判定已实现并单测，真实宿主投递需实测。 |
+| 首版 | 已实现：`init` / `setup` / `update` / `doctor` / `sync` / `skill` / `catalog` / `agents` / `mcp config` / `template`、配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、人工确认与合并确认、任务派发与结构化回写、返工迭代历史、功能说明定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。执行宿主以 `--manual` 内联路径完成端到端验证；Copilot 与 DSH 适配器的命令组装与保守阻塞判定已实现并单测，真实宿主投递需实测。 |
 | v1.x+ | 内置 `lm-spec` 技能（按页面/模块定位文档，需先取得无技能基线证据）；DSH 可视化界面接入；更多适配器（Codex CLI、Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；`inputs` 产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
 
 ## 12. 待核实事项
@@ -1243,7 +1249,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 | 术语 | 含义 |
 | --- | --- |
 | 变更 / 需求 | 一次从调研到交付的研发单元，对应配置的需求文档目录下的一个目录 |
-| 文档模板 | 定义某类文档结构的 Markdown 骨架，随 `outputs[].template` 或命令使用；项目同名文件覆盖内置版本 |
+| 文档模板 | 定义某类文档结构的 Markdown 骨架，随 `outputs[].template` 或命令使用；项目同 ID 文件覆盖内置版本 |
 | 功能说明 | 配置的功能说明目录下描述系统当前行为的长期文档 |
 | 节点 | 流程中的一个阶段，例如需求调研、方案确认、编码实现 |
 | 任务 | 节点内可派发、可回写结果、可审查的执行单元 |

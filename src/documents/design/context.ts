@@ -33,7 +33,7 @@ export interface ProjectContext {
   docsRoot: string;
   featuresDir: string;
   designsDir: string;
-  /** 项目文档模板目录，同名文件覆盖 lm-spec 内置模板。 */
+  /** 项目文档模板目录，同模板 ID 文件覆盖 lm-spec 内置模板。 */
   templatesDir: string;
   variables: PlainObject;
 }

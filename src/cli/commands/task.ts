@@ -12,7 +12,7 @@ import { runOperation } from '../../runtime/client.js';
 import { runtimeEndpoint } from '../../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../../nodes/outputs.js';
-import { BUILTIN_TEMPLATE_NAMES, renderTemplate, resolveTemplate } from '../../documents/templates/index.js';
+import { listTemplateNames, renderTemplate, resolveTemplate } from '../../documents/templates/index.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../../project/init/index.js';
 import { syncBidirectional } from '../../project/sync/bidirectional.js';
 import { applyFeature, previewFeature, type FeaturePreview } from '../../documents/features/index.js';
@@ -481,15 +481,15 @@ export async function commandTemplate(root: string, parsed: ParsedArgs): Promise
   const name = parsed.positional[0];
   if (!name) {
     const items = [];
-    for (const item of BUILTIN_TEMPLATE_NAMES) {
+    for (const item of await listTemplateNames(root, base.templatesDir)) {
       const resolved = await resolveTemplate(root, base.templatesDir, item);
       items.push({ name: item, source: resolved?.source ?? '缺失' });
     }
-    output({ templatesDir: base.templatesDir, templates: items, note: `在 ${base.templatesDir}/<名称>.md 放同名文件即可覆盖内置模板` });
+    output({ templatesDir: base.templatesDir, templates: items, note: `模板 ID 可带流程目录；在 ${base.templatesDir}/<模板ID>.md 放置文件即可新增或覆盖` });
     return;
   }
   const resolved = await resolveTemplate(root, base.templatesDir, name);
-  if (!resolved) throw new Error(`模板 ${name} 不存在；可用模板：${BUILTIN_TEMPLATE_NAMES.join('、')}`);
+  if (!resolved) throw new Error(`模板 ${name} 不存在；可用模板：${(await listTemplateNames(root, base.templatesDir)).join('、')}`);
   const provided: PlainObject = {};
   for (const pair of flagValue(parsed.flags, 'var')?.split(',') ?? []) {
     const index = pair.indexOf('=');

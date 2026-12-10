@@ -34,7 +34,7 @@ nodes:
       能从资料确认的事实不重复询问；无法确认的关键问题交用户决定。
       按需求和项目选择技能、MCP 及工具；不要假定某种技术栈。
     outputs:
-      - { template: requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
+      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
 
   - id: discovery-approval
     name: 需求确认
@@ -98,7 +98,7 @@ nodes:
       按已确认的验收标准和项目实际配置选择检查方式并记录证据。
       如实区分通过、失败、未验证和不适用；失败时记录问题并交主 Agent 处理。
     outputs:
-      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: review
     name: 主 Agent 审查
@@ -115,7 +115,7 @@ nodes:
       核对任务结果、实际变更和验证证据；审查通过后才能标记 reviewed。
       不通过时生成返工要求；修复后重新验证和审查受影响部分。
     outputs:
-      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: feature-sync
     name: 功能说明同步
