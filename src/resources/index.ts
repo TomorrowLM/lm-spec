@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { assertVscodeProfile, displayPath, expandProbeGlob, expandTemplate, loadAgents, validProfileId } from './agents.js';
 import { parseJsonc } from './jsonc.js';
+import { dshYamlOptions } from './dsh-yaml.js';
 
 type PlainObject = Record<string, unknown>;
 
@@ -122,7 +123,7 @@ export async function mcpConfigCandidates(root: string, environment: NodeJS.Proc
 /** 从 DSH patch 取已配置的 serverName：既看 insert 列表，也看直接的插件条目。 */
 function dshServerNames(raw: string): string[] {
   try {
-    const parsed = parse(raw);
+    const parsed = parse(raw, dshYamlOptions);
     if (!Array.isArray(parsed)) return [];
     const names: string[] = [];
     for (const item of parsed) {

@@ -7,6 +7,7 @@ import { agentDefinition, assertVscodeProfile, displayPath, expandTemplate, load
 import { loadCatalog, type CatalogMcp, type ResourceCatalog } from './catalog.js';
 import { parseJsonc, stripJsonComments } from './jsonc.js';
 import { tomlServerNames } from './index.js';
+import { dshYamlOptions } from './dsh-yaml.js';
 
 /** 宿主 id 由 assets/agents.yaml 登记，不在代码里写死。 */
 export type McpAgent = string;
@@ -263,7 +264,7 @@ function insertDshPlugin(raw: string | null, name: string, entry: PlainObject, p
   // patch 顶层是数组，必须带列表前缀 "-"，否则会被解析成映射而不是数组元素。
   const block = stringify([{ insert: [{ id: `mcp-${name}`, name: plugin, config }] }], { lineWidth: 0, indent: 2 });
   if (raw === null || !raw.trim()) return block;
-  const document = parseDocument(raw);
+  const document = parseDocument(raw, dshYamlOptions);
   if (document.errors.length) throw new Error(`无法解析 DSH patch 配置：${document.errors[0].message}`);
   const current = document.toJS();
   if (current !== null && current !== undefined && !Array.isArray(current)) throw new Error('DSH 的 cordis.patch.yml 顶层必须是数组');
@@ -275,7 +276,7 @@ function insertDshPlugin(raw: string | null, name: string, entry: PlainObject, p
 function dshHasServer(raw: string | null, name: string): boolean {
   if (raw === null) return false;
   try {
-    const parsed = parse(raw);
+    const parsed = parse(raw, dshYamlOptions);
     if (!Array.isArray(parsed)) return false;
     const entries = parsed.flatMap((item: unknown) => {
       if (!item || typeof item !== 'object') return [];
