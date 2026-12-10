@@ -1,42 +1,24 @@
-initialization:
-  template: standard
-  agentsMd: use-existing
-  templates: copy
-  skillInstall: project
-  docsRoot: docs
-  flows:
-    - standard
-  skills: []
-  mcps: []
-features:
-  mode: module
-flowResources:
-  standard:
-    nodes:
-      discovery:
-        skills: []
-        mcp: []
-      discovery-approval:
-        skills: []
-        mcp: []
-      design-and-plan:
-        skills: []
-        mcp: []
-      plan-approval:
-        skills: []
-        mcp: []
-      implementation:
-        skills: []
-        mcp: []
-      verification:
-        skills: []
-        mcp: []
-      review:
-        skills: []
-        mcp: []
-      feature-sync:
-        skills: []
-        mcp: []
-      delivery:
-        skills: []
-        mcp: []
+# lm-spec 个人配置层：本机资源状态与个人覆盖，不进 Git。
+# resources.skills/mcps 由 init/setup 按本机可用情况同步。
+version: 2
+resources:
+  skills:
+    - an-ui
+    - api-contract
+    - brainstorming
+    - browser-verification
+    - gitnexus
+    - mcp-exe
+    - requesting-code-review
+    - systematic-debugging
+    - test-driven-development
+    - token-saving
+    - verification-before-completion
+    - visual-workflow
+    - writing-doc
+    - writing-skills
+  mcps:
+    - gitnexus
+    - yunxiao
+    - figma
+    - lm-swagger

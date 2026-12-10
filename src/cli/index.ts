@@ -96,7 +96,7 @@ async function taskBrief(context: DesignContext, node: PlainObject, task: PlainO
   for (const spec of specs) {
     if (!spec.template) continue;
     const resolved = await resolveTemplate(context.root, context.templatesDir, spec.template);
-    if (!resolved) { skeletons.push(`- ${spec.path}\n  （模板 ${spec.template} 未找到，按节点说明自行组织）`); continue; }
+    if (!resolved) { skeletons.push(`- ${spec.file}\n  （模板 ${spec.template} 未找到，按节点说明自行组织）`); continue; }
     const rendered = renderTemplate(resolved.content, {
       ...nodeVariables(context, variables),
       taskId: task.id, taskTitle: String(task.title ?? ''), resultFile: String(task.resultFile ?? ''),
@@ -104,7 +104,7 @@ async function taskBrief(context: DesignContext, node: PlainObject, task: PlainO
       designId: context.designId, flow: context.flowName, nodeName: String(node.name ?? node.id),
       title: designTitle ?? context.designId, date: context.designId.slice(0, 10),
     });
-    skeletons.push(`- ${spec.path}（模板 ${resolved.source}${rendered.unresolved.length ? `；未替换占位符 ${rendered.unresolved.join('、')}` : ''}）\n\n\`\`\`markdown\n${rendered.text.trimEnd()}\n\`\`\``);
+    skeletons.push(`- ${spec.file}（模板 ${resolved.source}${rendered.unresolved.length ? `；未替换占位符 ${rendered.unresolved.join('、')}` : ''}）\n\n\`\`\`markdown\n${rendered.text.trimEnd()}\n\`\`\``);
   }
   return [
     `# lm-spec 任务简报`,
@@ -139,7 +139,7 @@ async function taskBrief(context: DesignContext, node: PlainObject, task: PlainO
     ...(Array.isArray(task.resources) && task.resources.length ? task.resources.map((item: string) => `- 附加资料：${item}`) : []),
     ``,
     `## 必须产出`,
-    ...(specs.length ? specs.map(item => `- ${item.path}`) : ['- 结果文件（见下）']),
+    ...(specs.length ? specs.map(item => `- ${item.file}`) : ['- 结果文件（见下）']),
     `- 结果文件：${task.resultFile}`,
     ...(skeletons.length ? [``, `## 产出文档骨架`, ...skeletons] : []),
     ``,
@@ -196,7 +196,7 @@ async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
   };
   const preview: InitPreview = await previewInit(root, selection);
   if (hasFlag(parsed.flags, 'preview')) {
-    output({ message: `以下为拟写入内容：config.yaml 作为团队默认配置会被重写（含本次探测的团队资源集与 flowResources，保留 variables），user.yaml 重置为个人覆盖模板（旧版资源清单自动迁移到团队层），AGENTS.md ${selection.agentsMd === 'skip' ? '不注入' : '注入标记段'}，已存在的流程副本与模板不覆盖。resources 是资源存在性探测，removed 是将被剔除的声明，actions 是待补齐动作。去掉 --preview 即执行初始化；在交互终端运行 lm-spec init 可使用初始化向导。`, ...preview });
+    output({ message: `以下为拟写入内容：config.yaml 作为团队默认配置会被重写（含本次选择的推荐资源与 flowResources，保留 variables），user.yaml 保存本机已探测可用资源及个人覆盖，AGENTS.md ${selection.agentsMd === 'skip' ? '不注入' : '注入标记段'}，已存在的流程副本与模板不覆盖。resources 展示资源存在性探测，actions 展示缺失资源的补齐提示；流程 YAML 保留团队节点声明，缓存按 user.yaml 的本机可用清单过滤。去掉 --preview 即执行初始化；在交互终端运行 lm-spec init 可使用初始化向导。`, ...preview });
     return;
   }
   const result: InitApplyResult = await applyInit(root, preview);
@@ -315,7 +315,7 @@ async function commandMcpConfig(root: string, parsed: ParsedArgs): Promise<void>
           continue;
         }
         await applyMcpConfig(root, preview);
-        results.push({ message: 'MCP 配置已写入', name: preview.name, file: preview.target.file, warnings: preview.warnings, next: '重新执行 lm-spec init 让流程保留该声明，或用 lm-spec doctor 复核' });
+        results.push({ message: 'MCP 配置已写入', name: preview.name, file: preview.target.file, warnings: preview.warnings, next: '执行 lm-spec update user，将本机 MCP 可用清单同步到 user.yaml 并重建缓存' });
       }
     }
     if (!previewOnly) {
@@ -427,15 +427,18 @@ async function promptSecret(prompt: string): Promise<string> {
  * 缺技能自动装公共 .agents/skills；宿主缺 lm-spec 网关服务则按保存目标或当前宿主写一条；缺凭据 warn。
  * 完成后重建 .cache。
  */
-async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
+async function commandSetup(root: string, parsed: ParsedArgs, selection?: { skills: string[]; mcps: string[] }): Promise<void> {
   const previewOnly = hasFlag(parsed.flags, 'preview');
   const catalog = await loadCatalog(root);
   const context = await loadProjectContext(root);
-  const mergedMcps = ((context.config.resources as PlainObject | undefined)?.mcps as string[] | undefined) ?? [];
-  const mergedSkills = ((context.config.resources as PlainObject | undefined)?.skills as string[] | undefined) ?? [];
+  const teamConfig = await readYaml(await projectPath(root, '.spec/config.yaml'));
+  const teamResources = (teamConfig.resources ?? {}) as PlainObject;
+  const mergedMcps = selection?.mcps ?? (Array.isArray(teamResources.mcps) ? teamResources.mcps : []) as string[];
+  const mergedSkills = selection?.skills ?? (Array.isArray(teamResources.skills) ? teamResources.skills : []) as string[];
   const mcpMode = ((context.config.resources as PlainObject | undefined)?.mcpMode as string | undefined) ?? 'local';
   const actions: string[] = [];
   const warnings: string[] = [];
+  let availableMcps: string[] = [];
 
   // lm-spec 是每个项目的必备公共技能；更新统一的项目无关内容，不依赖 resources.skills。
   const lmSpecSkill = await renderLmSpecSkillContent({
@@ -474,21 +477,20 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
   const saved = {
     mcpTargets: (((context.config.resources as PlainObject | undefined)?.mcpTargets as { agent: McpAgent; scope: McpScope; profile?: string }[] | undefined) ?? []),
   };
-  const resourcesConfig = (context.config.resources ?? {}) as PlainObject;
+  let setupTargets = saved.mcpTargets;
   if (mcpMode === 'gateway') {
-    let targets = saved.mcpTargets;
-    if (!targets.length) {
+    if (!setupTargets.length) {
       const host = detectHost().host;
       const agent = host === 'dsh' ? 'dsh' : host === 'vscode-agent' ? 'copilot' : 'codex';
       const registry = await loadAgents(root);
       const definition = registry.agents[agent];
       if (definition) {
         const scope: McpScope = definition.project ? 'project' : 'shared';
-        targets = [{ agent, scope, ...(agent === 'dsh' ? { profile: definition.defaultProfile ?? 'default' } : {}) }];
+        setupTargets = [{ agent, scope, ...(agent === 'dsh' ? { profile: definition.defaultProfile ?? 'default' } : {}) }];
         warnings.push(`未保存 MCP 配置目标，按当前宿主推断为 ${agent}/${scope}；可用 lm-spec config user 固化`);
       }
     }
-    for (const target of targets) {
+    for (const target of setupTargets) {
       for (const expandedTarget of await expandMcpConfigTargets(root, target)) {
         const preview = await previewMcpConfig(root, 'lm-spec', expandedTarget.agent, expandedTarget.scope, expandedTarget.profile);
         if (preview.alreadyConfigured) { actions.push(`${preview.target.display} 已有 lm-spec 服务，未重复写入`); continue; }
@@ -499,8 +501,7 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
       }
     }
   } else {
-    let targets = saved.mcpTargets;
-    if (!targets.length && mergedMcps.length) {
+    if (!setupTargets.length && mergedMcps.length) {
       const host = detectHost().host;
       const detectedAgent: McpAgent | undefined = host === 'dsh' ? 'dsh' : host === 'vscode-agent' ? 'copilot' : undefined;
       const configuredAgent = context.config.agents?.default;
@@ -508,14 +509,14 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
       const registry = await loadAgents(root);
       const definition = fallbackAgent ? registry.agents[fallbackAgent] : undefined;
       if (fallbackAgent && definition) {
-        targets = [{ agent: fallbackAgent, scope: definition.project ? 'project' : 'shared', ...(fallbackAgent === 'dsh' ? { profile: definition.defaultProfile ?? 'default' } : {}) }];
-        warnings.push(`未保存 MCP 配置目标，按当前宿主或 agents.default 推断为 ${fallbackAgent}/${targets[0].scope}`);
+        setupTargets = [{ agent: fallbackAgent, scope: definition.project ? 'project' : 'shared', ...(fallbackAgent === 'dsh' ? { profile: definition.defaultProfile ?? 'default' } : {}) }];
+        warnings.push(`未保存 MCP 配置目标，按当前宿主或 agents.default 推断为 ${fallbackAgent}/${setupTargets[0].scope}`);
       }
     }
-    if (mergedMcps.length && !targets.length) warnings.push('缺少 resources.mcpTargets，无法同步 local MCP；执行 lm-spec config user 保存 MCP 配置目标后重试');
+    if (mergedMcps.length && !setupTargets.length) warnings.push('缺少 resources.mcpTargets，无法同步 local MCP；执行 lm-spec config user 保存 MCP 配置目标后重试');
     for (const mcp of mergedMcps) {
-      if (!targets.length) break;
-      for (const target of targets) {
+      if (!setupTargets.length) break;
+      for (const target of setupTargets) {
         let expandedTargets: { agent: McpAgent; scope: McpScope; profile?: string }[];
         try { expandedTargets = await expandMcpConfigTargets(root, target); }
         catch (error) { warnings.push(`MCP ${mcp} 目标 ${target.agent}/${target.scope} 检查失败：${(error as Error).message}`); continue; }
@@ -537,6 +538,44 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
     }
   }
 
+  const configuredSkillProbe = await probeResources(root, configuredSkills, [], { mcpMode: 'local' });
+  const availableSkills = configuredSkillProbe.skills.filter(item => !item.missing).map(item => item.name);
+  async function configuredAtSelectedTargets(name: string): Promise<boolean> {
+    if (!setupTargets.length) return false;
+    let checked = 0;
+    let configured = 0;
+    for (const target of setupTargets) {
+      let expandedTargets: { agent: McpAgent; scope: McpScope; profile?: string }[];
+      try { expandedTargets = await expandMcpConfigTargets(root, target); }
+      catch { return false; }
+      for (const expandedTarget of expandedTargets) {
+        checked++;
+        try {
+          const preview = await previewMcpConfig(root, name, expandedTarget.agent, expandedTarget.scope, expandedTarget.profile);
+          if (preview.alreadyConfigured || (previewOnly && Boolean(preview.content))) configured++;
+        } catch { /* 无法核实的目标不算本机可用 */ }
+      }
+    }
+    return checked > 0 && configured === checked;
+  }
+  if (mcpMode === 'gateway') {
+    const hasGateway = await configuredAtSelectedTargets('lm-spec');
+    if (hasGateway) {
+      const proxyable = new Set(Object.values(catalog.mcps).filter(item => item.proxy).map(item => item.name));
+      availableMcps = mergedMcps.filter(name => proxyable.has(name));
+    }
+  } else {
+    for (const name of mergedMcps) if (await configuredAtSelectedTargets(name)) availableMcps.push(name);
+  }
+
+  if (!previewOnly) {
+    const userResources = await previewUserResources(root, { skills: availableSkills, mcps: availableMcps });
+    const savedUserResources = await applyUserResources(root, userResources);
+    actions.push(...savedUserResources.changes.map(change => `个人资源清单已同步：${change}`));
+  } else {
+    actions.push(`拟同步到 .spec/user.yaml：技能 ${availableSkills.join('、') || '无'}；MCP ${availableMcps.join('、') || '无'}`);
+  }
+
   // 3. 凭据就绪检查只在 gateway 模式有意义：local 模式凭据由宿主自己管理。
   if (mcpMode === 'gateway') {
     const { credentialStatuses } = await import('../credentials/index.js');
@@ -546,7 +585,7 @@ async function commandSetup(root: string, parsed: ParsedArgs): Promise<void> {
     }
   }
 
-  // 4. 重建缓存。
+  // 4. 重建缓存。user.yaml 的 resources.skills/mcps 已更新为本机实际可用资源。
   if (!previewOnly) {
     const cache = await refreshCache(root);
     actions.push(`缓存已重建：${cache.configPath}`);
@@ -689,13 +728,13 @@ async function commandDoctor(root: string): Promise<void> {
     reported.add(key);
     const configured = item.kind === 'skill' ? configuredResourceSkills : configuredMcps;
     if (!configured.includes(item.name)) {
-      issues.push({ level: 'error', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 引用的${item.kind === 'skill' ? '技能' : 'MCP'} ${item.name} 不在生效 resources 清单中，执行模板已排除；请检查团队和个人配置` });
+      issues.push({ level: 'error', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 引用的${item.kind === 'skill' ? '技能' : 'MCP'} ${item.name} 不在本机生效 resources 清单中，执行缓存会排除该依赖；运行 lm-spec setup 补齐本机资源，或检查 .spec/user.yaml` });
       continue;
     }
     if (item.kind === 'skill' && missingSkills.has(item.name)) {
       if (missingReported.has(`skill/${item.name}`)) continue;
       missingReported.add(`skill/${item.name}`);
-      issues.push({ level: 'error', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 声明的技能 ${item.name} 不存在：已查 ${path.join(projectSkillsRoot(root), item.name, 'SKILL.md')} 与 ${path.join(sharedSkillsRoot(), item.name, 'SKILL.md')}。不可用资源不应留在流程 YAML 中，请补齐后重新 lm-spec init 或手工删除该声明` });
+      issues.push({ level: 'error', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 声明的技能 ${item.name} 在本机不存在：已查 ${path.join(projectSkillsRoot(root), item.name, 'SKILL.md')} 与 ${path.join(sharedSkillsRoot(), item.name, 'SKILL.md')}。请运行 lm-spec setup 补齐本机资源；团队流程声明会保留，缓存只包含本机可用资源` });
       continue;
     }
     if (item.kind === 'mcp' && missingMcps.has(item.name)) {
@@ -704,7 +743,7 @@ async function commandDoctor(root: string): Promise<void> {
       const mode = ((context.config.resources as PlainObject | undefined)?.mcpMode as string | undefined) ?? 'local';
       issues.push({ level: 'error', code: 'L06', message: mode === 'gateway'
         ? `流程 ${item.flow} 节点 ${item.node} 声明的 MCP ${item.name} 无法经网关代理（清单未登记或不支持代理）：请补进清单或改用 local 模式，实际查过的位置见 resources.searched`
-        : `流程 ${item.flow} 节点 ${item.node} 声明的 MCP ${item.name} 在宿主配置中没有该服务：请在 ~/.codex/config.toml 的 [mcp_servers.${item.name}] 或 VS Code mcp.json 的 servers 中配置，实际查过的位置见 resources.searched。不可用资源不应留在流程 YAML 中，请补齐后重新 lm-spec init 或手工删除该声明` });
+        : `流程 ${item.flow} 节点 ${item.node} 声明的 MCP ${item.name} 在 Agent 配置中没有该服务名：请运行 lm-spec setup 按团队配置补齐，或手工配置后运行 lm-spec update user；实际查过的位置见 resources.searched。团队流程声明保留，缓存只包含本机可用资源` });
       continue;
     }
     if (item.kind === 'mcp' && !item.required) continue;
@@ -1431,10 +1470,15 @@ async function commandUserConfig(root: string): Promise<void> {
       mcpMode: chosenPreview.config.mcpMode,
     });
     await applyResourceConfig(root, basePreview);
-    const cache = state.values.reuse === 'no'
-      ? await refreshCache(root)
-      : await refreshCache(root, { cacheFlow: await loadProjectContext(root).then(context => context.config.flows.default) });
-    output({ message: '资源写入位置已保存', ...result, skillInstall: (state.values.skillInstall as SkillInstallTarget), mcpTargets: (state.values.targets as { agent: string; scope: string; profile?: string }[]), cache });
+    if (state.values.reuse === 'no') {
+      await commandSetup(root, { positional: [], flags: {} } as ParsedArgs, {
+        skills: state.values.skills as string[],
+        mcps: state.values.mcps as string[],
+      });
+    } else {
+      const cache = await refreshCache(root, { cacheFlow: await loadProjectContext(root).then(context => context.config.flows.default) });
+      output({ message: '资源写入位置已保存', ...result, skillInstall: state.values.skillInstall as SkillInstallTarget, mcpTargets: state.values.targets, cache });
+    }
   } catch (error) {
     if (error instanceof WizardCancel) { io.log('已取消保存；资源写入位置保持不变。'); return; }
     throw error;
@@ -1531,8 +1575,9 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '默认直接写入；加 --preview 只展示拟写入内容而不落盘。config.yaml 作为默认配置会被重写（保留 variables）；新格式 user.yaml 保留个人定制，旧格式升级为分层；AGENTS.md、流程副本与模板已存在时不覆盖。',
     'AGENTS.md 默认注入 lm-spec 管理段：已有文件注入指引，不存在时创建；已有的管理段保持幂等。--agents-md skip 可完全不改 AGENTS.md。',
     'Copilot 用户级 MCP 配置同步到本机所有 VS Code profiles；DSH 等需要 profile 的宿主仍按宿主配置选择。',
-    '技能与 MCP 逐项探测真实存在性：resources 是查过的位置，removed 是将被剔除的声明，actions 是待补齐动作。',
-    '缺失的技能与 MCP 一律从项目流程副本剔除。--skill-install 指定缺失技能补装到哪里：project 装到项目 .agents/skills（默认），shared 装到公共 ~/.agents/skills，skip 不补装；补装用 lm-spec skill install。',
+    '技能与 MCP 逐项探测本机可用性：resources 是查过的位置，actions 是缺失资源的补齐提示。缺失项保留在团队配置和流程模板中，不写入 user.yaml 可用清单；执行缓存按 user.yaml 过滤。',
+    'lm-spec setup / update user 按团队 resources.skills/mcps 补装技能和配置 MCP，并把本机实际可用项同步到 user.yaml。MCP 只检查 Agent 配置中的服务名，不连接服务验证工具。',
+    '--skill-install 指定缺失技能补装到哪里：project 装到项目 .agents/skills（默认），shared 装到公共 ~/.agents/skills，skip 不补装。',
     '选择 GitNexus 后，初始化完成时单独询问是否解析；非交互使用 --gitnexus-index yes|no，默认不解析。',
     '默认只用本地已有版本；允许 npm 下载需另选 --gitnexus-download yes。解析使用 gitnexus@1.6.12 analyze --index-only。',
     '索引目录默认沿用 GitNexus 原生位置 <项目根>/.gitnexus，不额外注入变量；这样 clone 后无论跑 init 还是直接 gitnexus analyze 都落在同一目录，多人协作无需约定。',

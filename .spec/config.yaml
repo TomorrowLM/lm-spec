@@ -1,8 +1,66 @@
-version: 1
+version: 2
 flows:
   enabled:
     - standard
   default: standard
+features:
+  mode: module
+resources:
+  skills:
+    - an-ui
+    - api-contract
+    - brainstorming
+    - browser-verification
+    - gitnexus
+    - mcp-exe
+    - requesting-code-review
+    - systematic-debugging
+    - test-driven-development
+    - token-saving
+    - verification-before-completion
+    - visual-workflow
+    - writing-doc
+    - writing-skills
+  mcps:
+    - gitnexus
+    - yunxiao
+    - figma
+    - lm-swagger
+  mcpMode: local
+  skillInstall: project
+  mcpTargets:
+    - agent: copilot
+      scope: shared
+flowResources:
+  standard:
+    nodes:
+      discovery:
+        skills: []
+        mcp: []
+      discovery-approval:
+        skills: []
+        mcp: []
+      design-and-plan:
+        skills: []
+        mcp: []
+      plan-approval:
+        skills: []
+        mcp: []
+      implementation:
+        skills: []
+        mcp: []
+      verification:
+        skills: []
+        mcp: []
+      review:
+        skills: []
+        mcp: []
+      feature-sync:
+        skills: []
+        mcp: []
+      delivery:
+        skills: []
+        mcp: []
 output:
   root: docs
   features:
@@ -12,14 +70,24 @@ output:
     page: "{pagePath}/index.md"
     module: "{module}/README.md"
     feature: "{module}/{feature}.md"
-  changes:
+    registry:
+      file: pages.yaml
+      entry:
+        title: "{pageTitle}"
+        path: "{routePath}"
+        description: "{description}"
+        design:
+          - title: "{designTitle}"
+            path: "{designDir}"
+  design:
     dir: design
     folder: "{date}-{slug}-design"
     entry: index.md
     specDir: spec
+    tasksDir: tasks
     ledger: tasks.json
     results: results/{taskId}.md
-    reworks: reworks/{taskId}-rework-{attempt}.md
+    reworks: reworks/{taskId}/iteration-{attempt}.md
     evidence: evidence/{nodeId}.md
 templates:
   dir: .spec/templates

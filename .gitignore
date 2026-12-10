@@ -1,2 +1,6 @@
 node_modules/
 dist/
+
+# lm-spec 个人配置层与合并缓存，不提交
+.spec/user.yaml
+.spec/.cache/

@@ -9,9 +9,11 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 ## 配置怎么读
 
-`.spec/.cache/config.yaml` 是当前项目合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按合并配置中的 `resources.skills` 与 `resources.mcps` 过滤节点声明。**优先读当前项目的这两个缓存文件，不要自己合并 config/user，也不要从其他项目的公共技能快照推断配置。** 缓存缺失时运行 `lm-spec update user`；复核生成过程或修改配置时才回读 `.spec/config.yaml` 与 `.spec/user.yaml`。任务说明在 `task add` 时创建，`dispatch` 读取已有文件，不覆盖用户修改。
+`.spec/.cache/config.yaml` 是当前项目合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按合并配置中过滤后的 `resources.skills` 与 `resources.mcps` 过滤节点声明。团队 `.spec/config.yaml` 声明项目推荐资源；个人 `.spec/user.yaml` 的 `resources.skills/mcps` 记录当前机器实际可用资源。**优先读当前项目的这两个缓存文件，不要自己合并 config/user，也不要从其他项目的公共技能快照推断配置。** 缓存缺失时运行 `lm-spec update user`；复核生成过程或修改配置时才回读 `.spec/config.yaml` 与 `.spec/user.yaml`。任务说明在 `task add` 时创建，`dispatch` 读取已有文件，不覆盖用户修改。
 
 节点配置位于 `flowResources.<流程>.nodes.<节点>`。个人配置按节点和字段覆盖团队值，列表整体替换；节点的 `resourceInstructions` 与生效技能或 MCP 绑定，资源移除后不再执行其专属指令。节点通用 `instructions` 始终保留任务目标。
+
+节点产物文件地址统一写在流程 YAML 的 `outputs[].file`，需要文档骨架时再配 `outputs[].template`。文件地址直接由 `output` 配置字段组成，如 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`；CLI 生成缓存时展开项目配置，需求日期、标识及任务编号等运行期变量留到执行时解析。输出声明不要使用 `{designDir}`、`{featuresDir}` 等 CLI 运行期别名。不要在节点上另写 `evidence` 或 `targets` 文件路径；`docApplied` 是 CLI 记录功能说明实际写入位置的账本数据。
 
 团队修改流程模板后执行 `lm-spec update template`；修改团队节点资源配置后执行 `lm-spec update config`。两者用 `.spec/sync-baseline.json` 检测节点冲突，该文件与团队配置一起提交；冲突时先核对配置和模板，不能擅自覆盖。个人 `user.yaml` 变更用 `lm-spec update user` 更新缓存和本机资源。
 
@@ -21,10 +23,10 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 看合并配置的 `resources.mcpMode`：
 
-- `local`（默认）：MCP 服务由宿主自己配置，按宿主原有工具名直接调用；缺失时按 doctor 提示补齐宿主配置（`lm-spec update user`）。
+- `local`（默认）：MCP 服务由宿主自己配置，按宿主原有工具名直接调用；缺失时运行 `lm-spec setup` 或 `lm-spec update user` 按 `resources.mcpTargets` 补齐配置。
 - `gateway`：宿主只配一条 `lm-spec` 聚合网关服务，所有 MCP 工具经网关取得，工具名为 `服务名__工具名`。其他技能提到的裸工具名按此规则加前缀：如技能说 lm-swagger 的 `get_swagger_mcp`，实际调 `lm-swagger__get_swagger_mcp`。凭据缺失的服务会保留 `<服务>__status` 工具并说明修复命令（`lm-spec login <服务>`，用户级凭据全项目共用）；不要把凭据写进项目文件或宿主配置。
 
-多人协作：clone 项目后先执行 `lm-spec setup`——按生效配置补齐技能，自动注入并更新公共 `lm-spec` 技能；local 模式把可自动配置的缺失 MCP 写到 `resources.mcpTargets`，已有配置不覆盖，需凭据或不支持自动配置的服务给出指引；Copilot 用户级目标会向本机默认 profile 和所有已存在的 VS Code profiles 补齐缺失服务，保留同名已有配置；gateway 模式写入聚合网关并提示缺凭据。完成后缓存自动重建并返回资源状态。
+多人协作：clone 项目后先执行 `lm-spec setup`。CLI 按团队 `config.yaml` 的 `resources.skills/mcps` 推荐清单补装技能、配置 MCP，并自动注入公共 `lm-spec` 技能。技能安装后按项目与公共 `.agents/skills/<name>/SKILL.md` 检查；MCP 只按 `resources.mcpTargets` 指定的 Agent 配置目标中是否存在同名服务判断，不连接服务或验证工具调用。已有 MCP 配置不覆盖；需要凭据或不能自动配置的资源会提示。Copilot 用户级目标会向本机所有 VS Code profiles 补齐缺失服务；gateway 模式写入聚合网关。setup 将本机实际可用的技能、MCP 写入 `.spec/user.yaml` 的 `resources.skills/mcps`，然后重建缓存。只有这些本机可用资源进入合并缓存与执行模板；团队配置和源流程声明不因某台机器缺少资源而改写。更换安装位置或 MCP 目标时，运行 `lm-spec config user` 保存偏好后再 setup。
 
 ## 使用步骤
 

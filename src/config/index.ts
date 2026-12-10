@@ -209,6 +209,19 @@ export async function loadProject(root: string): Promise<{ config: ProjectConfig
   if (output.design === undefined && isPlain(output.changes)) { output.design = output.changes; delete output.changes; }
   const design = object(output.design ?? {}, 'output.design');
   output.root ??= 'docs'; features.dir ??= 'features'; design.dir ??= 'design';
+  features.overview ??= 'README.md';
+  features.page ??= '{pagePath}/index.md';
+  features.module ??= '{module}/README.md';
+  features.feature ??= '{module}/{feature}.md';
+  features.document ??= raw.features.mode === 'page' ? features.page : features.module;
+  design.folder ??= '{date}-{slug}-design';
+  design.entry ??= 'index.md';
+  design.specDir ??= 'spec';
+  design.tasksDir ??= 'tasks';
+  design.ledger ??= 'tasks.json';
+  design.results ??= 'results/{taskId}.md';
+  design.reworks ??= 'reworks/{taskId}/iteration-{attempt}.md';
+  design.evidence ??= 'evidence/{nodeId}.md';
   // 页面注册表默认值：旧配置没有 registry 键时补齐，流程占位符 {output.features.registry.file} 才可解析。
   if (!isPlain(features.registry)) features.registry = {};
   if (typeof features.registry.file !== 'string' || !features.registry.file) features.registry.file = 'pages.yaml';

@@ -68,7 +68,7 @@ lm-spec init
 
 ## 团队配置与个人配置
 
-`.spec/config.yaml` 保存团队默认流程、文档路径、资源清单和各节点资源。`.spec/user.yaml` 保存个人覆盖；同名对象递归合并，列表整体替换，未填写的配置沿用团队值。
+`.spec/config.yaml` 保存团队默认流程、文档路径、推荐资源和各节点资源。`.spec/user.yaml` 保存个人覆盖及本机实际可用的技能、MCP；同名对象递归合并，列表整体替换，未填写的配置沿用团队值。
 
 ```powershell
 lm-spec config user   # 交互设置个人资源选择和写入位置
@@ -98,7 +98,7 @@ flowResources:
 | --- | --- | --- |
 | 修改团队 `config.yaml` 中的节点资源 | `lm-spec update config` | 同步到项目流程模板并重建缓存 |
 | 修改 `.spec/flows/*.yaml` 中的节点资源 | `lm-spec update template` | 同步到团队 `config.yaml` 并重建缓存 |
-| 修改个人 `user.yaml` 或准备本机资源 | `lm-spec update user` | 按合并配置补齐本机资源并重建缓存 |
+| 修改个人 `user.yaml` 或准备本机资源 | `lm-spec update user` | 按团队资源清单补齐本机资源，将实际可用项写入 `user.yaml` 并重建缓存 |
 | 编辑配置或流程后执行完整同步 | `lm-spec update` | 先以流程模板为来源同步团队节点资源，再按合并配置同步本机资源并重建缓存 |
 | 首次在本机接入已有项目 | `lm-spec setup` | 与完整 `update` 执行同一流程：先以流程模板为来源同步团队节点资源，再同步本机资源和缓存 |
 | 查看完整更新计划 | `lm-spec view update` | 预览更新，不写入配置或安装资源 |
@@ -122,9 +122,9 @@ lm-spec setup
 lm-spec doctor
 ```
 
-`setup` 会同步流程资源索引、补齐配置中的本机技能和可自动配置的 MCP、更新公共 `lm-spec` 技能并重建缓存。已有同名 MCP 配置保留；缺少凭据或无法自动生成的配置会给出提示。
+`setup` 会按团队资源清单补齐本机技能和可自动配置的 MCP；技能安装成功、且 MCP 在已选 Agent 配置目标中存在服务名的资源才写入个人 `user.yaml` 的 `resources.skills/mcps`。团队 `config.yaml` 和流程节点定义保留不变；缓存按个人资源清单过滤不可用项。已有同名 MCP 配置保留；无法配置的资源会从个人可用清单中省略并给出提示。
 
-B 需要使用不同资源或安装位置时，执行 `lm-spec config user` 保存个人偏好，再执行 `lm-spec update user` 应用。个人覆盖不会反向写入团队配置和流程模板。
+B 需要使用不同安装位置或 MCP 配置目标时，执行 `lm-spec config user` 保存个人偏好；选择自定义资源时，该命令会尝试接入资源，并只把接入成功的项目写入个人可用清单。个人覆盖不会反向写入团队配置和流程模板。
 
 ## 开发一个需求
 

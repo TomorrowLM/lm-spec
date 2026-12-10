@@ -8,6 +8,24 @@ export const CACHE_DIR = '.spec/.cache';
 export const CONFIG_CACHE_PATH = `${CACHE_DIR}/config.yaml`;
 export const FLOW_CACHE_DIR = `${CACHE_DIR}/flow`;
 
+// Stable field order for cached node declarations. Fields not yet known to lm-spec follow alphabetically.
+const NODE_FIELD_ORDER = [
+  'id', 'name', 'type', 'dependsOn',
+  'commands', 'forbidParallel', 'mergeChecks', 'sources', 'source', 'confirmRequired', 'onReject',
+  'inputs', 'prerequisites', 'resourceInstructions', 'instructions', 'prompt', 'outputs',
+];
+
+function orderFlowNodeFields(flow: FlowDefinition): FlowDefinition {
+  const nodes = flow.nodes.map(node => {
+    const ordered: PlainObject = {};
+    for (const key of NODE_FIELD_ORDER) if (Object.hasOwn(node, key)) ordered[key] = node[key];
+    const extras = Object.keys(node).filter(key => !Object.hasOwn(ordered, key)).sort((a, b) => a.localeCompare(b));
+    for (const key of extras) ordered[key] = node[key];
+    return ordered;
+  });
+  return { ...flow, nodes };
+}
+
 export function resourceSet(config: PlainObject, kind: 'skills' | 'mcps'): Set<string> {
   const resources = config.resources && typeof config.resources === 'object' && !Array.isArray(config.resources)
     ? config.resources as PlainObject
@@ -72,7 +90,7 @@ export async function refreshCache(root: string, options: { cacheFlow?: string }
   }
   for (const name of names) {
     // 传入整个合并配置树：{output.features.dir} 等占位符在缓存里已解析为实际值。
-    const flow = filterFlow(project.flows[name], skills, mcps);
+    const flow = orderFlowNodeFields(filterFlow(project.flows[name], skills, mcps));
     const file = path.join(flowDir, `${name}.yaml`);
     await writeFile(file, stringify(flow, { lineWidth: 120, indent: 2 }), 'utf8');
     flowPaths.push(`${FLOW_CACHE_DIR}/${name}.yaml`);

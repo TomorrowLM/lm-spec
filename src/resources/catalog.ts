@@ -227,7 +227,7 @@ export function catalogSkill(catalog: ResourceCatalog, name: string): { skill: C
 export function mcpGuidance(catalog: ResourceCatalog, name: string, mode: 'gateway' | 'local' = 'local'): string {
   const entry = catalog.mcps[name];
   const location = '宿主 MCP 配置（如 ~/.codex/config.toml 的 [mcp_servers.<名>]，或 VS Code mcp.json 的 servers）';
-  if (!entry) return `MCP ${name} 未收录在资源清单 ${catalog.file} 中，来源待核实。请在${location}中配置后重新执行 lm-spec init`;
+  if (!entry) return `MCP ${name} 未收录在资源清单 ${catalog.file} 中，来源待核实。请在${location}中配置后执行 lm-spec update user`;
   // gateway 模式下可代理的服务经聚合网关接入：宿主只配一条 lm-spec，凭据走 credentials login。
   if (mode === 'gateway' && entry.proxy) {
     const credential = entry.credentials?.keys.length ? `；凭据执行 lm-spec credentials login ${name} 保存` : '';
@@ -235,19 +235,19 @@ export function mcpGuidance(catalog: ResourceCatalog, name: string, mode: 'gatew
   }
   // local 模式保持之前的口径：需要凭据的服务不代写，只给人工指引。
   if (entry.requiresAuth) {
-    return `MCP ${name} 需要访问凭据，lm-spec 不代填也不保存凭据。请自行取得凭据后把该服务加入${location}${entry.url ? `（服务地址 ${entry.url}）` : ''}；也可改用聚合网关模式（init --mcp-mode gateway），凭据由 lm-spec credentials login ${name} 管理`;
+    return `MCP ${name} 需要访问凭据，lm-spec 不代填也不保存凭据。请自行取得凭据后把该服务加入${location}${entry.url ? `（服务地址 ${entry.url}）` : ''}，再执行 lm-spec update user；也可改用聚合网关模式（init --mcp-mode gateway），凭据由 lm-spec credentials login ${name} 管理`;
   }
   if (entry.installable) {
-    return `MCP ${name} 可由 CLI 写入配置：执行 lm-spec mcp config ${name} --agent <id> --scope project|shared 选择宿主与位置（可用 id 与配置位置见 lm-spec agents），写入后重新执行 lm-spec init`;
+    return `MCP ${name} 可由 CLI 写入配置：执行 lm-spec mcp config ${name} --agent <id> --scope project|shared 选择宿主与位置（可用 id 与配置位置见 lm-spec agents），写入后执行 lm-spec update user 同步本机可用清单`;
   }
   if (entry.kind === 'npm' && entry.package) {
-    return `MCP ${name} 来自 npm 包 ${entry.package}。lm-spec 不写宿主配置，请在${location}中加入该服务（命令 ${entry.config?.command ?? 'npx'} ${Array.isArray(entry.config?.args) ? entry.config?.args.join(' ') : entry.package}）后重新执行 lm-spec init`;
+    return `MCP ${name} 来自 npm 包 ${entry.package}。lm-spec 不写宿主配置，请在${location}中加入该服务（命令 ${entry.config?.command ?? 'npx'} ${Array.isArray(entry.config?.args) ? entry.config?.args.join(' ') : entry.package}）后执行 lm-spec update user`;
   }
   if (entry.kind === 'http' && entry.url) {
-    return `MCP ${name} 是远程服务 ${entry.url}${entry.requiresAuth ? '，需要自行准备访问凭据' : ''}。请在${location}中加入该服务后重新执行 lm-spec init`;
+    return `MCP ${name} 是远程服务 ${entry.url}${entry.requiresAuth ? '，需要自行准备访问凭据' : ''}。请在${location}中加入该服务后执行 lm-spec update user`;
   }
   if (entry.note) return `MCP ${name} 无法由 lm-spec 代为准备：${entry.note}`;
-  return `MCP ${name} 来源待核实，请在${location}中配置后重新执行 lm-spec init`;
+  return `MCP ${name} 来源待核实，请在${location}中配置后执行 lm-spec update user`;
 }
 
 /** 给缺失技能生成来源说明：有远程仓库就报地址，随应用分发则说明装哪个应用。 */
@@ -258,6 +258,6 @@ export function skillGuidance(catalog: ResourceCatalog, name: string): string {
     return `清单登记来源 ${entry.source.url}${auth} 的 ${entry.skill.path}`;
   }
   const bundled = catalog.bundledSkills[name];
-  if (bundled) return `该技能随 ${bundled.providedBy} 分发，没有远程仓库可下载。${bundled.note ?? ''}装好后重新执行 lm-spec init`;
+  if (bundled) return `该技能随 ${bundled.providedBy} 分发，没有远程仓库可下载。${bundled.note ?? ''}装好后执行 lm-spec update user`;
   return `未收录在资源清单 ${catalog.file} 中，需先补进清单或用 --from 指定本地目录`;
 }

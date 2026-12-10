@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "config": {
+    "standard": {
+      "discovery": {
+        "skills": [],
+        "mcp": []
+      },
+      "discovery-approval": {
+        "skills": [],
+        "mcp": []
+      },
+      "design-and-plan": {
+        "skills": [],
+        "mcp": []
+      },
+      "plan-approval": {
+        "skills": [],
+        "mcp": []
+      },
+      "implementation": {
+        "skills": [],
+        "mcp": []
+      },
+      "verification": {
+        "skills": [],
+        "mcp": []
+      },
+      "review": {
+        "skills": [],
+        "mcp": []
+      },
+      "feature-sync": {
+        "skills": [],
+        "mcp": []
+      },
+      "delivery": {
+        "skills": [],
+        "mcp": []
+      }
+    }
+  },
+  "template": {
+    "standard": {
+      "discovery": {
+        "skills": [],
+        "mcp": []
+      },
+      "discovery-approval": {
+        "skills": [],
+        "mcp": []
+      },
+      "design-and-plan": {
+        "skills": [],
+        "mcp": []
+      },
+      "plan-approval": {
+        "skills": [],
+        "mcp": []
+      },
+      "implementation": {
+        "skills": [],
+        "mcp": []
+      },
+      "verification": {
+        "skills": [],
+        "mcp": []
+      },
+      "review": {
+        "skills": [],
+        "mcp": []
+      },
+      "feature-sync": {
+        "skills": [],
+        "mcp": []
+      },
+      "delivery": {
+        "skills": [],
+        "mcp": []
+      }
+    }
+  }
+}

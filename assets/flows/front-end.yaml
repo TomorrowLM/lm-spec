@@ -51,7 +51,7 @@ nodes:
       外部 PRD / 设计稿的技术细节与现行源码冲突时，列出偏差交下一步确认。
       截图本阶段只用于调研。
     outputs:
-      - { template: requirements, path: "{designDir}/index.md" }
+      - { template: requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
 
   - id: p1-approval
     name: Phase1 确认
@@ -64,6 +64,9 @@ nodes:
     name: 技术方案编写
     type: agent
     dependsOn: [p1-approval]
+    sources:
+      - { kind: api, required: true, record: [tool, source, result, fallbackReason] }
+      - { kind: design, required: false, record: [nodeRef, referenceImage] }
     prerequisites:
       skills: [api-contract, writing-doc, gitnexus]
       mcp:
@@ -73,9 +76,6 @@ nodes:
       - { resource: writing-doc, instructions: 使用 writing-doc 技能整理技术方案。 }
       - { resource: gitnexus, instructions: 使用 gitnexus 技能评估已有代码的影响范围。 }
       - { resource: lm-swagger, instructions: 使用 lm-swagger 获取接口信息并记录查询结果。 }
-    sources:
-      - { kind: api, required: true, record: [tool, source, result, fallbackReason] }
-      - { kind: design, required: false, record: [nodeRef, referenceImage] }
     instructions: |
       明确路由、组件拆分、hooks/utils、类型常量、接口字段映射与状态展示映射。
       逐接口记录实际来源工具、source、查询结果；使用回退来源时记录原因与资源标识，
@@ -85,7 +85,7 @@ nodes:
       （title/path/description/design；子页面放 children，同结构递归；design 关联本次需求目录）。
       将技术方案追加到 {entryFile}，保留既有需求；自检：无占位符、无内部矛盾、无明显歧义。
     outputs:
-      - { path: "{entryFile}" }
+      - { file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
 
   - id: p2-approval
     name: Phase2 确认
@@ -104,6 +104,8 @@ nodes:
       将候选拆分方案、依赖、并行边界和验收建议记录到 {entryFile}，供下一确认节点评审。
       本节点不为尚未就绪的实现节点登记任务；用户确认后，在实现节点就绪时再用
       lm-spec task add 登记任务并在 {tasksDir} 完善任务说明，不生成额外方案目录。
+    outputs:
+      - { file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
 
   - id: p3-approval
     name: Phase3 确认计划与执行方式
@@ -116,21 +118,21 @@ nodes:
     name: 编码实现
     type: agent
     dependsOn: [p3-approval]
-    taskSplit: fromPlan
-    prerequisites:
-      skills: [test-driven-development]
     forbidParallel:
       - 修改同一文件或同一目录入口文件
       - 修改同一函数、组件、Hook、store、service 方法或类型定义
       - 同时改动同一 API 契约的请求参数、响应类型与调用方
       - 同时改动共享样式、全局状态、鉴权、PWA、SSE 或构建配置
     mergeChecks: [组件导出, props 类型, 页面集成 import, 样式作用域]
+    prerequisites:
+      skills: [test-driven-development]
     instructions: |
       只修改计划允许的文件范围。TDD 任务遵循红-绿-重构。
       依赖任务的前置必须已 reviewed 才能 dispatch。
       按当前需求已确认的实施计划生成任务及并行批次，不预设具体任务。
       仅计划明确允许的任务可并行；每个并行批次完成后执行合流检查。
-    evidence: "results/{taskId}.md"
+    outputs:
+      - { file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.results}" }
 
   - id: p4-merge-check
     name: Phase4 合流门禁
@@ -140,7 +142,8 @@ nodes:
       - "{flow.typecheck}"
       - "{flow.lint}"
       - "{flow.build}"
-    evidence: "evidence/p4-merge-check.md"
+    outputs:
+      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   # ── Phase 5 验收与审查 ─────────────────────────────────────
   - id: p5-verify
@@ -154,7 +157,8 @@ nodes:
       禁止自行启动 dev server；服务已启动时复用现有服务与页面，不占新端口。
       每项记录通过 / 失败 / 未验证 / 阻塞；工具能力缺失导致无法验证的写未验证，不推断为通过。
       验收失败时记录证据并发起返工；修复后重新执行受影响的验证。
-    evidence: "evidence/p5-verification.md"
+    outputs:
+      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: p5-review
     name: 代码审查
@@ -166,24 +170,26 @@ nodes:
       Critical / Important 必须修复并重新执行受影响验收与 Delta Review。
       Minor 记录处理状态，不把未处理的写成无问题。
       审查不通过时记录问题和证据并发起返工；修复后重新审查受影响部分。
-    evidence: "evidence/p5-review.md"
+    outputs:
+      - { template: evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: p5-approval
     name: Phase5 确认验收结论
     type: approval
     dependsOn: [p5-verify, p5-review]
-    prompt: 验收证据与审查结论是否接受？失败项是否返工？
     onReject: p4-implement
+    prompt: 验收证据与审查结论是否接受？失败项是否返工？
 
   # ── Phase 6 收尾交付 ───────────────────────────────────────
   - id: p6-feature-sync
     name: 功能说明同步
     type: doc
     dependsOn: [p5-approval]
-    # 具体文件依据项目选择的页面或模块模式确定并预览。
-    targets: ["{featuresDir}/"]
     source: ["{entryFile}", "{tasksDir}/", "{designDir}/evidence/"]
     confirmRequired: true
+    outputs:
+      - { file: "{output.root}/{output.features.dir}/{output.features.document}" }
+    # outputs.file 是当前 mode 的默认功能说明路径；feature apply 会按输入参数得到实际文件并记入账本。
 
   - id: p6-delivery
     name: 收尾交付

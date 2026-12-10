@@ -5,9 +5,9 @@ import { stringify } from 'yaml';
 import { packageRoot, projectPath, readLayered, readYaml, validName, type FeatureMode, type PlainObject, refreshCache } from '../config/index.js';
 import { BUILTIN_TEMPLATE_NAMES, builtinTemplatePath } from '../templates/index.js';
 import { copySkillFiles, listSharedSkills, probeResources, sharedSkillsRoot, type ResourceProbe } from '../resources/index.js';
+import { previewUserResources } from '../resources/user-resource-config.js';
 import { loadCatalog, mcpGuidance, skillGuidance, type ResourceCatalog } from '../resources/catalog.js';
-import { pruneFlowResources, type PrunedDeclaration } from '../resources/prune.js';
-import { collectFlowResources, collectFlowResourcesFromContent } from '../sync/index.js';
+import { collectFlowResources } from '../sync/index.js';
 import { validProfileId } from '../resources/agents.js';
 
 /** AGENTS.md 只保留两种实验期选项：注入受管指引，或完全不改动。 */
@@ -84,7 +84,7 @@ export interface InitPreview {
   flowResources: Record<string, { nodes: Record<string, { skills: string[]; mcp: (string | PlainObject)[]; resourceInstructions?: { resource: string; instructions: string }[] }> }>;
   /** 资源存在性探测结果，供用户确认哪些可用、哪些缺失。 */
   resources: ResourceProbe;
-  /** 因缺失而被剔除的流程声明，避免不可用资源进入项目 YAML。 */
+  /** 保留的兼容字段；当前不因本机资源缺失改写流程声明。 */
   removed: { flow: string; node: string; kind: 'skill' | 'mcp'; name: string; reason: string }[];
   /** 需要用户决定或补齐的动作说明。 */
   actions: string[];
@@ -209,7 +209,7 @@ function configDocument(selection: InitSelection, variables: PlainObject = {}, r
     version: 2,
     flows: { enabled: selection.flows, default: selection.defaultFlow },
     features: { mode: selection.featuresMode },
-    // 团队资源集与流程资源索引都落在团队层：B clone 即继承，无需重复 init。
+    // 项目推荐资源与流程资源索引属于团队层；本机可用清单单独写到 user.yaml。
     resources,
     flowResources,
     // 覆盖重写时保留原有项目变量，流程里的 {project.x} 才不会失效。
@@ -239,6 +239,7 @@ function configDocument(selection: InitSelection, variables: PlainObject = {}, r
         dir: DEFAULTS.designsDir,
         folder: '{date}-{slug}-design',
         entry: 'index.md',
+        specDir: 'spec',
         tasksDir: 'tasks',
         ledger: 'tasks.json',
         results: 'results/{taskId}.md',
@@ -253,22 +254,36 @@ function configDocument(selection: InitSelection, variables: PlainObject = {}, r
 
 /**
  * 个人覆盖层 user.yaml（带注释头）：同名键覆盖 .spec/config.yaml，未写的沿用公共值。
- * 团队资源集（resources.skills/mcps、flowResources）现在都落在 config.yaml；
- * 本文件默认几乎为空，只在个人需要定制时取消注释填写——例如整体重写 resources.skills 精简掉不想要的技能。
+ * config.yaml 保存团队推荐资源与 flowResources；本机可用清单写入 user.yaml 的 resources.skills/mcps。
  */
-function userDocument(): string {
+function userDocument(resources?: { skills: string[]; mcps: string[] }, base?: PlainObject): string {
+  if (base) {
+    const migrated = { ...base };
+    delete migrated.initialization;
+    delete migrated.flowResources;
+    const previousResources = migrated.resources && typeof migrated.resources === 'object' && !Array.isArray(migrated.resources)
+      ? migrated.resources as PlainObject
+      : {};
+    migrated.version = 2;
+    if (resources) migrated.resources = { ...previousResources, skills: resources.skills, mcps: resources.mcps };
+    return [
+      '# lm-spec 个人配置层：本机资源状态与个人覆盖，不进 Git。',
+      '# resources.skills/mcps 由 init/setup 按本机可用情况同步。',
+      stringify(migrated, { lineWidth: 0, indent: 2 }).trimEnd(),
+    ].join('\n');
+  }
   return [
     '# lm-spec 个人配置层：同名键覆盖 .spec/config.yaml 的团队默认，未写的沿用公共值。',
     '# 本文件属于个人定制，不进 Git（init 已把 .spec/user.yaml 加入 .gitignore）。',
-    '# 团队资源集与流程资源索引（resources.skills/mcps、flowResources）默认在 config.yaml；Copilot 用户级 MCP 会写到本机所有 profiles。',
-    '# 个人不想要某些技能/MCP 时，',
-    '# 取消下方注释并整体重写为自己要用的清单（数组是整体替换，不是追加）。',
-    '# resources:',
-    '#   skills: [an-ui, brainstorming]   # 只保留你要的技能，去掉即豁免',
-    '#   mcps: [gitnexus]                 # 只保留你要的 MCP',
+    '# resources.skills/mcps 记录本机已确认可用的资源；setup/update user 会按探测结果更新。',
     '# resources.skillInstall / mcpTargets 团队默认在 config.yaml（随 Git 分发，换机器仍生效）；个人不同才在此覆盖（lm-spec config user 保存）。',
     '',
     'version: 2',
+    ...(resources ? [
+      'resources:',
+      `  skills: ${JSON.stringify(resources.skills)}`,
+      `  mcps: ${JSON.stringify(resources.mcps)}`,
+    ] : []),
   ].join('\n');
 }
 
@@ -385,10 +400,9 @@ interface ExistingState {
 /**
  * 读取已有个人覆盖层，决定 user.yaml 本次动作并给出说明。
  * - 不存在：create。
- * - 新分层格式（version 2、无 initialization 且不含 flowResources）：保留个人定制（skip-existing），返回其内容参与生效合并。
- * - 旧版分层格式（version 2 但把 resources/flowResources 写在个人层）：迁移为新的空模板（overwrite），
- *   资源清单由本次 init 重新生成写入 config.yaml 团队层，个人层不再保留这些机器相关的旧值。
- * - 旧单层格式（含 initialization）：升级为分层文档（overwrite），资源声明由本次探测写入 config。
+ * - 新分层格式（version 2、无 initialization / flowResources）：保留个人定制（skip-existing）。
+ * - 旧版分层格式（version 2 且含 initialization 或 flowResources）：移除过期字段，保留其他个人设置，并刷新本机资源清单。
+ * - 旧单层格式（含 initialization）：升级为分层文档（overwrite），保留可识别的个人偏好并更新本机资源清单。
  * - 无法解析：保留原文件不动，只记冲突，绝不覆盖。
  */
 async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-existing' | 'overwrite'; kept: PlainObject; note: string | null }> {
@@ -401,25 +415,27 @@ async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-e
     return { action: 'skip-existing', kept: {}, note: `.spec/user.yaml 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}` };
   }
   if (parsed.version === 2) {
-    // 旧版把 resources/flowResources 写在个人层：检测到 flowResources 即迁移，个人层重置为空模板（kept={}），
-    // 资源清单改由本次 init 写入 config.yaml；个人真正需要的覆盖项在迁移后由用户自行按需填写。
-    if (parsed.initialization !== undefined) {
-      return { action: 'overwrite', kept: {}, note: '.spec/user.yaml 原把资源清单（resources/flowResources）写在个人层，本次已迁移到 config.yaml 团队层；个人层重置为空模板，如需个人豁免请在新版 user.yaml 整体重写 resources.skills/mcps。' };
+    // 旧版把初始化信息或节点索引放在个人层：移除过期字段，保留其他个人配置与资源写入偏好。
+    if (parsed.initialization !== undefined || parsed.flowResources !== undefined) {
+      const kept = { ...parsed };
+      delete kept.initialization;
+      delete kept.flowResources;
+      return { action: 'overwrite', kept, note: '.spec/user.yaml 中的旧 initialization / flowResources 已迁移；个人配置与资源写入偏好保留，本机可用资源清单由本次探测更新。' };
     }
     return { action: 'skip-existing', kept: parsed, note: null };
   }
-  // 旧单层格式：升级为分层文档；资源声明由本次探测写入 config，不再保留 initialization 里的机器相关记录。
+  // 旧单层格式：升级为新的个人层；机器本机资源清单由本次探测生成。
   return {
     action: 'overwrite',
     kept: {},
-    note: '.spec/user.yaml 为旧格式，本次已升级为空模板：团队资源集写入 config.yaml，个人层只保留真正想覆盖的内容（如需个人豁免请整体重写 resources.skills/mcps）。',
+    note: '.spec/user.yaml 为旧格式，本次已升级为新版个人配置，并写入本机已探测可用的资源清单。',
   };
 }
 
 /**
  * 读取已有配置，算出本次 init 后的生效目录与个人覆盖层动作。
  * - config.yaml 是 init 生成的默认配置：本次选择会直接覆盖它，因此生效值取本次选择。
- * - user.yaml 保留个人定制：新分层格式原样保留并参与生效合并；旧单层格式升级为新的个人层。
+ * - user.yaml 保留个人定制：新分层格式保留并参与生效合并；旧单层格式升级为新的个人层。
  * - 无法解析的文件保留不动，只记冲突说明。
  */
 async function readExistingState(root: string, selection: InitSelection): Promise<ExistingState> {
@@ -486,19 +502,15 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   const declaredScan = await collectFlowResources(root, chosen.flows, existing.variables);
   const declaredSkills = new Set<string>(chosen.skills);
   const declaredMcps = new Set<string>(chosen.mcps);
-  const excludedSkills = new Set<string>();
-  const excludedMcps = new Set<string>();
   for (const [flow, entry] of Object.entries(declaredScan.flowResources)) {
     // 已有项目流程不覆盖，其实际依赖仍需探测和记录，即使用户本次没有选择。
     const hasProjectFlow = await exists(await projectPath(root, `.spec/flows/${flow}.yaml`));
     for (const node of Object.values(entry.nodes)) {
       for (const skill of node.skills) {
-        if (chosen.selectedResources && !chosen.selectedResources.skills.includes(skill)) excludedSkills.add(skill);
         if (!chosen.selectedResources || chosen.selectedResources.skills.includes(skill) || hasProjectFlow) declaredSkills.add(skill);
       }
       for (const mcp of node.mcp) {
         const name = typeof mcp === 'string' ? mcp : mcp.server;
-        if (chosen.selectedResources && !chosen.selectedResources.mcps.includes(name)) excludedMcps.add(name);
         if (!chosen.selectedResources || chosen.selectedResources.mcps.includes(name) || hasProjectFlow) declaredMcps.add(name);
       }
     }
@@ -508,7 +520,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   const missingSkills = new Set(resources.skills.filter((item) => item.missing).map((item) => item.name));
   const missingMcps = new Set(resources.mcps.filter((item) => item.missing).map((item) => item.name));
   const actions: string[] = [];
-  const removed: PrunedDeclaration[] = [];
+  const removed: InitPreview['removed'] = [];
 
   // 资源清单给出名字到来源的映射；缺失时按清单告知去哪取，清单不可用时退回通用提示。
   let catalog: ResourceCatalog | null = null;
@@ -518,55 +530,26 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     warnings.push(`资源清单不可用，缺失资源只能给出通用指引：${(error as Error).message}`);
   }
 
-  // 两处都查不到的技能一律不进入流程 YAML；先告诉用户去哪下载、装到哪里，再剔除声明。
+  // 缺失资源保留在团队流程声明中，但不会写入个人可用资源清单；缓存生成时会过滤它们。
   for (const name of missingSkills) {
     if (chosen.skillInstall === 'skip') {
-      actions.push(`技能 ${name} 本次不安装（--skill-install skip），已从流程声明中剔除`);
+      actions.push(`技能 ${name} 本次不安装（--skill-install skip），不会写入个人可用资源清单`);
       continue;
     }
     const target = chosen.skillInstall === 'shared' ? `公共 ${sharedSkillsRoot()}` : '项目 .agents/skills';
     const origin = catalog ? skillGuidance(catalog, name) : '来源未知';
-    actions.push(`技能 ${name} 缺失：项目 .agents/skills 与公共 ${sharedSkillsRoot()} 都没有，已从流程声明中剔除。${origin}；执行 lm-spec skill install ${name} --to ${chosen.skillInstall} 获取到${target}后重新执行 lm-spec init`);
+    actions.push(`技能 ${name} 缺失：项目 .agents/skills 与公共 ${sharedSkillsRoot()} 都没有，不会写入个人可用资源清单。${origin}；安装到${target}后执行 lm-spec update user`);
   }
   for (const name of missingMcps) {
-    const guidance = catalog ? mcpGuidance(catalog, name) : `MCP ${name} 请在宿主配置（如 ~/.codex/config.toml 的 [mcp_servers.${name}]，或 VS Code mcp.json 的 servers.${name}）中配置后重新执行 lm-spec init`;
-    actions.push(`MCP ${name} 缺失：宿主配置中没有该服务，已从流程声明中剔除。${guidance}`);
+    const guidance = catalog
+      ? `${mcpGuidance(catalog, name)}；配置完成后执行 lm-spec update user`
+      : `MCP ${name} 请在宿主配置（如 ~/.codex/config.toml 的 [mcp_servers.${name}]，或 VS Code mcp.json 的 servers.${name}）中配置后执行 lm-spec update user`;
+    actions.push(`MCP ${name} 缺失：宿主配置中没有该服务，不会写入个人可用资源清单。${guidance}`);
   }
 
-  // 仍然缺失的资源不进入项目 YAML：生成剔除后的项目流程副本。
+  // 流程 YAML 保留团队节点定义；本机资源状态单独写入 user.yaml，由缓存生成时过滤。
   const flowResources = declaredScan.flowResources;
-  const staleFlows: string[] = [];
-  for (const name of chosen.flows) {
-    const pruned = await pruneFlowResources(root, name, missingSkills, missingMcps, excludedSkills, excludedMcps, existing.variables);
-    removed.push(...pruned.removed);
-    if (pruned.content === null) continue;
-    const target = `.spec/flows/${name}.yaml`;
-    if (await exists(await projectPath(root, target))) {
-      skipped.push(target);
-      staleFlows.push(name);
-      warnings.push(`${target} 已存在，按不覆盖原则未改写，本次资源选择或缺失项剔除未应用；其中仍声明：${pruned.removed.map((item) => `${item.node} 的 ${item.kind} ${item.name}`).join('、')}。请按需手工调整后执行 lm-spec update template --flow ${name}`);
-      continue;
-    }
-    files.push({ path: target, content: pruned.content, action: 'create' });
-  }
-  if (removed.length) {
-    // 剔除后重新收集，保证 user.yaml 只登记真实可用的资源；未能改写的流程按缺失项过滤。
-    const after = collectFlowResourcesFromContent(chosen.flows, files, declaredScan.flowResources, existing.variables);
-    for (const [flow, entry] of Object.entries(after)) flowResources[flow] = entry;
-    for (const name of staleFlows) {
-      const nodes = flowResources[name]?.nodes ?? {};
-      for (const node of Object.values(nodes)) {
-        node.skills = node.skills.filter((skill) => !missingSkills.has(skill));
-        node.mcp = node.mcp.filter((server) => !missingMcps.has(typeof server === 'string' ? server : server.server));
-        if (node.resourceInstructions) {
-          const allowed = new Set([...node.skills, ...node.mcp.map(item => typeof item === 'string' ? item : item.server)]);
-          node.resourceInstructions = node.resourceInstructions.filter(item => allowed.has(item.resource));
-        }
-      }
-    }
-    warnings.push(`流程资源存在 ${removed.length} 项拟剔除声明（未选择或不可用），详见 removed 与 actions；已有流程文件不覆盖`);
-  }
-  // 团队资源集只记录探测命中的资源，缺失项既不登记也不留在流程声明里；现在写入 config.yaml 团队层。
+  // 团队层保留项目选中的资源；个人层记录这台机器实际可用的资源。
   const available = {
     skills: [...declaredSkills].filter((name) => !missingSkills.has(name)),
     mcps: [...declaredMcps].filter((name) => !missingMcps.has(name)),
@@ -578,8 +561,8 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   if (chosen.featuresMode === 'page' && chosen.pageSourceRoot === undefined) warnings.push(`未指定 pageSourceRoot，按默认值 ${DEFAULTS.pageSourceRoot} 写入 output.features.pageSourceRoot，请按项目实际页面目录确认`);
 
   const resourcesForConfig: PlainObject = {
-    skills: available.skills,
-    mcps: available.mcps,
+    skills: [...declaredSkills],
+    mcps: [...declaredMcps],
     mcpMode: chosen.mcpMode ?? 'local',
     // 团队默认安装位置随 config.yaml 进 Git：换机器 clone 后 skill install / setup 仍知道往哪装。
     // skip 表示本次不补装，不是持久位置，落盘时归为默认 project；个人差异由 user.yaml 覆盖。
@@ -588,7 +571,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     ...(chosen.mcpTargets?.length ? { mcpTargets: chosen.mcpTargets } : {}),
   };
 
-  // config.yaml 是 init 生成的默认配置：已存在时直接重写为本次选择（保留 variables），并承载团队资源集与 flowResources；无法解析才保留不动。
+  // config.yaml 是 init 生成的团队默认配置：重写为本次选择的推荐资源与 flowResources（保留 variables）；无法解析才保留不动。
   const configContent = stringify(configDocument(chosen, existing.configVariables, resourcesForConfig, flowResources), { lineWidth: 0, indent: 2 });
   const configAbsolute = await projectPath(root, '.spec/config.yaml');
   if (existing.configUnreadable) {
@@ -600,14 +583,23 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     files.push({ path: '.spec/config.yaml', content: configContent, action: 'create' });
   }
 
-  // user.yaml 按个人层判定处理：新格式保留个人覆盖键，旧格式/旧版分层迁移为空模板，不存在则新建。
+  // user.yaml 保留个人配置，并把本机已探测可用的资源写入个人资源清单。
   const userLayer = existing.userLayer;
-  const userContent = userDocument();
+  let userContent = userDocument(available);
   if (userLayer.action === 'skip-existing') {
-    files.push({ path: '.spec/user.yaml', content: userContent, action: 'skip-existing' });
-    skipped.push('.spec/user.yaml');
+    try {
+      const resourcePreview = await previewUserResources(root, available);
+      userContent = resourcePreview.content;
+      const baseline = resourcePreview.baseline;
+      if (baseline !== userContent) files.push({ path: '.spec/user.yaml', content: userContent, action: 'overwrite', baseline: baseline ?? undefined });
+      else skipped.push('.spec/user.yaml');
+    } catch (error) {
+      files.push({ path: '.spec/user.yaml', content: userDocument(), action: 'skip-existing' });
+      skipped.push('.spec/user.yaml');
+      warnings.push(`无法同步个人资源清单，保留现有 user.yaml：${(error as Error).message}`);
+    }
   } else if (userLayer.action === 'overwrite') {
-    files.push({ path: '.spec/user.yaml', content: userContent, action: 'overwrite', baseline: await readFile(await projectPath(root, '.spec/user.yaml'), 'utf8') });
+    files.push({ path: '.spec/user.yaml', content: userDocument(available, userLayer.kept), action: 'overwrite', baseline: await readFile(await projectPath(root, '.spec/user.yaml'), 'utf8') });
   } else {
     files.push({ path: '.spec/user.yaml', content: userContent, action: 'create' });
   }
