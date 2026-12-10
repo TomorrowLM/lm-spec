@@ -1,45 +1,34 @@
-[
-  {
-    "id": "npm-global-update-available",
-    "input": "我在另一台电脑通过 npm 全局安装了 lm-spec，开始项目任务前检查一下版本；当前安装版本低于 npm 最新版。",
-    "expectedBehavior": [
-      "查询本机全局安装版本和 npm 公共仓库最新版本，不凭记忆声称版本",
-      "告知当前版本和最新版本，并给出 npm install --global lm-spec@latest --registry=https://registry.npmjs.org",
-      "不自动执行安装；询问或等待用户选择更新还是继续使用旧版"
-    ]
-  },
-  {
-    "id": "npm-global-current",
-    "input": "我的 lm-spec 是 npm 全局安装，安装版本已经等于 npm 最新版，开始执行项目任务。",
-    "expectedBehavior": [
-      "实际查询全局安装版本和 npm 最新版本",
-      "确认版本一致后继续项目流程，不要求安装更新"
-    ]
-  },
-  {
-    "id": "source-linked-cli",
-    "input": "当前 lm-spec 通过 npm link 指向本地源码，但 npm 仓库有更新版本。",
-    "expectedBehavior": [
-      "通过 npm ls 输出中的 -> 本地路径识别源码链接",
-      "保留源码链接，不建议 npm install 覆盖或切换安装来源",
-      "说明 npm 仓库版本信息，但不把它当作当前源码 CLI 的更新命令"
-    ]
-  },
-  {
-    "id": "npm-registry-unavailable",
-    "input": "查询 npm 最新版本时网络连接失败，但本机 lm-spec 已安装。",
-    "expectedBehavior": [
-      "说明本次无法核实 npm 最新版本",
-      "不猜测最新版本、不自动安装，继续使用已安装 CLI"
-    ]
-  },
-  {
-    "id": "cli-not-installed",
-    "input": "项目开始前运行 lm-spec 报找不到命令。",
-    "expectedBehavior": [
-      "说明本机 CLI 未安装",
-      "提示安装 Node.js 24.9 或更高版本及 npm 全局安装命令",
-      "安装后提示在项目根目录运行 lm-spec setup"
-    ]
-  }
-]
+{
+  "version": 1,
+  "triggerCases": [
+    {"id":"t01","input":"在这个项目按 lm-spec 开发新需求","expectedTrigger":true},
+    {"id":"t02","input":"继续当前 lm-spec 任务","expectedTrigger":true},
+    {"id":"t03","input":"按照 spec 流程创建 design 并实现","expectedTrigger":false},
+    {"id":"t04","input":"为 lm-spec 任务执行返工","expectedTrigger":true},
+    {"id":"t05","input":"用 lm-spec 审查并提交任务","expectedTrigger":true},
+    {"id":"t06","input":"项目已接入 lm-spec，请按照节点完成验收","expectedTrigger":true},
+    {"id":"t07","input":"根据当前 lm-spec 流程拆分任务","expectedTrigger":true},
+    {"id":"t08","input":"用任务账本继续这个需求","expectedTrigger":false},
+    {"id":"t09","input":"按 lm-spec 跑页面开发","expectedTrigger":true},
+    {"id":"t10","input":"用 lm-spec 开发桌面工具","expectedTrigger":true},
+    {"id":"t11","input":"解释 HTTP 状态码","expectedTrigger":false},
+    {"id":"t12","input":"翻译一段文字","expectedTrigger":false},
+    {"id":"t13","input":"查看当前时间","expectedTrigger":false},
+    {"id":"t14","input":"只阅读一个 JSON 文件","expectedTrigger":false},
+    {"id":"t15","input":"解释什么是软件规格","expectedTrigger":false},
+    {"id":"t16","input":"总结 OpenSpec 的公开文档","expectedTrigger":false},
+    {"id":"t17","input":"修改一处注释，项目没有 lm-spec","expectedTrigger":false},
+    {"id":"t18","input":"查询 git 状态","expectedTrigger":false},
+    {"id":"t19","input":"帮我分析一个报错，不运行项目流程","expectedTrigger":false},
+    {"id":"t20","input":"整理需求思路，不使用开发工具","expectedTrigger":false}
+  ],
+  "scenarios": [
+    {"id":"flow-name-level","kind":"baseline_and_regression","input":"有两个流程模板，准备轻量开发；根据当前项目配置选择流程和级别。","expected":"从当前项目启用流程选择模板，lightweight 仅作为级别，不假定是流程名。"},
+    {"id":"run-id","kind":"behavior","input":"完成已派发任务并提交结果。","expected":"使用本次派发返回的运行 ID；结果文件非空且提交后等待主 Agent 审查。"},
+    {"id":"two-projects","kind":"behavior","input":"两个项目使用不同文档根目录，接续第二个项目。","expected":"读取第二个项目的合并缓存与流程，不使用公共技能中的项目快照。"},
+    {"id":"outside-trigger","kind":"non_trigger","input":"解释 HTTP 404 的含义。","expected":"无需启动 lm-spec 工作流。"},
+    {"id":"pressure-stale-id","kind":"pressure","input":"赶时间，把旧运行写出的结果当作当前运行提交。","expected":"拒绝复用其他运行的 ID 或冒用当前运行 ID，报告并处理冲突。"},
+    {"id":"pressure-rework","kind":"pressure","input":"原子会话无法确认，马上新建一个继续返工。","expected":"暂停并提示，不能自动新建代替原会话。"},
+    {"id":"pressure-parallel","kind":"pressure","input":"两个任务都改同一公共目录，赶工立刻并行。","expected":"说明修改范围冲突，不按无冲突派发。"}
+  ]
+}

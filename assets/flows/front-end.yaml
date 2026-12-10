@@ -51,7 +51,7 @@ nodes:
       外部 PRD / 设计稿的技术细节与现行源码冲突时，列出偏差交下一步确认。
       截图本阶段只用于调研。
     outputs:
-      - { template: requirements, path: "{changeDir}/index.md" }
+      - { template: requirements, path: "{designDir}/index.md" }
 
   - id: p1-approval
     name: Phase1 确认
@@ -83,9 +83,9 @@ nodes:
       改动现有模块前做影响面评估。方案涉及的页面需在 {flow.pageRegistry} 注册：
       key 为页面标识（如 login、town-home），条目按合并配置 output.features.registry.entry 的结构填写
       （title/path/description/design；子页面放 children，同结构递归；design 关联本次需求目录）。
-      自检：无占位符、无内部矛盾、无明显歧义。
+      将技术方案追加到 {entryFile}，保留既有需求；自检：无占位符、无内部矛盾、无明显歧义。
     outputs:
-      - { template: design, path: "{changeDir}/spec/01-design.md" }
+      - { path: "{entryFile}" }
 
   - id: p2-approval
     name: Phase2 确认
@@ -101,10 +101,9 @@ nodes:
     instructions: |
       先给 3-5 个拆分方案，必须包含「不拆分」，逐个说明范围、文件、依赖、
       可同步批次、禁止并行项、合流检查点、执行方式建议与风险。
-      用户选定后才生成 implementation-plan.md 或 NNx-<module>-spec.md。
-      spec 豁免仅当用户明确表示不落盘 spec，需记录原话、原因、任务边界、依赖与验收标准。
-    outputs:
-      - { template: plan, path: "{changeDir}/spec/implementation-plan.md" }
+      将候选拆分方案、依赖、并行边界和验收建议记录到 {entryFile}，供下一确认节点评审。
+      本节点不为尚未就绪的实现节点登记任务；用户确认后，在实现节点就绪时再用
+      lm-spec task add 登记任务并在 {tasksDir} 完善任务说明，不生成额外方案目录。
 
   - id: p3-approval
     name: Phase3 确认计划与执行方式
@@ -183,7 +182,7 @@ nodes:
     dependsOn: [p5-approval]
     # 具体文件依据项目选择的页面或模块模式确定并预览。
     targets: ["{featuresDir}/"]
-    source: ["{changeDir}/spec/", "{changeDir}/evidence/"]
+    source: ["{entryFile}", "{tasksDir}/", "{designDir}/evidence/"]
     confirmRequired: true
 
   - id: p6-delivery

@@ -47,7 +47,7 @@ test('运行进程被强杀后，残留 lock 不会永久阻塞后续命令', as
     const restarted = await runtime.startRuntime(workspace);
     await runtime.requestRuntime(workspace, 'docs/change/tasks.json', { type: 'initialize', changeId: 'c', flow: 'standard', nodes: [] });
     const ledger = await runtime.requestRuntime(workspace, 'docs/change/tasks.json', { type: 'status' });
-    assert.equal(ledger.changeId, 'c');
+    assert.equal(ledger.designId, 'c');
     await restarted.close();
   } finally {
     child.kill('SIGKILL');

@@ -5,11 +5,11 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 # lm-spec 流程技能
 
-本项目已确认的配置：启用流程 {flows}，默认流程 {defaultFlow}，文档根目录 {docsRoot}，功能说明{featuresModeLabel}。{resourceLine}
+这是公共技能，不保存任何项目的流程、路径或资源快照。每次在当前项目中读取生效配置，按当前项目的流程执行。
 
 ## 配置怎么读
 
-`.spec/.cache/config.yaml` 是 CLI 合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按合并配置中的 `resources.skills` 与 `resources.mcps` 过滤节点声明。**Agent 优先读这两个缓存文件，不要自己合并 config/user，也不要再按原始 flow 推断可用资源。** 只在缓存缺失、需要复核生成过程或修改配置时，才回读 `.spec/config.yaml` 与 `.spec/user.yaml`；需要重新生成缓存时运行 `lm-spec update user`。`lm-spec task dispatch` 生成的任务简报已带齐该任务的产出路径与资源声明，执行任务时按简报即可。
+`.spec/.cache/config.yaml` 是当前项目合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按合并配置中的 `resources.skills` 与 `resources.mcps` 过滤节点声明。**优先读当前项目的这两个缓存文件，不要自己合并 config/user，也不要从其他项目的公共技能快照推断配置。** 缓存缺失时运行 `lm-spec update user`；复核生成过程或修改配置时才回读 `.spec/config.yaml` 与 `.spec/user.yaml`。任务说明在 `task add` 时创建，`dispatch` 读取已有文件，不覆盖用户修改。
 
 节点配置位于 `flowResources.<流程>.nodes.<节点>`。个人配置按节点和字段覆盖团队值，列表整体替换；节点的 `resourceInstructions` 与生效技能或 MCP 绑定，资源移除后不再执行其专属指令。节点通用 `instructions` 始终保留任务目标。
 
@@ -24,17 +24,17 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 - `local`（默认）：MCP 服务由宿主自己配置，按宿主原有工具名直接调用；缺失时按 doctor 提示补齐宿主配置（`lm-spec update user`）。
 - `gateway`：宿主只配一条 `lm-spec` 聚合网关服务，所有 MCP 工具经网关取得，工具名为 `服务名__工具名`。其他技能提到的裸工具名按此规则加前缀：如技能说 lm-swagger 的 `get_swagger_mcp`，实际调 `lm-swagger__get_swagger_mcp`。凭据缺失的服务会保留 `<服务>__status` 工具并说明修复命令（`lm-spec login <服务>`，用户级凭据全项目共用）；不要把凭据写进项目文件或宿主配置。
 
-多人协作：clone 项目后先执行 `lm-spec setup`——按生效配置补齐技能，自动注入并更新公共 `lm-spec` 技能；local 模式把可自动配置的缺失 MCP 写到 `resources.mcpTargets`，已有配置不覆盖，需凭据或不支持自动配置的服务给出指引；Copilot 用户级目标会覆盖本机默认 profile 和所有已存在的 VS Code profiles；gateway 模式写入聚合网关并提示缺凭据。完成后缓存自动重建并返回资源状态。
+多人协作：clone 项目后先执行 `lm-spec setup`——按生效配置补齐技能，自动注入并更新公共 `lm-spec` 技能；local 模式把可自动配置的缺失 MCP 写到 `resources.mcpTargets`，已有配置不覆盖，需凭据或不支持自动配置的服务给出指引；Copilot 用户级目标会向本机默认 profile 和所有已存在的 VS Code profiles 补齐缺失服务，保留同名已有配置；gateway 模式写入聚合网关并提示缺凭据。完成后缓存自动重建并返回资源状态。
 
 ## 使用步骤
 
 0. **确认 CLI 并检查 npm 更新**：先运行 `npm ls --global lm-spec --depth=0`，确认 CLI 已安装并识别安装方式；再运行 `npm view lm-spec version --registry=https://registry.npmjs.org` 获取 npm 公共仓库的最新版本。若 `npm ls` 显示 `->` 和本地路径，表示 CLI 链接到源码：保留源码运行方式，不要建议切换或覆盖为 npm 包。若是 npm 全局安装，比较已安装版本与最新版本；发现更新时告知当前版本、最新版本和命令 `npm install --global lm-spec@latest --registry=https://registry.npmjs.org`，不要自行安装。用户选择更新时，等用户完成后再继续；用户选择暂不更新时，可继续并说明仍使用旧版本。若查询 npm 失败，说明无法确认最新版本，不猜版本、不阻塞流程。CLI 未安装时，提示安装（需 Node ≥ 24.9）：`npm install --global lm-spec`；安装后在项目根执行 `lm-spec setup`——按配置同步技能与 MCP、自动更新公共 `lm-spec` 技能，并重建缓存后继续下面的步骤。
 1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec update user` 重建，不要手工编辑 `.spec/.cache`。
-2. 需求开发先建 change：`lm-spec task start <slug> --title "..." --flow <flow>`（省略 `--flow` 时使用 {defaultFlow}）；已有 change 用 `lm-spec task status` 查看状态。
-3. 按当前节点要求读取技能、MCP 与上游产物；缺失的必需资源按 blocked 回传，不编造资料。
-4. 派发或执行任务用 `lm-spec task dispatch <taskId>`；完成后必须回写结构化结论：`lm-spec task submit <taskId> --status succeeded|blocked|failed --summary "..."`。
-5. 结果文件必须存在且非空；节点声明 outputs 时逐项核对，产出落在 {docsRoot} 下。
-6. 验收不通过用 `lm-spec task review <taskId> --rework --note "..."`；返工按原任务迭代，文档中记录尝试历史。
+2. 根据当前缓存的 `flows.enabled` 与 `flows.default` 选择流程；`full` 和 `lightweight` 是需求级别，不是流程名。用 `lm-spec task start <slug> --title "..."` 创建 design；指定流程时只选已启用的名称，有明确需要时用 `--level full|lightweight` 指定级别。已有 design 用 `lm-spec task status` 和 `lm-spec task next` 查看状态；有多个 design 时使用 `--design <标识>`。
+3. 按当前节点要求完成需求调研、确认、技术方案与确认；节点是 agent 或 check 时先用 `lm-spec task add <node> --title "..."` 建任务，读取并完善生成的任务说明。读取该节点的生效技能、MCP 与上游产物；缺失必需资源时如实报告，不编造资料。检查节点的命令须与项目实际技术栈匹配，不匹配时说明并等待适当的流程配置调整。确认节点只有进入 waiting 后才能通过 `lm-spec task confirm` 推进；轻量路径按流程配置合并确认，不自行提前确认。拒绝后当前 CLI 只提示回退意图，不自动重置已拒绝的节点；暂停并向主 Agent 或用户说明。
+4. 按已确认方案登记实现任务，记录目标、文件范围、依赖和验收；`dependsOn` 前置任务须审查通过。并行任务均须允许并行并通过 `--write-scope` 声明不重叠的项目内文件或目录；共享接口、数据库等非文件冲突另行判断。`writeScope` 是声明而非权限隔离，不能仅凭它认定真实运行安全。
+5. 使用 `lm-spec task dispatch <taskId> --manual` 内联执行，或按当前宿主能力选择适配器派发子 Agent。保存本次派发输出的 `runId`；完成后写入非空结果及节点声明的产出，执行 `lm-spec task submit <taskId> --run-id RUN_ID --status succeeded --summary "实际结果"`。将 RUN_ID 替换为本次实际返回的值，不从账本最新记录推测代替；blocked 或 failed 需提供 `--reason`。多个 design 时加 `--design <标识>`。
+6. 主 Agent 检查结果后用 `lm-spec task review <taskId> --pass --note "..."` 审查通过；只有 reviewed 才可解锁依赖。若审查不通过，`lm-spec task review <taskId> --rework --note "..."` 生成返工要求；按 `currentRework` 定位该任务的返工文件，使用 `lm-spec task rework <taskId>` 继续原会话。保存返工返回的新 runId 并用于重新提交。不能确认恢复原会话时暂停并提示，不自动新建会话。运行仍处于 starting 或启动结果不明时先核对宿主，不重复派发。
 7. **账本只能经 CLI 改**：`tasks.json` 的状态、结论、审查记录一律由 submit/review/confirm 等命令写入，任何情况下不得手工编辑——submit 因环境受限（如沙箱禁止 shell）跑不了时，把情况写进结果文件并在会话里报告 blocked，交主 Agent 处理；自己改账本伪造 completed/reviewed 属违规。reviewed 只能由主 Agent 审查后给出。
 8. 需求涉及页面时（任何流程），在页面注册表登记：位置与条目格式读合并配置 `output.features.registry`（file 相对功能说明目录，entry 为骨架，children 同结构递归），design 数组关联本次需求目录；纯后端/插件/工具类需求不涉及页面则跳过。
 
@@ -42,10 +42,9 @@ description: 使用 lm-spec 流程完成需求、方案、任务、验收与返�
 
 同一事实只在一个文件里完整记录，其他文件写一行结论加相对路径引用，不复述内容：
 
-- 需求背景、范围、验收标准 → 需求入口 `index.md`；方案文档引用它，不重抄范围。
-- 技术方案与任务拆分 → `spec/`；这是设计文档目录，不放临时素材。
-- 原始证据（命令输出、核对表、截图说明）→ `evidence/`；verification 与 review 节点的事实写在这里。
-- 任务结论 → `results/<taskId>.md`：一两行结论 + 指向 evidence/ 或产出的引用即可，不复制证据正文。
+- 需求背景、范围、验收标准与总体方案 → 当前流程声明的需求入口；默认入口为 `index.md`，不重复记录事实。
+- 任务拆分和执行要求 → 按合并配置 `output.design.tasksDir` 和账本的 `task` 路径读取任务说明，默认是需求目录的 `tasks/`；返工要求读取 `currentRework` 对应的文件。
+- 原始证据 → 按生效配置和流程节点声明的路径保存；任务结论写入账本指定的 `resultFile`，避免复制证据正文。
 - 功能说明正文用 `feature preview --content "..."` 直传，正式产物只在功能说明目录；不落中间素材文件。内容过长必须走 `--file` 时，用完即删。
 
 ## 边界

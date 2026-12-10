@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { applyOperation, createLedger, readLedger, writeLedger, type FlowNode, type Ledger, type Operation } from '../ledger/index.js';
 
 export type RuntimeOperation = Operation
-  | { type: 'initialize'; changeId: string; flow: string; nodes: FlowNode[]; level?: string; mergedApprovals?: string[]; mergeWindow?: string[]; title?: string }
+  | { type: 'initialize'; designId?: string; changeId?: string; flow: string; nodes: FlowNode[]; level?: string; mergedApprovals?: string[]; mergeWindow?: string[]; title?: string }
   | { type: 'stop' };
 export interface RuntimeHandle {
   /** 幂等关闭：停止监听、断开连接、等待排队请求，并在锁仍属于本进程时释放锁。 */
@@ -133,12 +133,12 @@ export async function startRuntime(workspaceRoot: string, options: RuntimeOption
         if (request.operation.type === 'stop') {
           // 先回应再关闭，调用方才能确认停止已受理。
           setTimeout(() => void shutdown().catch(() => {}), 0);
-          return { schemaVersion: 1, revision: 0, changeId: '', flow: '', nodes: [], tasks: [] };
+          return { schemaVersion: 1, revision: 0, designId: '', flow: '', nodes: [], tasks: [] };
         }
         const ledgerPath = inside(root, request.ledgerPath);
         await safeParent(root, ledgerPath);
         if (request.operation.type === 'initialize') {
-          const ledger = createLedger(request.operation.changeId, request.operation.flow, request.operation.nodes, request.operation.level, {
+          const ledger = createLedger(request.operation.designId ?? request.operation.changeId ?? '', request.operation.flow, request.operation.nodes, request.operation.level, {
             mergedApprovals: request.operation.mergedApprovals, mergeWindow: request.operation.mergeWindow, title: request.operation.title,
           });
           await writeFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });

@@ -1,6 +1,6 @@
 # {title} 实施计划
 
-- 需求标识：{changeId}
+- 需求标识：{designId}
 - 节点：{nodeName}（{nodeId}）
 - 依据方案：{specDir}
 

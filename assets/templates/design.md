@@ -1,6 +1,6 @@
 # {title} 技术方案
 
-- 需求标识：{changeId}
+- 需求标识：{designId}
 - 节点：{nodeName}（{nodeId}）
 - 方案版本：第 {attempt} 次
 

@@ -2,7 +2,7 @@
 
 - 所属模块：{module}
 - 最近同步：{date}
-- 来源需求：{changeId}
+- 来源需求：{designId}
 
 ## 功能说明
 
@@ -22,4 +22,4 @@
 
 ## 变更记录
 
-- {date}：首次记录（{changeId}）
+- {date}：首次记录（{designId}）

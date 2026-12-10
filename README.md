@@ -128,7 +128,9 @@ B 需要使用不同资源或安装位置时，执行 `lm-spec config user` 保�
 
 ## 开发一个需求
 
-以下以 `standard` 流程和手动执行为例。命令在项目根目录运行；如有多个需求，使用 `--change` 指定创建命令输出的需求目录名。
+总体流程为：创建需求 → 调研与确认 → 技术方案与确认 → 拆分和执行任务 → 验证与审查 → 确认更新功能说明 → 交付。任务失败或审查不通过时，处理阻塞或按返工要求继续原会话；不能确认原会话时暂停。完整图示见 [需求研发总体流程](./DESIGN.md#61-需求研发总体流程)。
+
+以下以 `standard` 流程和手动执行为例。命令在项目根目录运行；如有多个需求，使用 `--design` 指定创建命令输出的需求目录名。
 
 ```powershell
 # 创建需求；输出包含需求目录和账本路径
@@ -141,14 +143,14 @@ lm-spec task next
 # 为当前就绪的调研节点添加任务
 lm-spec task add discovery --title "调研登录需求" --id task-discovery
 
-# 生成任务简报，交给当前会话手动执行
+# 按任务说明交给当前会话内联执行
 lm-spec task dispatch task-discovery --manual
 ```
 
-派发后，按简报完成节点要求，填写结果文件和节点声明的产出文件。`succeeded` 要求结果文件存在且非空，并满足节点的产出要求。
+派发后记下输出的 `runId`，按任务说明完成要求，填写结果文件和节点声明的产出文件。`succeeded` 要求结果文件存在且非空，并满足节点的产出要求。下方 `RUN_ID` 替换为本次派发返回的值；返工或恢复后使用新返回的运行 ID。
 
 ```powershell
-lm-spec task submit task-discovery --status succeeded --summary "已完成需求调研"
+lm-spec task submit task-discovery --run-id RUN_ID --status succeeded --summary "已完成需求调研"
 lm-spec task review task-discovery --pass --note "已核对调研结果"
 lm-spec task status
 ```
@@ -160,6 +162,14 @@ lm-spec task confirm discovery-approval --note "需求范围已确认"
 ```
 
 审查不通过时使用 `lm-spec task review <任务ID> --rework --note "原因"` 生成返工记录；再使用 `lm-spec task rework <任务ID>` 继续。不能确认原会话可续接时会暂停并提示。`lm-spec task check` 检查当前需求的流程和产物；`lm-spec task archive` 目前只输出归档计划。
+
+任务目录默认由 `output.design.tasksDir: tasks` 配置；返工文件默认由 `output.design.reworks: 'reworks/{taskId}/iteration-{attempt}.md'` 配置。创建任务时生成任务说明，派发不会覆盖用户修改；账本记录依赖、执行设置、返工及运行记录，每次运行使用独立 ID，提交时检查是否为当前运行。新任务返工复用结果文件，必须更新内容后才可提交。旧账本保留原来的迭代路径规则。
+
+任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent）。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
+
+`tasks.json` 中，`nodes` 记录流程阶段或确认门禁，`tasks` 记录各阶段的具体工作，两者的状态分别描述阶段与任务。例如编码节点下列表任务已审查通过、详情任务仍在运行时，节点仍显示 `running`。确认节点由确认操作推进，不派发执行任务。
+
+`writeScope` 是任务计划修改的项目内文件或目录。例如 `src/pages/users/list` 与 `src/pages/users/detail` 不重叠；`src/pages/users` 与前者存在父子包含，不能同时派发。该检查不覆盖接口或数据库等非文件共享资源，需要在拆分任务时另外判断。节点与任务的关系和流程图见 [设计文档](./DESIGN.md#71-账本结构)。
 
 实际可执行节点、任务和确认点以所选流程、当前账本状态与 `lm-spec task next` 的输出为准。Copilot、DSH 的自动派发还取决于当前宿主和适配器是否可用。
 
@@ -215,8 +225,8 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task archive` | 查看归档计划，当前不自动移动文件 |
 | `lm-spec task add` | 添加子任务 |
 | `lm-spec task list` | 查看子任务列表 |
-| `lm-spec task show` | 查看单个子任务和简报 |
-| `lm-spec task dispatch` | 派发任务或生成手动执行简报 |
+| `lm-spec task show` | 查看单个任务和执行说明 |
+| `lm-spec task dispatch` | 将任务派发到宿主或交给主会话内联执行 |
 | `lm-spec task submit` | 提交任务结论和产物 |
 | `lm-spec task review` | 审查任务，通过或要求返工 |
 | `lm-spec task rework` | 继续执行返工 |

@@ -214,7 +214,7 @@ export async function loadProject(root: string): Promise<{ config: ProjectConfig
   if (typeof features.registry.file !== 'string' || !features.registry.file) features.registry.file = 'pages.yaml';
   if (!isPlain(features.registry.entry)) features.registry.entry = {
     title: '{pageTitle}', path: '{routePath}', description: '{description}',
-    design: [{ title: '{changeTitle}', path: '{changeDir}' }],
+    design: [{ title: '{designTitle}', path: '{designDir}' }],
   };
   await projectPath(root, path.join(output.root, features.dir));
   await projectPath(root, path.join(output.root, design.dir));

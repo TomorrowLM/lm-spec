@@ -185,7 +185,7 @@ flowchart TB
 1. 检查已有 `AGENTS.md`、项目配置、技能与模板，展示可用的内置默认模板。
 2. 用户先选择内置模板（例如 `front-end`），再从模板建议的流程、技能及 MCP 中选择要接入的资源。
 3. 汇总「流程声明 + 用户选择」的技能与 MCP，逐项探测真实存在性；预览输出 `resources`（查过哪些位置）、`removed`（将被剔除的声明）和 `actions`（需要用户做什么）。缺失资源不进入项目流程副本。
-4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并选择 `AGENTS.md` 处理方式。实验期只有两种选择：注入 lm-spec 管理指引（已有文件注入标记段，不存在时创建）或不注入（完全不改文件）；不提供沿用、创建整份模板等其他处理方式。init 总会把公共技能 `lm-spec` 按当前项目选择覆盖写入公共技能目录；这是包内生成的受管资源，普通技能安装仍遵守已有文件不覆盖。技能文案随包分发在 `assets/skills/lm-spec/SKILL.md`，安装时按本次用户选择渲染占位符（启用流程、默认流程、文档根目录、功能说明模式与已登记资源），因此不同项目初始化后公共技能会反映最后一次 init 的配置。注入把标记段放在 `AGENTS.md` 文件开头（长文档末尾的指引容易被模型忽略，CLI 自举引导须最先被读到），用户原有内容整体保留在标记段之后；标记内不覆盖用户内容，重复注入不重复追加，已有标记段位置不动；已存在文件通过预览合并确认后才改写。
+4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并选择 `AGENTS.md` 处理方式。实验期只有两种选择：注入 lm-spec 管理指引（已有文件注入标记段，不存在时创建）或不注入（完全不改文件）；不提供沿用、创建整份模板等其他处理方式。init 总会把包内公共技能 `lm-spec` 覆盖写入公共技能目录；该技能不保存项目配置快照，运行时读取当前项目的合并缓存。普通技能安装仍遵守已有文件不覆盖。注入把标记段放在 `AGENTS.md` 文件开头（长文档末尾的指引容易被模型忽略，CLI 自举引导须最先被读到），用户原有内容整体保留在标记段之后；标记内不覆盖用户内容，重复注入不重复追加，已有标记段位置不动；已存在文件通过预览合并确认后才改写。
 5. 展示拟生成内容、目标路径和沿用的已有文件，等待用户确认；确认后按选择接入资源、建立缺失配置，团队公共配置与探测后的资源集写入 `.spec/config.yaml`，`.spec/user.yaml` 保持个人覆盖层（新格式保留，旧格式重置为空模板）。
 6. 建立所需的缺失文档目录，探测可用执行宿主（VS Code CLI、`dsh`），并报告初始化结果和未接入项。
 
@@ -324,9 +324,8 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
     └── design/
         └── <日期>-<需求>-design/
             ├── index.md
-            ├── spec/
             ├── tasks.json
-            ├── briefs/              # dispatch 写出的任务简报
+            ├── tasks/               # 创建任务时生成的任务说明
             ├── results/
             ├── reworks/
             ├── assets/
@@ -340,7 +339,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 | 功能说明目录（默认示例 `docs/features/`） | 系统现在有哪些功能、行为、规则和限制 | 需求验收后，经确认同步 |
 | 需求文档目录（默认示例 `docs/design/`） | 这次需求为什么做、怎么设计、怎么执行、怎么验收 | 需求进行中持续写入 |
 
-需求目录内部遵循**单一事实源**：同一事实只在一个文件完整记录，其余文件写一行结论加相对路径引用。范围与验收标准在 `index.md`，方案引用不重抄；设计与任务拆分在 `spec/`（不放临时素材）；原始证据在 `evidence/`；`results/<taskId>.md` 只写结论与指针，不复制证据正文。功能说明正文经 `feature preview --content` 直传，不落中间素材文件；必须走 `--file` 时用完即删。该规则已写入 lm-spec 技能文案，约束执行 Agent 的写法。
+需求目录内部遵循**单一事实源**：范围、总体方案和验收标准放在 `index.md`；任务要求放在 `tasks/`，调度和状态保存在 `tasks.json`；原始证据在 `evidence/`；`results/<taskId>.md` 写结论与指针。功能说明正文经 `feature preview --content` 直传，不落中间素材文件；必须走 `--file` 时用完即删。
 
 功能说明的组织模式在初始化时由用户选择，路径都相对于配置的功能说明根目录：
 
@@ -445,21 +444,21 @@ output:
         path: "{routePath}"
         description: "{description}" # 可选
         design: # 关联需求目录，可多条；无则省略
-          - title: "{changeTitle}"
-            path: "{changeDir}"
+          - title: "{designTitle}"
+            path: "{designDir}"
         # children: 子页面，与 entry 同结构递归；无则省略
   design:
     dir: design # 相对于 output.root
     folder: "{date}-{slug}-design"
     entry: index.md
-    specDir: spec
+    tasksDir: tasks
     ledger: tasks.json
     results: "results/{taskId}.md"
-    reworks: "reworks/{taskId}-rework-{attempt}.md"
+    reworks: "reworks/{taskId}/iteration-{attempt}.md"
     evidence: "evidence/{nodeId}.md"
   archive:
     enabled: false
-    dir: "{changesDir}/archive/{date}-{slug}"
+    dir: "{designsDir}/archive/{date}-{slug}"
 
 templates:
   dir: .spec/templates
@@ -504,7 +503,7 @@ nodes:
 
 YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的跨配置变量替换由 `lm-spec` 实现，并非 YAML 自带功能。支持的数据类型、嵌套引用和循环依赖的处理仍待详细设计。
 
-运行时命名占位符（设计示意）：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`、`{docsRoot}`、`{changeDir}`、`{changesDir}`、`{featuresDir}`。`{pagePath}` 是按页面模式下相对于页面源码根目录的页面目录；`{docsRoot}` 指向 `output.root`，`{changesDir}` 和 `{featuresDir}` 基于该根目录及各自子目录解析。公共流程还建议使用 `{entryFile}`、`{specDir}` 和 `{nodeEvidence}`：分别根据当前需求目录及 `output.design.entry`、`specDir`、`evidence` 解析；`{nodeEvidence}` 使用当前节点 ID。上述占位符已实现解析：`{changeDir}` 为需求目录相对工作区的路径，`{entryFile}`、`{specDir}` 由 `output.design.entry`/`specDir` 拼接需求目录得到，`{nodeEvidence}`、`{results}`、`{reworks}`、`{evidence}` 按 `output.design` 模式解析；未定义的占位符直接报错，不静默保留字面量。
+运行时命名占位符（设计示意）：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`、`{docsRoot}`、`{designDir}`、`{designsDir}`、`{featuresDir}`。`{pagePath}` 是按页面模式下相对于页面源码根目录的页面目录；`{docsRoot}` 指向 `output.root`，`{designsDir}` 和 `{featuresDir}` 基于该根目录及各自子目录解析。公共流程还建议使用 `{entryFile}`、`{specDir}` 和 `{nodeEvidence}`：分别根据当前需求目录及 `output.design.entry`、`specDir`、`evidence` 解析；`{nodeEvidence}` 使用当前节点 ID。上述占位符已实现解析：`{designDir}` 为需求目录相对工作区的路径，`{entryFile}`、`{specDir}` 由 `output.design.entry`/`specDir` 拼接需求目录得到，`{nodeEvidence}`、`{results}`、`{reworks}`、`{evidence}` 按 `output.design` 模式解析；未定义的占位符直接报错，不静默保留字面量。
 
 需要贴近 OpenSpec 布局时，可将 `output.root` 设为 `openspec`、`changes.dir` 设为 `changes`、`folder` 设为 `{slug}` 并启用 `archive`；功能说明也会相对于同一根目录组织。
 
@@ -539,7 +538,7 @@ nodes:
       tools: [read, search]
     outputs:
       - template: requirements
-        path: "{changeDir}/index.md"
+        path: "{designDir}/index.md"
 
   - id: design
     name: 技术方案
@@ -555,7 +554,7 @@ nodes:
       凡能从源码或既有文档确认的事实，不反问用户。
     outputs:
       - template: design
-        path: "{changeDir}/spec/{seq}-design.md"
+        path: "{designDir}/spec/{seq}-design.md"
 
   - id: design-approval
     name: 方案确认
@@ -704,24 +703,50 @@ MCP 的「声明」与「获取」分离：
 2. **中控写入**：`review --rework` 生成的返工文档使用 `rework` 模板，填入任务、迭代次数、审查意见和下一版结果路径。
 3. **按需取用**：`evidence` 与 `feature` 不由命令自动生成，用 `lm-spec template <名称> [--var k=v,...] [--json]` 取得骨架后重定向到目标文件。
 
-渲染只替换已知变量（`title`、`changeId`、`flow`、`nodeId`、`nodeName`、`taskId`、`taskTitle`、`attempt`、`resultFile`、`nextResultFile`、`reviewNote`、`specDir`、`changeDir`、`date` 及项目变量），未知占位符原样保留并在输出中列出名称，避免静默留空。
+渲染只替换已知变量（`title`、`designId`、`flow`、`nodeId`、`nodeName`、`taskId`、`taskTitle`、`attempt`、`resultFile`、`nextResultFile`、`reviewNote`、`specDir`、`designDir`、`date` 及项目变量），未知占位符原样保留并在输出中列出名称，避免静默留空。
 
 ## 6. 需求研发流程
 
-### 6.1 状态机
+### 6.1 需求研发总体流程
 
-```text
-创建需求
-  → 需求调研与现状分析
-    → 技术方案与实施计划
-      → 按复杂度确认（可能合并多个确认点）
-        → 任务拆分与派发
-          → 编码实现
-            → 测试与验收（失败回编码返工）
-              → 功能说明变更整理
-                → 用户确认更新
-                  → 收尾交付（可选归档）
+以下以通用流程为例；实际节点与确认点以项目选用的流程 YAML 为准。调研、方案、编码和验证等执行节点都通过任务管理，确认节点与文档节点按各自的门禁推进。
+
+```mermaid
+flowchart TB
+    Start["创建 design<br/>建立需求目录与 tasks.json"] --> Discover["需求调研与现状分析<br/>创建并执行调研任务"]
+    Discover --> ReqGate{"需求确认"}
+    ReqGate -->|"确认"| Design["技术方案<br/>创建并执行方案任务"]
+    ReqGate -->|"未确认"| Discover
+    Design --> PlanGate{"方案与任务安排确认"}
+    PlanGate -->|"确认"| Create["拆分并登记实现任务<br/>tasks.json + tasks/任务说明"]
+    PlanGate -->|"未确认"| Design
+    Create --> Ready{"依赖和并行条件满足？"}
+    Ready -->|"否"| Wait["等待依赖审查或调整冲突范围"]
+    Wait --> Ready
+    Ready -->|"是"| Dispatch["派发任务<br/>记录运行 ID"]
+    Dispatch --> Mode{"执行方式"}
+    Mode -->|"inline"| Inline["主 Agent 执行"]
+    Mode -->|"subagent"| Subagent["适配器派发子 Agent"]
+    Inline --> Submit["提交结论与结果文件<br/>携带本次运行 ID"]
+    Subagent --> Submit
+    Submit --> Review{"主 Agent 审查"}
+    Review -->|"通过"| Done["任务 reviewed<br/>更新节点状态"]
+    Review -->|"需要返工"| Rework["记录返工要求<br/>关联原任务"]
+    Rework --> Resume{"能确认继续原会话？"}
+    Resume -->|"能"| DispatchRework["继续返工<br/>记录新运行 ID"]
+    Resume -->|"不能"| Pause["暂停并提示<br/>不自动新建会话"]
+    DispatchRework --> Submit
+    Done --> More{"还有待执行任务？"}
+    More -->|"有"| Ready
+    More -->|"无"| Verify["验证与审查节点<br/>记录验收证据"]
+    Verify --> Feature["整理功能说明变更<br/>preview 展示"]
+    Feature --> FeatureGate{"确认写入？"}
+    FeatureGate -->|"确认"| Apply["apply 写入功能说明"]
+    FeatureGate -->|"未确认"| Feature
+    Apply --> Delivery["交付与收尾<br/>归档按项目配置"]
 ```
+
+`tasks.json` 持续记录节点、任务、返工与运行状态；任务说明、结果和验收证据保存在配置指定的路径。新账本的派发及续接返回运行 ID，提交时必须携带该 ID；旧账本按原协议处理。图中的回环表示需要处理后重新判断，不表示 CLI 自动派发或自动回退：`reject` 目前只提示回退意图，不自动改写上游状态。轻量路径可以依照流程配置合并确认；Copilot 和 DSH 的原会话自动续接在无法确认时暂停。
 
 ### 6.2 分级路径
 
@@ -758,55 +783,67 @@ MCP 的「声明」与「获取」分离：
 
 `tasks.json` 是节点状态与任务状态的唯一权威来源，由运行进程串行读写，不要求 MCP 服务在线。路径为 `output.root/output.design.dir/<需求目录>/tasks.json`。
 
-任务是节点内可独立执行和审查的工作。例如「编码实现」节点可以拆为接口服务、列表页面和筛选组件任务；每个任务记录依赖、执行宿主、会话标识及迭代历史。一个节点也可以只对应一个任务。以下为实际写出的结构：
+任务是节点内可独立执行和审查的工作。例如「编码实现」节点可以拆为接口服务、列表页面和筛选组件任务；每个任务记录依赖、执行宿主、会话标识及迭代历史。一个节点也可以只对应一个任务。新任务的账本示意（路径相对于工作区）：
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "revision": 4,
-  "changeId": "2026-12-06-order-export-design",
-  "title": "订单导出",
+  "designId": "2026-12-06-order-export-design",
   "flow": "standard",
-  "level": "lightweight",
-  "mergedApprovals": ["discovery-approval", "plan-approval"],
-  "mergeWindow": ["discovery-approval", "plan-approval", "discovery", "design-and-plan"],
-  "nodes": [
-    { "id": "discovery", "type": "agent", "dependsOn": [], "status": "reviewed" },
-    { "id": "discovery-approval", "type": "approval", "dependsOn": ["discovery"], "status": "waiting" }
-  ],
-  "tasks": [
-    {
-      "id": "task-0001",
-      "nodeId": "discovery",
-      "title": "需求调研",
-      "dependsOn": [],
-      "resultFile": "docs/design/2026-12-06-order-export-design/results/task-0001-iter2.md",
-      "resources": ["index.md"],
-      "executor": "copilot",
-      "maxAttempts": 3,
-      "status": "reviewed",
-      "attempt": 2,
-      "reworkCount": 1,
-      "dispatch": "started",
-      "iterations": [
-        {
-          "attempt": 1,
-          "resultFile": "docs/design/2026-12-06-order-export-design/results/task-0001.md",
-          "verdict": { "status": "succeeded", "summary": "范围与验收标准已确认", "reason": "", "artifacts": [] },
-          "reviewNote": "缺少权限口径",
-          "reworkFile": "docs/design/2026-12-06-order-export-design/reworks/task-0001-rework-1.md"
-        },
-        { "attempt": 2, "resultFile": "docs/design/2026-12-06-order-export-design/results/task-0001-iter2.md" }
-      ],
-      "sessionRef": { "kind": "manual", "launchedAt": "2026-12-06T02:00:00.000Z", "host": "unknown" },
-      "verdict": { "status": "succeeded", "summary": "已补充权限口径", "reason": "", "artifacts": [] },
-      "reviewNote": "口径完整，通过"
-    }
-  ]
+  "nodes": [],
+  "tasks": [{
+    "id": "task-0001",
+    "nodeId": "implementation",
+    "title": "实现订单导出",
+    "task": "docs/design/2026-12-06-order-export-design/tasks/task-0001.md",
+    "resultFile": "docs/design/2026-12-06-order-export-design/results/task-0001.md",
+    "dependsOn": [],
+    "writeScope": ["src/export"],
+    "execution": { "mode": "subagent", "agent": "auto", "parallel": true },
+    "status": "rework_requested",
+    "currentRework": "rework-1",
+    "reworks": [{ "id": "rework-1", "reason": "缺少权限口径", "task": "docs/design/2026-12-06-order-export-design/reworks/task-0001/iteration-2.md", "status": "requested" }],
+    "runtimes": [{ "id": "run-示例", "agent": "dsh", "sessionRef": { "kind": "dsh-headless", "sessionId": "示例" }, "status": "succeeded", "startedAt": "2026-12-06T02:00:00.000Z" }]
+  }]
 }
 ```
 
-字段说明：`revision` 每次写操作递增；`level`、`mergedApprovals`、`mergeWindow` 在 `start` 时按流程 `classify` 一次写入，作为门禁判定依据，不被后续操作改写；节点状态由中控推导，`confirmed` 与 `rejected` 只能由 `confirm` 写入；任务内路径一律是相对工作区根目录的 POSIX 路径；`resultFile` 指向当前迭代，历史迭代保留在 `iterations` 中。
+`dependsOn` 要求前置任务已审查通过；两个任务均声明 `parallel: true` 且 `writeScope` 不重叠时才允许同时运行。`execution` 为计划，`runtimes` 记录运行 ID 与实际运行情况，首次执行不含 `reworkId`，返工使用 `reworkId` 关联；`currentRework` 指向当前返工，`reworks` 保留返工历史。新任务提交必须提供派发返回的 `--run-id`；旧账本的 `iterations` 保留兼容读取。CLI 不自动推导任务拆分或主动批量派发。
+
+#### 节点与任务的关系
+
+`node` 是流程中的一个阶段或门禁；`task` 是阶段下的一项具体工作，通过 `nodeId` 关联节点。一个执行节点可以有多个任务，例如“编码实现”节点可拆成列表和详情任务。任务各自执行并审查，节点状态由所属任务及节点依赖共同推导。
+
+```mermaid
+flowchart TB
+    PRE["前置节点已审查或确认"] --> N["执行节点：编码实现"]
+    N --> T1["任务一：实现列表"]
+    N --> T2["任务二：实现详情"]
+    T1 --> R1["提交结果并审查"]
+    T2 --> R2["提交结果并审查"]
+    R1 --> AGG["根据任务状态推导节点状态"]
+    R2 --> AGG
+    AGG -->|"全部任务 reviewed"| NEXT["节点 reviewed，可解锁后续节点"]
+    AGG -->|"有任务运行或返工"| RUN["节点 running"]
+    AGG -->|"有任务阻塞或失败"| BLOCK["节点 blocked 或 failed"]
+```
+
+例如，列表任务已 `reviewed`，详情任务仍为 `running`，则节点为 `running`。`completed` 表示结果已提交；所属任务全部达到 `reviewed` 才能使执行节点达到 `reviewed`。如果同时存在不同状态，具体推导以 CLI 的 `status` 结果为准。确认节点使用 `waiting`、`confirmed` 或 `rejected` 等门禁状态，不创建执行任务；`doc` 节点通过确认写入功能说明推进。
+
+#### 修改范围和并行
+
+`writeScope` 是任务计划修改的项目内文件或目录，相对于项目根目录。它帮助调度器比较正在运行的任务是否会修改同一范围，不是文件系统权限。
+
+```json
+[
+  { "id": "task-list", "writeScope": ["src/pages/users/list"], "execution": { "mode": "subagent", "agent": "auto", "parallel": true } },
+  { "id": "task-detail", "writeScope": ["src/pages/users/detail"], "execution": { "mode": "subagent", "agent": "auto", "parallel": true } }
+]
+```
+
+派发前，CLI 检查前置任务已 `reviewed`，并要求与正在运行的任务都显式允许并行、均声明修改范围，且文件或目录路径不相同也不存在父子包含关系。例如 `src/pages/users` 包含 `src/pages/users/list`，两者不可同时派发。范围使用明确路径，不支持通配符；共享接口、数据库或其他非文件资源也需在任务拆分时人工识别。执行者需要遵守任务说明，范围需要扩大时先调整任务安排。CLI 当前不会自动批量派发任务。
+
 ### 7.2 任务状态
 
 | 状态 | 判定依据 |
@@ -825,7 +862,7 @@ MCP 的「声明」与「获取」分离：
 pending → running → completed →(主 Agent review) reviewed
                      blocked ← running
                      failed   ← running
-completed →(审查不通过) rework_requested → running（attempt + 1）
+completed →(审查不通过) rework_requested → running（新的运行 ID）
 ```
 
 关键约束：
@@ -833,14 +870,14 @@ completed →(审查不通过) rework_requested → running（attempt + 1）
 1. 子 Agent 只能把任务推进到 `completed`，不能自签 `reviewed`。
 2. `reviewed` 统一由主 Agent 通过 `lm-spec review` 给出；轻量任务可以简化审查深度，但仍需核对实际结果。
 3. 前置任务未 `reviewed`、审批节点未 `confirmed` 时，不得派发下游任务。
-4. 返工保留原任务 ID，递增 `attempt` 与 `reworkCount`。保留每次的迭代记录和结果引用；当前结果可保留固定入口，但不得丢失历史记录。
+4. 返工保留原任务 ID，在 `reworks` 中保留返工要求与状态，通过 `runtimes[].reworkId` 关联实际运行。新账本的返工次数由列表长度计算。
 5. 结论格式不合法、自报成功但摘要为空、或结果文件缺失时，一律不进入 `completed`，而是转 `blocked` 并记录具体原因。
 
-返工视为原任务的一次迭代。首次执行的 `attempt` 为 1；默认 `maxAttempts: 3` 包含首次执行，允许两次返工，可通过 YAML 调整。达到上限后暂停，展示各次问题和结果，由主 Agent 或用户决定后续处理。
+返工视为原任务的一次迭代。流程默认 `maxAttempts: 3` 包含首次执行，允许两次返工；每次返工时读取当前流程 YAML。达到上限后暂停，由主 Agent 或用户决定后续处理。
 
-审查不通过时生成 `reworks/{taskId}-rework-{attempt}.md`，关联原任务和上次结果，写明问题、证据、修改范围及验收要求；账本关联该文档。适配器只有确认能够继续原执行会话时才提交返工要求，无法确认时暂停并提示，不自动创建新会话。缺权限或资料导致的阻塞先处理阻塞，不自动反复返工。
+审查不通过时默认生成 `reworks/{taskId}/iteration-{attempt}.md`，关联原任务和上次结果，写明问题、证据、修改范围及验收要求；账本关联该文档。适配器只有确认能够继续原执行会话时才提交返工要求，无法确认时暂停并提示，不自动创建新会话。缺权限或资料导致的阻塞先处理阻塞，不自动反复返工。
 
-修复后，受影响的测试、验收和审查结论标记为待重新验证；重新提交并通过验证后，主 Agent 再次审查。每次迭代记录问题、证据、修改内容、验证结果与审查结论；历史结果文件按迭代分别保存：`output.design.results` 不含 `{attempt}` 时，第二版起自动追加 `-iterN` 后缀，账本 `iterations` 记录每次的结果路径、结论、审查意见与返工文档。影响范围判定仍待设计。
+修复后，受影响的测试、验收和审查结论标记为待重新验证；重新提交并通过验证后，主 Agent 再次审查。每次迭代记录问题、证据、修改内容、验证结果与审查结论；新任务更新原结果文件，账本通过 `reworks` 和 `runtimes` 记录返工及运行历史，提交时检查结果内容已变化；旧账本继续沿用按迭代保存结果文件的规则。影响范围判定仍待设计。
 
 检查失败或代码审查不通过时，不等待后续人工验收节点，先记录证据并由主 Agent 判断返工范围；修复后重新执行受影响的检查和审查。`onReject` 只表达确认节点拒绝时的回退意图，回退与旧结论失效的具体调度协议仍待设计。
 
@@ -864,7 +901,7 @@ completed →(审查不通过) rework_requested → running（attempt + 1）
 ### 7.4 并发写入与中断恢复
 
 1. **跨进程保护**：账本读写只发生在运行进程内，请求按到达顺序串行处理，因此多个 CLI 进程并发不会互相覆盖。写入采用临时文件加 `rename` 原子替换，避免命令中途失败留下半截 JSON；Windows 下目标被占用时的替换行为仍需实测。
-2. **唯一标识**：变更 ID、节点 ID、任务 ID 和 `attempt` 共同用于关联结果与区分重试。
+2. **唯一标识**：需求 ID、节点 ID、任务 ID 与运行 ID 用于关联结果和区分重试；提交必须匹配当前运行 ID。
 3. **结果引用类型化**：结果可以是账本内联摘要、结果文件路径或经验证可恢复的会话结果；仅存在于内存的结果不保证重启可用。
 4. **重启核对**：运行进程端点由工作区路径派生，进程退出后端点由内核释放，因此「能否连上端点」是存活判定的权威依据。CLI 按需拉起运行进程；发现 lock 残留但无人监听时，用 `rename` 原子抢占回收权并重启（并发启动只有一个进程接管），lock 内记录 pid、token 与 `reclaimed`。持锁进程关闭时只在 token 仍是自己的情况下删除锁文件，锁已易主或不可读时直接跳过，不会误删他人锁文件，也不会让关闭流程失败。`running` 任务在中断后不自动重发：`status` 与 `check` 会列出未回写的 `running` 节点并提示先核对结果文件与宿主会话，由主 Agent 选择 `resume`（补齐条件后继续）或 `review --rework`。
 5. **空闲自退与显式停止**：按需拉起的运行进程在连续无请求达到空闲阈值（默认 15 分钟，环境变量 `LM_SPEC_RUNTIME_IDLE_MS` 调整，`0` 表示常驻）后自行关闭并释放 lock，避免机器上堆积无人使用的常驻进程；有请求在途时顺延，不会切断正在处理的命令。`lm-spec runtime` 以前台常驻方式启动，用于观察运行日志；`lm-spec runtime stop` 请求本工作区进程立即关闭，没有进程时提示并正常退出。移除或归档工作区前应先 `stop`，否则进程会驻留到空闲超时。
@@ -915,7 +952,7 @@ lm-spec submit <taskId> --verdict verdict.json --result results/task-3f2a.md
 
 ## 8. CLI 命令面
 
-全局选项 `--cwd <目录>` 指定工作区，默认当前目录；需求标识统一用 `--change <slug>`，工作区只有一个需求时可省略。以下为首版已实现形态。
+全局选项 `--cwd <目录>` 指定工作区，默认当前目录；需求标识统一用 `--design <slug>`，工作区只有一个需求时可省略。以下为首版已实现形态。
 
 `lm-spec --help` 列出命令；`lm-spec <命令> --help` 显示该命令的用法，未初始化项目时也可查看。
 
@@ -1048,7 +1085,7 @@ MCP 有两种接入模式，由合并配置的 `resources.mcpMode` 决定，init
 code chat --mode agent --reuse-window --add-file <任务规格> --add-file <参考文件> "<任务简报>"
 ```
 
-- 简报既作为命令参数，也先用 `dispatch` 写入需求目录的 `briefs/<taskId>.md` 并以 `--add-file` 引用，保证子 Agent 能读到完整上下文。
+- 创建任务时写入 `tasks/<taskId>.md`，派发通过 `--add-file` 引用原任务文件，不覆盖用户编辑。已有旧账本仍支持旧简报路径。
 - 子 Agent 完成后调用 `lm-spec submit` 回写结果，取代原来的 MCP 完成协议。未回写时任务保持「已启动，等待结果」；结果文件存在只辅助判定，不替代审查。
 - `code chat` 返回成功只说明命令已送达 VS Code 主进程，不能作为任务完成证据；参考实现也没有会话 ID 回传，因此 `start` 不记录可用会话标识，只保留 `kind`。
 - 现有 `code chat --reuse-window` 没有稳定的按 ID 续聊能力，因此 `resume` 一律返回 `blocked` 并提示人工处理，绝不自动新建聊天；能力声明 `resume: false`。后续若实测支持，构造适配器时显式传 `supportsResume: true` 才会放行。

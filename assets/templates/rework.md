@@ -18,4 +18,4 @@
 
 ## 完成后
 
-将新结果写入 {nextResultFile}，执行 lm-spec submit {taskId} 回写结论，再由主 Agent review。
+将新结果写入 {nextResultFile}，使用本次返工输出的运行 ID 执行 lm-spec task submit {taskId} --run-id RUN_ID 回写结论，再由主 Agent review。

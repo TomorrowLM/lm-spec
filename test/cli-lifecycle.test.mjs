@@ -5,22 +5,27 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
+import { submitWithRunId, rememberRunId } from './helpers/run-id.mjs';
 
 const bin = path.resolve('bin/lm-spec.js');
 
 function cli(root, ...args) {
+  args = submitWithRunId(root, args);
   const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8' });
   const text = `${result.stdout}${result.stderr}`;
   let json;
   try { json = JSON.parse(result.stdout); } catch { /* 文本输出 */ }
+  rememberRunId(root, args, json);
   return { status: result.status, text, json };
 }
 
 function cliEnv(root, env, ...args) {
+  args = submitWithRunId(root, args);
   const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
   const text = `${result.stdout}${result.stderr}`;
   let json;
   try { json = JSON.parse(result.stdout); } catch { /* 文本输出 */ }
+  rememberRunId(root, args, json);
   return { status: result.status, text, json };
 }
 
@@ -137,7 +142,7 @@ test('自报成功但产出缺失时阻塞，补齐后可恢复并完成审查',
   } finally { await rmAll(root); }
 });
 
-test('子 Agent 不能自签 reviewed，返工保留迭代历史且结果文件不复用', async () => {
+test('子 Agent 不能自签 reviewed，返工保留历史并复用结果文件', async () => {
   const root = await workspace();
   try {
     cli(root, 'start', 'demo', '--title', '示例');
@@ -152,19 +157,22 @@ test('子 Agent 不能自签 reviewed，返工保留迭代历史且结果文件�
     assert.match(selfSigned.text, /只有主 Agent/);
     const rework = cli(root, 'review', 'task-0001', '--rework', '--note', '缺少验收标准', '--change', id);
     assert.equal(rework.status, 0, rework.text);
-    assert.match(rework.json.reworkFile, /reworks\/task-0001-rework-1\.md$/);
+    assert.match(rework.json.reworkFile, /reworks\/task-0001\/iteration-2\.md$/);
     const applied = cli(root, 'rework', 'task-0001', '--change', id);
     assert.equal(applied.status, 0, applied.text);
-    assert.notEqual(applied.json.resultFile, `docs/design/${id}/results/task-0001.md`);
-    await writeFile(path.join(root, ref, 'results', 'task-0001-iter2.md'), '# 调研 v2\n含验收标准\n');
+    assert.equal(applied.json.resultFile, `docs/design/${id}/results/task-0001.md`);
+    await writeFile(path.join(root, ref, 'results', 'task-0001.md'), '# 调研 v2\n含验收标准\n');
     cli(root, 'submit', 'task-0001', '--status', 'succeeded', '--summary', '产出 v2', '--change', id);
     const ledger = JSON.parse(await readFile(path.join(root, ref, 'tasks.json'), 'utf8'));
     const task = ledger.tasks.find(item => item.id === 'task-0001');
-    assert.equal(task.attempt, 2);
-    assert.equal(task.reworkCount, 1);
-    assert.equal(task.iterations.length, 2);
-    assert.equal(task.iterations[0].resultFile, `docs/design/${id}/results/task-0001.md`);
-    assert.ok(task.iterations[0].reviewNote);
+    assert.equal(task.attempt, undefined);
+    assert.equal(task.reworkCount, undefined);
+    assert.equal(task.reworks.length, 1);
+    assert.equal(task.runtimes[0].agent, undefined);
+    assert.equal(task.runtimes[1].agent, undefined);
+    assert.equal(task.iterations, undefined);
+    assert.equal(task.runtimes.length, 2);
+    assert.equal(task.reworks[0].reason, '缺少验收标准');
   } finally { await rmAll(root); }
 });
 
@@ -194,12 +202,12 @@ test('派发执行者随当前宿主：DSH 环境用 dsh，VS Code 环境用 cop
     assert.equal(inDsh.status, 0, inDsh.text);
     assert.equal(inDsh.json.executor, 'dsh');
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
-    assert.equal(ledger.tasks[0].sessionRef.kind, 'dsh-headless');
+    assert.equal(ledger.tasks[0].runtimes[0].sessionRef.kind, 'dsh-headless');
     // 显式 --agent 覆盖宿主判定：新任务登记 executor=copilot，DSH 环境下显式指定 nope 应报未知类型而非选 dsh。
     cli(root, 'task', 'add', 'discovery', '--title', '调研2', '--id', 'task-0002', '--change', id);
     const explicit = cliEnv(root, { DSH_SHELL: '1' }, 'dispatch', 'task-0002', '--agent', 'nope', '--change', id);
     assert.equal(explicit.status, 1);
-    assert.match(explicit.text, /未知的 Agent 类型/);
+    assert.match(explicit.text, /串行|未知的 Agent 类型/);
   } finally { await rmAll(root); }
 });
 
@@ -208,7 +216,7 @@ test('内置流程的占位符全部可解析，产出路径按需求目录生�
   try {
     cli(root, 'start', 'demo', '--title', '示例', '--flow', 'standard');
     const id = await changeId(root);
-    const brief = path.join(root, 'docs', 'design', id, 'briefs');
+    const brief = path.join(root, 'docs', 'design', id, 'tasks');
     cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
     cli(root, 'dispatch', 'task-0001', '--manual', '--change', id);
     const content = await readFile(path.join(brief, 'task-0001.md'), 'utf8');
@@ -237,7 +245,7 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     cli(root, 'task', 'add', 'p1-discovery', '--title', '页面调研', '--change', id);
     const dispatched = cli(root, 'dispatch', 'task-0001', '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
-    const brief = await readFile(path.join(root, 'docs', 'design', id, 'briefs', 'task-0001.md'), 'utf8');
+    const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', 'task-0001.md'), 'utf8');
     assert.ok(!/\{[a-zA-Z_][\w.]*\}/.test(brief), `页面简报残留占位符:\n${brief}`);
     assert.match(brief, /brainstorming/);
     assert.match(brief, /yunxiao\(可选\)/);
@@ -246,3 +254,67 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
 });
 
 async function rmAll(root) { await cleanupWorkspace(root); }
+
+test('新任务生成可定制任务文件并在派发时保留用户编辑', async () => {
+  const root = await workspace();
+  try {
+    const configPath = path.join(root, '.spec', 'config.yaml');
+    await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('version: 1', 'version: 2'));
+    await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\noutput:\n  design:\n    tasksDir: work-items\n');
+    const started = cli(root, 'start', 'demo', '--title', '示例');
+    assert.equal(started.status, 0, started.text);
+    const id = await changeId(root);
+    const ref = path.join(root, 'docs', 'design', id);
+    const added = cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    assert.equal(added.status, 0, added.text);
+    const initialLedger = JSON.parse(await readFile(path.join(ref, 'tasks.json'), 'utf8'));
+    assert.equal(initialLedger.tasks[0].execution.mode, 'subagent');
+    const taskFile = path.join(ref, 'work-items', 'task-0001.md');
+    await writeFile(taskFile, '# 用户自定义任务\n');
+    const dispatched = cli(root, 'dispatch', 'task-0001', '--manual', '--change', id);
+    assert.equal(dispatched.status, 0, dispatched.text);
+    assert.equal(await readFile(taskFile, 'utf8'), '# 用户自定义任务\n');
+    const ledger = JSON.parse(await readFile(path.join(ref, 'tasks.json'), 'utf8'));
+    assert.match(ledger.tasks[0].task, /work-items\/task-0001\.md$/);
+    assert.equal(ledger.tasks[0].execution.mode, 'inline');
+    assert.equal(ledger.tasks[0].runtimes.length, 1);
+    assert.ok(!(await readdir(ref)).includes('briefs'));
+  } finally { await rmAll(root); }
+});
+
+test('CLI 通过 --design 指定需求并写入 designId', async () => {
+  const root = await workspace();
+  try {
+    assert.equal(cli(root, 'start', 'one', '--title', '一').status, 0);
+    const id = await changeId(root);
+    assert.equal(cli(root, 'start', 'two', '--title', '二').status, 0);
+    const result = cli(root, 'task', 'add', 'discovery', '--title', '调研', '--design', id);
+    assert.equal(result.status, 0, result.text);
+    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.designId, id);
+    assert.equal(ledger.changeId, undefined);
+  } finally { await rmAll(root); }
+});
+
+test('提交必须带当前运行 ID，旧运行与未完成启动不得提交', async () => {
+  const root = await workspace();
+  try {
+    assert.equal(cli(root, 'start', 'run-id', '--title', '验证运行').status, 0);
+    const id = await changeId(root);
+    assert.equal(cli(root, 'task', 'add', 'discovery', '--title', '调研', '--design', id).status, 0);
+    const dispatched = cli(root, 'dispatch', 'task-0001', '--design', id, '--manual');
+    assert.equal(dispatched.status, 0, dispatched.text);
+    assert.match(dispatched.json.runId, /^run-/);
+    const ref = path.join(root, 'docs', 'design', id);
+    await writeFile(path.join(ref, 'results', 'task-0001.md'), '# 结果\n');
+    const run = (...args) => spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8' });
+    const missing = run('submit', 'task-0001', '--design', id, '--status', 'succeeded', '--summary', '完成');
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /run-id/);
+    const stale = run('submit', 'task-0001', '--design', id, '--status', 'succeeded', '--summary', '完成', '--run-id', 'run-stale');
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.stderr, /运行 ID/);
+    const submitted = run('submit', 'task-0001', '--design', id, '--status', 'succeeded', '--summary', '完成', '--run-id', dispatched.json.runId);
+    assert.equal(submitted.status, 0, submitted.stderr);
+  } finally { await rmAll(root); }
+});

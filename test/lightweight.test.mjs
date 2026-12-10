@@ -5,12 +5,15 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
+import { submitWithRunId, rememberRunId } from './helpers/run-id.mjs';
 
 const bin = path.resolve('bin/lm-spec.js');
 
 function cli(root, ...args) {
+  args = submitWithRunId(root, args);
   const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8' });
   let json; try { json = JSON.parse(result.stdout); } catch { /* 文本 */ }
+  rememberRunId(root, args, json);
   return { status: result.status, text: `${result.stdout}${result.stderr}`, json };
 }
 
@@ -66,7 +69,7 @@ test('轻量路径合并为一次评审：先产出需求与方案，再一次�
     cli(root, 'task', 'add', 'design-and-plan', '--title', '方案与计划', '--change', id);
     cli(root, 'dispatch', 'task-0002', '--manual', '--change', id);
     await writeFile(path.join(root, 'docs', 'design', id, 'results', 'task-0002.md'), '# 方案\n');
-    await writeFile(path.join(root, 'docs', 'design', id, 'spec', 'implementation-plan.md'), '# 计划\n');
+    await writeFile(path.join(root, 'docs', 'design', id, 'index.md'), '# 计划\n');
     cli(root, 'submit', 'task-0002', '--status', 'succeeded', '--summary', '方案完成', '--change', id);
     cli(root, 'review', 'task-0002', '--pass', '--note', '通过', '--change', id);
 

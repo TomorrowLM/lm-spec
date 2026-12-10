@@ -58,8 +58,9 @@ export async function resolveTemplate(root: string, templatesDir: string, name: 
  */
 export function renderTemplate(content: string, variables: PlainObject): { text: string; unresolved: string[] } {
   const unresolved = new Set<string>();
+  const aliases: Record<string, string> = { changeId: 'designId', changeDir: 'designDir', changeTitle: 'designTitle', changesDir: 'designsDir', designId: 'changeId', designDir: 'changeDir', designTitle: 'changeTitle', designsDir: 'changesDir' };
   const text = content.replace(/\{([a-zA-Z_][\w]*)\}/g, (match, name: string) => {
-    const found = variables[name];
+    const found = variables[name] ?? variables[aliases[name]];
     if (typeof found === 'string') return found;
     unresolved.add(name);
     return match;

@@ -5,12 +5,15 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
+import { submitWithRunId, rememberRunId } from './helpers/run-id.mjs';
 
 const bin = path.resolve('bin/lm-spec.js');
 
 function cli(root, ...args) {
+  args = submitWithRunId(root, args);
   const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8', env: { ...process.env, APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'shared-skills') } });
   let json; try { json = JSON.parse(result.stdout); } catch { /* 文本输出 */ }
+  rememberRunId(root, args, json);
   return { status: result.status, text: `${result.stdout}${result.stderr}`, json };
 }
 

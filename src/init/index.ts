@@ -3,7 +3,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
 import { packageRoot, projectPath, readLayered, readYaml, validName, type FeatureMode, type PlainObject, refreshCache } from '../config/index.js';
-import { BUILTIN_TEMPLATE_NAMES, builtinTemplatePath, renderTemplate } from '../templates/index.js';
+import { BUILTIN_TEMPLATE_NAMES, builtinTemplatePath } from '../templates/index.js';
 import { copySkillFiles, listSharedSkills, probeResources, sharedSkillsRoot, type ResourceProbe } from '../resources/index.js';
 import { loadCatalog, mcpGuidance, skillGuidance, type ResourceCatalog } from '../resources/catalog.js';
 import { pruneFlowResources, type PrunedDeclaration } from '../resources/prune.js';
@@ -113,7 +113,7 @@ export interface InitApplyResult {
 const DEFAULTS = {
   docsRoot: 'docs',
   featuresDir: 'features',
-  changesDir: 'design',
+  designsDir: 'design',
   overview: 'README.md',
   page: '{pagePath}/index.md',
   module: '{module}/README.md',
@@ -231,18 +231,18 @@ function configDocument(selection: InitSelection, variables: PlainObject = {}, r
             title: '{pageTitle}',
             path: '{routePath}',
             description: '{description}',
-            design: [{ title: '{changeTitle}', path: '{changeDir}' }],
+            design: [{ title: '{designTitle}', path: '{designDir}' }],
           },
         },
       },
       design: {
-        dir: DEFAULTS.changesDir,
+        dir: DEFAULTS.designsDir,
         folder: '{date}-{slug}-design',
         entry: 'index.md',
-        specDir: 'spec',
+        tasksDir: 'tasks',
         ledger: 'tasks.json',
         results: 'results/{taskId}.md',
-        reworks: 'reworks/{taskId}-rework-{attempt}.md',
+        reworks: 'reworks/{taskId}/iteration-{attempt}.md',
         evidence: 'evidence/{nodeId}.md',
       },
     },
@@ -296,9 +296,8 @@ function builtinSkillFilePath(name: string): string {
 }
 
 /**
- * 按本次初始化的用户选择渲染技能文案：流程名、默认流程、文档目录、
- * 功能说明模式与已登记资源会代入模板占位符。
- * 模板缺失返回 null 由调用方降级；存在未定义占位符说明模板与代码不同步，直接报错。
+ * 返回项目无关的公共技能；项目配置只在执行时从当前项目缓存读取。
+ * 保留参数以兼容现有调用方，模板缺失时返回 null。
  */
 export async function renderLmSpecSkillContent(
   selection: Pick<InitSelection, 'flows' | 'defaultFlow' | 'docsRoot' | 'featuresMode'>,
@@ -311,19 +310,8 @@ export async function renderLmSpecSkillContent(
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
     return null;
   }
-  const listed = [
-    available.skills.length ? `技能 ${available.skills.join('、')}` : '',
-    available.mcps.length ? `MCP ${available.mcps.join('、')}` : '',
-  ].filter(Boolean);
-  const { text, unresolved } = renderTemplate(raw, {
-    flows: selection.flows.join('、'),
-    defaultFlow: selection.defaultFlow,
-    docsRoot: selection.docsRoot,
-    featuresModeLabel: selection.featuresMode === 'page' ? '按页面组织' : '按模块或能力组织',
-    resourceLine: listed.length ? `已登记可用${listed.join('、')}。` : '未登记额外技能与 MCP。',
-  });
-  if (unresolved.length) throw new Error(`公共技能模板存在未定义占位符：${unresolved.join('、')}`);
-  return text;
+  void selection; void available;
+  return raw;
 }
 
 /** 受管理段落：重复注入不重复追加；标记被手工改坏时拒绝，不猜原意。 */
@@ -382,7 +370,7 @@ interface ExistingState {
   /** 本次 init 后的生效目录与项目变量；config 被覆盖，个人层保留项参与合并。 */
   docsRoot: string;
   featuresDir: string;
-  changesDir: string;
+  designsDir: string;
   templatesDir: string;
   variables: PlainObject;
   /** 仅公共层 config.yaml 原有变量；覆盖重写时原样保留，不混入个人层。 */
@@ -438,7 +426,7 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   const state: ExistingState = {
     docsRoot: selection.docsRoot,
     featuresDir: DEFAULTS.featuresDir,
-    changesDir: DEFAULTS.changesDir,
+    designsDir: DEFAULTS.designsDir,
     templatesDir: DEFAULTS.templatesDir,
     variables: {},
     configVariables: {},
@@ -457,7 +445,7 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   const keptOutputDesign = isRecord(keptOutput.design) ? keptOutput.design : isRecord(keptOutput.changes) ? keptOutput.changes : {};
   const keptTemplates = isRecord(userLayer.kept.templates) ? userLayer.kept.templates : {};
   if (typeof keptFeatures.dir === 'string' && keptFeatures.dir) state.featuresDir = keptFeatures.dir;
-  if (typeof keptOutputDesign.dir === 'string' && keptOutputDesign.dir) state.changesDir = keptOutputDesign.dir;
+  if (typeof keptOutputDesign.dir === 'string' && keptOutputDesign.dir) state.designsDir = keptOutputDesign.dir;
   if (typeof keptTemplates.dir === 'string' && keptTemplates.dir) state.templatesDir = keptTemplates.dir;
   if (typeof keptOutput.root === 'string' && keptOutput.root) state.docsRoot = keptOutput.root;
   const keptVariables = isRecord(userLayer.kept.variables) ? userLayer.kept.variables : {};
@@ -649,7 +637,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     else warnings.push('已选择跳过 AGENTS.md，项目指令需由宿主或人工准备');
   }
 
-  // 公共技能 lm-spec 是包内生成的受管资源，init 按当前项目选择覆盖；普通技能安装仍不覆盖。
+  // 公共技能 lm-spec 是包内维护的项目无关资源；普通技能安装仍不覆盖。
   let sharedSkill: InitPreview['sharedSkill'] = null;
   const targetDir = path.join(sharedSkillsRoot(), 'lm-spec');
   const skillContent = await renderLmSpecSkillContent(chosen, available);
@@ -684,7 +672,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   for (const candidate of [
     existing.docsRoot,
     `${existing.docsRoot}/${existing.featuresDir}`,
-    `${existing.docsRoot}/${existing.changesDir}`,
+    `${existing.docsRoot}/${existing.designsDir}`,
     '.spec',
     '.spec/flows',
     existing.templatesDir,

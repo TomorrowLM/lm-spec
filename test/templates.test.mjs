@@ -5,12 +5,15 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
+import { submitWithRunId, rememberRunId } from './helpers/run-id.mjs';
 
 const bin = path.resolve('bin/lm-spec.js');
 
 function cli(root, ...args) {
+  args = submitWithRunId(root, args);
   const result = spawnSync(process.execPath, [bin, '--cwd', root, ...args], { encoding: 'utf8', env: { ...process.env, APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'shared-skills') } });
   let json; try { json = JSON.parse(result.stdout); } catch { /* 文本输出 */ }
+  rememberRunId(root, args, json);
   return { status: result.status, text: `${result.stdout}${result.stderr}`, json };
 }
 
@@ -35,7 +38,7 @@ test('init 复制内置模板，简报套用骨架，项目同名文件覆盖内
     cli(root, 'task', 'add', 'p1-discovery', '--title', '页面调研', '--change', id);
     const dispatched = cli(root, 'dispatch', 'task-0001', '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
-    const brief = await readFile(path.join(root, 'docs', 'design', id, 'briefs', 'task-0001.md'), 'utf8');
+    const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', 'task-0001.md'), 'utf8');
     assert.match(brief, /自定义需求骨架 订单列表页/, `简报未套用项目模板：\n${brief}`);
     assert.match(brief, /项目专有章节/);
     // 覆盖文件里的未知占位符要显式报告，不能静默留空。
@@ -52,7 +55,7 @@ test('init 复制内置模板，简报套用骨架，项目同名文件覆盖内
     cli(root, 'task', 'add', 'p2-design', '--title', '页面方案', '--change', id);
     const second = cli(root, 'dispatch', 'task-0002', '--manual', '--change', id);
     assert.equal(second.status, 0, second.text);
-    const brief2 = await readFile(path.join(root, 'docs', 'design', id, 'briefs', 'task-0002.md'), 'utf8');
+    const brief2 = await readFile(path.join(root, 'docs', 'design', id, 'tasks', 'task-0002.md'), 'utf8');
     assert.match(brief2, /技术方案/);
     assert.ok(!/自定义需求骨架/.test(brief2), 'design 节点误用了 requirements 覆盖');
 
@@ -90,7 +93,7 @@ test('templates skip 不落盘模板，但内置版本仍然可用', async () =>
     const id = await changeOf(root);
     cli(root, 'task', 'add', 'p1-discovery', '--title', '页面调研', '--change', id);
     assert.equal(cli(root, 'dispatch', 'task-0001', '--manual', '--change', id).status, 0);
-    const brief = await readFile(path.join(root, 'docs', 'design', id, 'briefs', 'task-0001.md'), 'utf8');
+    const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', 'task-0001.md'), 'utf8');
     assert.match(brief, /需求与现状调研/);
     assert.match(brief, /内置 requirements\.md/);
   } finally { await cleanupWorkspace(root); }
@@ -116,6 +119,6 @@ test('review --rework 生成的返工文档使用模板并填入迭代信息', a
     assert.match(text, /^# 返工 1/);
     assert.match(text, /任务 task-0001：调研/);
     assert.match(text, /缺少权限口径/);
-    assert.match(text, /下一版结果：docs\/design\/[^/]+\/results\/task-0001-iter2\.md/);
+    assert.match(text, /下一版结果：docs\/design\/[^/]+\/results\/task-0001\.md/);
   } finally { await cleanupWorkspace(root); }
 });
