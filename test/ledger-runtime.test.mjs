@@ -148,6 +148,10 @@ test('new task scheduling and rework keep explicit state and session history', a
     assert.equal(ledger.tasks[0].reworkCount, undefined);
     assert.equal(ledger.tasks[0].runtimes[0].agent, 'dsh');
     assert.equal(ledger.tasks[0].reworks[0].task, 'reworks/first/iteration-2.md');
+    const unverified = await apply(ledger, { type: 'rework', taskId: 'first', resumeConfirmed: false, resultFile: 'results/first.md' });
+    assert.equal(unverified.tasks[0].status, 'blocked');
+    assert.match(unverified.tasks[0].diagnostic, /无法确认原会话/);
+    assert.equal(unverified.tasks[0].runtimes.length, 1);
     ledger = await apply(ledger, { type: 'rework', taskId: 'first', resumeConfirmed: true, resultFile: 'results/first.md' });
     ledger = await apply(ledger, { type: 'markRunning', taskId: 'first', sessionRef: { kind: 'dsh-headless', sessionId: 's1' } });
     assert.equal(ledger.tasks[0].runtimes.at(-1).reworkId, 'rework-1');

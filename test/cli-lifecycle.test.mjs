@@ -176,6 +176,31 @@ test('子 Agent 不能自签 reviewed，返工保留历史并复用结果文件'
   } finally { await rmAll(root); }
 });
 
+test('外部任务缺少可核验会话 ID 时，返工暂停且不生成新运行记录', async () => {
+  const root = await workspace();
+  try {
+    cli(root, 'start', 'demo', '--title', '示例');
+    const id = await changeId(root);
+    const ref = path.join('docs', 'design', id);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    const dispatched = cliEnv(root, { LM_SPEC_DSH_CLI: process.execPath }, 'dispatch', 'task-0001', '--agent', 'dsh', '--change', id);
+    assert.equal(dispatched.status, 0, dispatched.text);
+    await writeFile(path.join(root, ref, 'results', 'task-0001.md'), '# 调研 v1\n');
+    assert.equal(cli(root, 'submit', 'task-0001', '--status', 'succeeded', '--summary', '产出 v1', '--change', id).status, 0);
+    assert.equal(cli(root, 'review', 'task-0001', '--rework', '--note', '需要补充范围', '--change', id).status, 0);
+
+    const before = JSON.parse(await readFile(path.join(root, ref, 'tasks.json'), 'utf8'));
+    assert.equal(before.tasks[0].runtimes.length, 1);
+    const rework = cli(root, 'rework', 'task-0001', '--change', id);
+    assert.equal(rework.status, 1, rework.text);
+    assert.match(rework.text, /没有可核验的会话 ID/);
+    const after = JSON.parse(await readFile(path.join(root, ref, 'tasks.json'), 'utf8'));
+    assert.equal(after.tasks[0].status, 'rework_requested');
+    assert.equal(after.tasks[0].runtimes.length, 1);
+    assert.equal(after.tasks[0].reworks[0].status, 'requested');
+  } finally { await rmAll(root); }
+});
+
 test('适配器不可用时任务转 blocked，不会停在 running', async () => {
   const root = await workspace();
   try {

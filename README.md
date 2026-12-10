@@ -161,7 +161,7 @@ lm-spec task status
 lm-spec task confirm discovery-approval --note "需求范围已确认"
 ```
 
-审查不通过时使用 `lm-spec task review <任务ID> --rework --note "原因"` 生成返工记录；再使用 `lm-spec task rework <任务ID>` 继续。不能确认原会话可续接时会暂停并提示。`lm-spec task check` 检查当前需求的流程和产物；`lm-spec task archive` 目前只输出归档计划。
+审查不通过时使用 `lm-spec task review <任务ID> --rework --note "原因"` 生成返工记录；再使用 `lm-spec task rework <任务ID>` 继续。CLI 只有在会话记录可核验且适配器明确确认续接原会话时才生成新运行记录；缺少会话 ID、只启动了适配器或无法确认原会话时都会暂停并提示，不会自动新建会话。`lm-spec task check` 检查当前需求的流程和产物；`lm-spec task archive` 目前只输出归档计划。
 
 任务目录默认由 `output.design.tasksDir: tasks` 配置；返工文件默认由 `output.design.reworks: 'reworks/{taskId}/iteration-{attempt}.md'` 配置。创建任务时生成任务说明，派发不会覆盖用户修改；账本记录依赖、执行设置、返工及运行记录，每次运行使用独立 ID，提交时检查是否为当前运行。新任务返工复用结果文件，必须更新内容后才可提交。旧账本保留原来的迭代路径规则。
 

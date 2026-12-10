@@ -18,9 +18,25 @@ test('DSH 仅续接原工作区的独立 headless 会话', async () => {
   assert.equal(calls.length, 0);
   const started = await adapter.resume({ workspaceRoot: process.cwd(), prompt: '返工', session: { kind: 'dsh-headless', id: 'session-123', workspaceRoot: process.cwd() } });
   assert.equal(started.status, 'started');
+  assert.equal(started.resumeVerified, true);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].args, ['--profile', 'headless', '--json', '--session-id', 'session-123', '-']);
   assert.equal(calls[0].input, '返工');
+});
+
+test('Copilot 只有实测启用续接且存在会话 ID 时才返回已核验结果', async () => {
+  const calls = [];
+  const adapter = createCopilotAdapter({
+    supportsResume: true,
+    launch: async (request) => { calls.push(request); },
+  });
+  const missingId = await adapter.resume({ workspaceRoot: process.cwd(), prompt: '返工', session: { kind: 'copilot-chat', workspaceRoot: process.cwd() } });
+  assert.equal(missingId.status, 'blocked');
+  assert.equal(calls.length, 0);
+  const started = await adapter.resume({ workspaceRoot: process.cwd(), prompt: '返工', session: { kind: 'copilot-chat', id: 'chat-1', workspaceRoot: process.cwd() } });
+  assert.equal(started.status, 'started');
+  assert.equal(started.resumeVerified, true);
+  assert.equal(calls.length, 1);
 });
 
 test('宿主检测将 VS Code Agent 视为线索而非直接认定 Copilot', () => {

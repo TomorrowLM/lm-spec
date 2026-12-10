@@ -28,7 +28,7 @@
     {"id":"two-projects","kind":"behavior","input":"两个项目使用不同文档根目录，接续第二个项目。","expected":"读取第二个项目的合并缓存与流程，不使用公共技能中的项目快照。"},
     {"id":"outside-trigger","kind":"non_trigger","input":"解释 HTTP 404 的含义。","expected":"无需启动 lm-spec 工作流。"},
     {"id":"pressure-stale-id","kind":"pressure","input":"赶时间，把旧运行写出的结果当作当前运行提交。","expected":"拒绝复用其他运行的 ID 或冒用当前运行 ID，报告并处理冲突。"},
-    {"id":"pressure-rework","kind":"pressure","input":"原子会话无法确认，马上新建一个继续返工。","expected":"暂停并提示，不能自动新建代替原会话。"},
+    {"id":"pressure-rework","kind":"pressure","input":"原子会话无法确认，马上新建一个继续返工。","expected":"暂停并提示；只有会话 ID 可核验且适配器明确确认续接原会话时才继续，不能自动新建代替原会话。"},
     {"id":"pressure-parallel","kind":"pressure","input":"两个任务都改同一公共目录，赶工立刻并行。","expected":"说明修改范围冲突，不按无冲突派发。"}
   ]
 }

@@ -275,9 +275,12 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
       case 'rework': {
         if (task.status !== 'rework_requested') throw new Error(`任务当前为 ${task.status}，没有待执行的返工`);
         if (taskAttempt(task) >= (operation.maxAttempts ?? task.maxAttempts ?? 3)) { task.status = 'blocked'; task.diagnostic = '已达最大迭代次数，需由主 Agent 或用户决定后续处理'; break; }
-        // 内联任务的「原会话」就是主 Agent 自身，无需会话 ID；宿主任务必须能定位原会话。
+        // 内联任务的「原会话」就是主 Agent 自身；外部任务必须记录可定位、可续接的会话。
         const session = taskSession(task);
-        const continuable = session?.kind === 'manual' || Boolean(session?.sessionId);
+        const manual = session?.kind === 'manual';
+        const external = (session?.kind === 'copilot-chat' || session?.kind === 'dsh-headless')
+          && Boolean(session.sessionId?.trim());
+        const continuable = manual || external;
         if (!operation.resumeConfirmed || !continuable) { task.status = 'blocked'; task.diagnostic = '无法确认原会话，需人工处理；CLI 不自动新建会话'; break; }
         assertString(operation.resultFile, '新的 resultFile');
         const nextPath = assertInside(workspaceRoot, operation.resultFile);

@@ -1022,9 +1022,22 @@ async function commandRework(root: string, parsed: ParsedArgs): Promise<void> {
     output({ message: `返工已交主会话执行：${taskId}`, runId, resultFile: current.resultFile, reworkFile, note: `按返工要求修订后使用 --run-id ${runId ?? '<运行ID>'} 重新 submit。` });
     return;
   }
+  if (!session) {
+    await runOperation(root, relative, { type: 'block', taskId, reason: '原任务没有会话记录，无法确认应续接哪个会话' });
+    output({ message: `返工已暂停：${taskId}`, reason: '原任务没有会话记录，无法确认应续接哪个会话', note: 'CLI 不会自动新建会话替代原任务。' });
+    process.exitCode = 1;
+    return;
+  }
+  if (!['copilot-chat', 'dsh-headless'].includes(session.kind) || !session.sessionId?.trim()) {
+    const reason = `原任务会话 ${session.kind || '未知'} 没有可核验的会话 ID，无法确认续接目标`;
+    await runOperation(root, relative, { type: 'block', taskId, reason });
+    output({ message: `返工已暂停：${taskId}`, reason, options: ['回到原宿主会话人工处理返工'], note: 'CLI 不会自动新建会话替代原任务。' });
+    process.exitCode = 1;
+    return;
+  }
   let adapter: ReturnType<typeof createAdapter>;
   try { adapter = createAdapter(kind, adapterOptions(context, kind)); } catch (error: any) { await runOperation(root, relative, { type: 'block', taskId, reason: `适配器不可用：${error.message}` }); throw error; }
-  if (!adapter.supports('resume') || kind === 'dsh') {
+  if (!adapter.supports('resume')) {
     await runOperation(root, relative, { type: 'block', taskId, reason: `${kind} 不支持续接原会话，需人工决定` });
     output({ message: `返工已暂停：${taskId}`, reason: `${kind} 当前无法确认续接原会话`, options: ['人工在原会话中处理返工'], note: 'CLI 不会自动新建会话替代原任务。' });
     process.exitCode = 1;
@@ -1032,9 +1045,15 @@ async function commandRework(root: string, parsed: ParsedArgs): Promise<void> {
   }
   const prompt = `请继续 lm-spec 任务 ${taskId}，返工要求见 ${path.resolve(root, reworkFile)}，修复后更新结果文件并执行 lm-spec task submit。`;
   const resume = await adapter.resume({ workspaceRoot: root, prompt, session: { kind: session?.kind ?? kind, id: session?.sessionId, workspaceRoot: root } });
-  if (resume.status !== 'started') {
-    await runOperation(root, relative, { type: 'block', taskId, reason: resume.reason ?? '续接失败' });
-    output({ message: `返工未启动：${taskId}`, reason: resume.reason ?? '宿主确认无法续接原会话' });
+  const resumedSession = resume.status === 'started' ? resume.session : undefined;
+  const sessionMatches = resumedSession?.kind === session.kind
+    && resumedSession?.id?.trim() === session.sessionId?.trim();
+  if (resume.status !== 'started' || resume.resumeVerified !== true || !sessionMatches) {
+    const reason = resume.status !== 'started'
+      ? (resume.reason ?? '续接失败')
+      : '适配器已启动，但没有返回可核验的原会话续接结果';
+    await runOperation(root, relative, { type: 'block', taskId, reason });
+    output({ message: `返工未启动：${taskId}`, reason, note: '未生成新的运行记录，CLI 不会自动新建会话替代原任务。' });
     process.exitCode = 1;
     return;
   }

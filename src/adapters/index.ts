@@ -47,6 +47,8 @@ export interface StartOutcome {
   args: string[];
   input?: string;
   session: AgentSession | null;
+  /** 仅 resume 成功时写入；表示适配器已核验本次请求确实指向原会话。 */
+  resumeVerified?: boolean;
   pid?: number;
   finished?: Promise<ProcessOutcome> | ProcessOutcome;
   note?: string;
@@ -289,6 +291,9 @@ export function createCopilotAdapter(options: CopilotAdapterOptions = {}): Agent
       if (session.kind !== 'copilot-chat') {
         return { status: 'blocked', adapter: kind, reason: `记录的会话类型是 ${session.kind || '未知'}，不是 Copilot 聊天，无法续接。`, session };
       }
+      if (!text(session.id)) {
+        return { status: 'blocked', adapter: kind, reason: '原 Copilot 聊天缺少可核验的会话 ID，无法确认会续接到原会话。', session };
+      }
       const blocked = guard('resume');
       if (blocked) return { ...blocked, reason: copilotResumeReason, session };
       const prompt = text(request.prompt);
@@ -300,7 +305,15 @@ export function createCopilotAdapter(options: CopilotAdapterOptions = {}): Agent
       } catch (error: any) {
         return { status: 'failed', adapter: kind, reason: `续接 Copilot 聊天失败：${error?.message ?? String(error)}`, command, args };
       }
-      return { status: 'started', adapter: kind, command, args, session, note: '已按启用 supportsResume 的实测结论重发简报，仍需以 submit 回写判定结果。' };
+      return {
+        status: 'started',
+        adapter: kind,
+        command,
+        args,
+        session,
+        resumeVerified: true,
+        note: '已按启用 supportsResume 的实测结论续接原聊天，仍需以 submit 回写判定结果。',
+      };
     },
   };
 }
@@ -375,7 +388,17 @@ export function createDshAdapter(options: DshAdapterOptions = {}): AgentAdapter 
       const args = buildArgs(session.id);
       try {
         const handle = await launch({ command, args, input: prompt, workspaceRoot: request.workspaceRoot, env: launchEnv });
-        return { status: 'started', adapter: kind, command, args, input: prompt, pid: handle?.pid, finished: handle?.finished, session };
+        return {
+          status: 'started',
+          adapter: kind,
+          command,
+          args,
+          input: prompt,
+          pid: handle?.pid,
+          finished: handle?.finished,
+          session,
+          resumeVerified: true,
+        };
       } catch (error: any) {
         return { status: 'failed', adapter: kind, reason: `续接 DSH 会话失败：${error?.message ?? String(error)}`, command, args };
       }
