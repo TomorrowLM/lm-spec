@@ -41,7 +41,7 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
       const relative = `.spec/flows/${name}.yaml`;
       const absolute = await projectPath(root, relative);
       const before = await readOptional(absolute);
-      // 流程副本不存在时，项目直接使用包内默认；upgrade 只替换已有副本，不主动注入。
+      // 流程副本不存在时，项目直接使用包内默认；upgrade 只更新已有副本，不主动注入流程。
       if (before !== null) files.push({ relative, absolute, before, content: bundledContent });
       const rawFlow = await readYaml(source);
       const projectVariables = project.config.variables ?? {};
@@ -75,8 +75,8 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
     const relative = path.posix.join(templateDir.replaceAll('\\', '/'), `${name}.md`);
     const absolute = await projectPath(root, relative);
     const before = await readOptional(absolute);
-    // 缺少的模板继续从包内回退读取；只替换已落地的内置模板。
-    if (before !== null) files.push({ relative, absolute, before, content: await readFile(source, 'utf8') });
+    // 只同步启用流程引用的模板：覆盖现有内置模板，并补齐缺失模板；其他自定义模板不动。
+    files.push({ relative, absolute, before, content: await readFile(source, 'utf8') });
   }
 
   const selection = {
@@ -94,7 +94,7 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
   if (nextConfig !== currentConfig) files.push({ relative: '.spec/config.yaml', absolute: configPath, before: currentConfig, content: nextConfig });
 
   const changes = files.filter(file => file.before !== file.content).map(file => ({ file: file.relative, action: file.before === null ? 'create' : 'overwrite' }));
-  if (preview) return { preview: true, changes, preservedCustomFiles: '只替换已存在且属于启用流程的内置文件；不新增或删除流程和模板文件', cache: '将于应用更新后重建' };
+  if (preview) return { preview: true, changes, preservedCustomFiles: '只更新启用流程及其引用的内置模板；补齐缺失模板，保留其他自定义文件，不删除流程或模板文件', cache: '将于应用更新后重建' };
 
   // 先校验所有目标仍与预览时一致，避免并发修改被覆盖。
   for (const file of files) {

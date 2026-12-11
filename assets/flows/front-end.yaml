@@ -35,6 +35,7 @@ nodes:
   - id: p1-discovery
     name: 需求调研与现状分析
     type: agent
+    resourceSelection: true
     prerequisites:
       skills: [brainstorming]
       mcp:
@@ -65,6 +66,7 @@ nodes:
   - id: p2-summary
     name: 技术方案要点
     type: agent
+    resourceSelection: true
     dependsOn: [p1-approval]
     inputs:
       - { node: p1-discovery, artifact: conversation }
@@ -79,7 +81,8 @@ nodes:
       - { resource: lm-swagger, instructions: 可用时查询接口并记录来源和结果。 }
     instructions: |
       基于已确认需求与现状，简要描述重点前端技术实现，覆盖路由、组件拆分、hooks/utils、类型常量、
-      接口字段映射与状态展示映射；说明关键取舍、风险和待确认项。结果仅在对话中供用户评审，
+      接口字段映射与状态展示映射；说明关键取舍、风险和待确认项。若涉及接口，简要记录已核实的接口来源
+      （工具名、source）、结果摘要与回退原因，供 p2-document 复用；不重复生成文档。结果仅在对话中供用户评审，
       不生成文档、不创建 task。用户确认后执行 lm-spec node complete p2-summary。
 
   - id: p2-approval
@@ -102,21 +105,12 @@ nodes:
     sources:
       - { kind: api, required: true, record: [tool, source, result, fallbackReason] }
       - { kind: design, required: false, record: [nodeRef, referenceImage] }
-    prerequisites:
-      skills: [api-contract, writing-doc, gitnexus]
-      mcp:
-        - { server: lm-swagger, tools: [get_swagger_mcp], required: false }
-    resourceInstructions:
-      - { resource: api-contract, instructions: 使用 api-contract 技能核对接口契约。 }
-      - { resource: writing-doc, instructions: 使用 writing-doc 技能整理技术方案。 }
-      - { resource: gitnexus, instructions: 使用 gitnexus 技能评估已有代码的影响范围。 }
-      - { resource: lm-swagger, instructions: 使用 lm-swagger 获取接口信息并记录查询结果。 }
     instructions: |
       使用 lm-spec template front-end/feature-design 获取完整前端技术文档骨架（项目覆盖从 config.templates.dir 读取，默认 .spec/templates），
       结合 Phase1 已确认的需求共识与 Phase2 已确认的技术要点，完整填写技术文档；说明路由、组件拆分、hooks/utils、
       类型常量、接口字段映射、状态展示映射、业务规则、关键交互与验收边界，按需删去不适用章节。
-      逐接口记录实际来源工具、source、查询结果；使用回退来源时记录原因与资源标识，
-      不得把其他来源的结果标记为已通过原来源验证。
+      复用 p2-summary 已核实的接口和代码影响结论，不重复读取对应技能或调用 MCP；逐接口沿用上游记录的来源工具、source、查询结果，
+      若上游使用回退来源，保留原因与资源标识，不得把其他来源的结果标记为已通过原来源验证。上游缺少必要依据时明确标注未验证，不得补造。
       改动现有模块前做影响面评估。方案涉及的页面需在 {flow.pageRegistry} 注册：
       key 为页面标识（如 login、town-home），条目按合并配置 output.features.registry.entry 的结构填写
       （title/path/description/design；子页面放 children，同结构递归；design 关联本次需求目录）。
@@ -153,6 +147,7 @@ nodes:
   - id: p4-implement
     name: 计划确认与编码实现
     type: agent
+    resourceSelection: true
     taskExecution: true
     dependsOn: [p3-split]
     inputs:
@@ -195,6 +190,7 @@ nodes:
   - id: p5-verify
     name: 自动化与浏览器验收
     type: subagent
+    resourceSelection: true
     dependsOn: [p4-merge-check]
     parallelGroup: p5-checks
     inputs:
@@ -216,6 +212,7 @@ nodes:
   - id: p5-review
     name: 代码审查
     type: subagent
+    resourceSelection: true
     dependsOn: [p4-merge-check]
     parallelGroup: p5-checks
     inputs:

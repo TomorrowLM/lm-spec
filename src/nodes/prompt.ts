@@ -59,9 +59,34 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
   const inputs = inputArtifacts(context, ledger, node);
   const outputs = nodeOutputSpecs(context, node);
   const skills = (prereqs.skills ?? []).map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean);
-  const mcps = (prereqs.mcp ?? []).map((item: any) => typeof item === 'string'
-    ? `- ${item}（工具由宿主提供）`
-    : `- ${item.server}${item.required ? '（必需）' : '（可选）'}${Array.isArray(item.tools) && item.tools.length ? `；工具：${item.tools.join('、')}` : ''}`);
+  const mcpEntries = (prereqs.mcp ?? []).map((item: any) => typeof item === 'string'
+    ? { server: item, required: false, tools: [], hostProvided: true }
+    : { server: item.server, required: Boolean(item.required), tools: Array.isArray(item.tools) ? item.tools : [], hostProvided: false });
+  const tools: string[] = Array.isArray(prereqs.tools) ? prereqs.tools.filter((item: unknown): item is string => typeof item === 'string' && Boolean(item)) : [];
+  const resourceInstructions = Array.isArray(node.resourceInstructions) ? node.resourceInstructions : [];
+  const resourceInstruction = (name: string): string | undefined => {
+    const entry = resourceInstructions.find((item: PlainObject) => item?.resource === name && typeof item.instructions === 'string');
+    return entry?.instructions;
+  };
+  const resourceChoices = [
+    ...skills.map((name: string) => ({ kind: '技能', name, detail: resourceInstruction(name) })),
+    ...mcpEntries.filter((item: any) => typeof item.server === 'string' && item.server).map((item: any) => ({
+      kind: 'MCP', name: item.server,
+      detail: [item.hostProvided ? '工具由宿主提供' : item.required ? '必需' : '可选', item.tools.length ? `工具：${item.tools.join('、')}` : '', resourceInstruction(item.server)].filter(Boolean).join('；'),
+    })),
+    ...tools.map(name => ({ kind: '工具', name, detail: undefined })),
+  ];
+  const mcps = mcpEntries.map((item: any) => item.hostProvided
+    ? `- ${item.server}（工具由宿主提供）`
+    : `- ${item.server}${item.required ? '（必需）' : '（可选）'}${item.tools.length ? `；工具：${item.tools.join('、')}` : ''}`);
+  const selectionLines = node.resourceSelection === true && resourceChoices.length ? [
+    '',
+    '## 资源选择（先等用户选择）',
+    '请将下列选项展示在聊天窗，等待用户选择后再开始节点工作。“全部”和“都不选”是独占选项；具体资源可以多选。用户选“全部”时使用全部资源；选具体项时只读取或调用选中的资源；选“都不选”时不使用下列资源。选择不明确时先追问。用户回复前，不得读取技能文件、调用 MCP/工具或开始节点任务。',
+    '- [ ] 全部：使用下面列出的所有技能、MCP 和工具。',
+    ...resourceChoices.map(item => `- [ ] ${item.kind}：${item.name}${item.detail ? `（${item.detail}）` : ''}`),
+    '- [ ] 都不选：本阶段不读取或调用上述资源。',
+  ] : [];
   const peers = node.parallelGroup
     ? context.flow.nodes.filter(item => item.parallelGroup === node.parallelGroup && item.id !== node.id).map(item => `${item.name ?? item.id} (${item.id})`)
     : [];
@@ -85,11 +110,14 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
       : []),
     ...(Array.isArray(node.commands) && node.commands.length ? ['', '## 必须执行的命令', ...node.commands.map((command: string) => `- ${command}`)] : []),
     '',
-    '## 可用资源',
-    `- 技能：${skills.length ? skills.join('、') : '无声明'}`,
-    ...(mcps.length ? mcps : ['- MCP：无声明']),
-    ...((prereqs.tools ?? []).length ? [`- 工具：${prereqs.tools.join('、')}`] : []),
-    ...(Array.isArray(node.resourceInstructions) ? node.resourceInstructions.map((item: PlainObject) => `- ${item.resource}：${item.instructions}`) : []),
+    ...(selectionLines.length ? selectionLines : [
+      '',
+      '## 可用资源',
+      `- 技能：${skills.length ? skills.join('、') : '无声明'}`,
+      ...(mcps.length ? mcps : ['- MCP：无声明']),
+      ...(tools.length ? [`- 工具：${tools.join('、')}`] : []),
+      ...resourceInstructions.map((item: PlainObject) => `- ${item.resource}：${item.instructions}`),
+    ]),
     '',
     '## 预期产出',
     ...(outputs.length ? outputs.map(item => `- ${item.file}${item.template ? `（模板：${item.template}）` : ''}`) : ['- 无文件产出']),

@@ -30,6 +30,7 @@ import { WizardCancel, runSteps, type WizardIO, type WizardStep } from './wizard
 import { createTextIO } from './wizard/text.js';
 import { createTuiIO } from './wizard/tui.js';
 import { applyClean, previewClean, type CleanPreview } from '../project/clean/index.js';
+import { registerProject } from '../project/workbench/registry.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from './shared.js';
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
@@ -64,7 +65,7 @@ const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<voi
     return commandMcpServe(root, parsed);
   },
   login: (root, parsed) => commandCredentials(root, { ...parsed, positional: ['login', ...parsed.positional] }),
-  doctor: root => commandDoctor(root),
+  doctor: (root, parsed) => commandDoctor(root, parsed),
   catalog: commandCatalog,
   agents: commandAgents,
   mcp: async (root: string, parsed: ParsedArgs) => {
@@ -124,7 +125,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'list 只列每个服务的键名与来源（file/env/missing），绝不回显值。',
     '凭据全项目共用，不进 Git；网关读取顺序为凭据文件 → 进程环境变量兜底。LM_SPEC_HOME 可重定向目录（测试用）。',
   ],
-  doctor: ['lm-spec doctor', '', '检查配置、功能说明模式、默认 lm-spec 技能、生效配置 resources.skills/mcps 与流程节点声明的资源是否真实存在（L06 error）、flowResources 是否漏登记（L06 warn）、旧单层格式是否需迁移，与两个适配器的能力声明；resources 列出技能、MCP 状态及实际查过的位置。'],
+  doctor: ['lm-spec doctor [--web | --json]', '', '检查配置、功能说明模式、默认 lm-spec 技能、生效配置 resources.skills/mcps 与流程节点声明的资源是否真实存在（L06 error）、flowResources 是否漏登记（L06 warn）、旧单层格式是否需迁移，与两个适配器的能力声明；resources 列出技能、MCP 状态及实际查过的位置。TTY 下可选择打开本机 Design/节点/Task 工作台；--web 直接启动，--json 输出诊断 JSON。'],
   clean: [
     'lm-spec clean [--preview] [--keep-shared]',
     '',
@@ -216,6 +217,13 @@ export async function main(argv: string[]): Promise<void> {
     const usage = COMMAND_USAGE[name];
     if (!usage) throw new Error(`未知命令：${name}`);
     output([`lm-spec ${name}`, '', ...usage].join('\n'));
+    return;
+  }
+  const globalCommands = new Set(['login', 'credentials', 'catalog', 'agents', 'mcp', 'serve', 'runtime', 'skill']);
+  if (!globalCommands.has(name) && name !== 'init') await registerProject(root);
+  if (name === 'init') {
+    await commandInit(root, parsed);
+    await registerProject(root);
     return;
   }
   if (name === 'skill') {

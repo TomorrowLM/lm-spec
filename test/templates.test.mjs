@@ -75,11 +75,12 @@ test('upgrade 只同步 config.flows.enabled 流程及其引用的模板', async
     await writeFile(customTemplate, '# team custom\n');
     const upgraded = cli(root, 'upgrade');
     assert.equal(upgraded.status, 0, upgraded.text);
+    assert.ok(upgraded.json.updated.includes('.spec/templates/front-end/evidence.md'), 'upgrade 应补齐启用流程引用的缺失模板');
     assert.ok(await readFile(path.join(root, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
     await assert.rejects(() => readFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'utf8'), { code: 'ENOENT' });
     await assert.rejects(() => readFile(path.join(root, '.spec', 'templates', 'standard', 'requirements.md'), 'utf8'), { code: 'ENOENT' });
     assert.match(await readFile(builtinTemplate, 'utf8'), /需求概述/);
-    await assert.rejects(() => readFile(missingTemplate, 'utf8'), { code: 'ENOENT' });
+    assert.match(await readFile(missingTemplate, 'utf8'), /节点证据/);
     assert.equal(await readFile(customTemplate, 'utf8'), '# team custom\n');
   } finally { await cleanupWorkspace(root); }
 });

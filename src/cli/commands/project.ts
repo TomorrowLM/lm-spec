@@ -523,7 +523,10 @@ export async function requireVersionedUserLayer(root: string): Promise<void> {
   if (raw.version !== 2) throw new Error('.spec/user.yaml 是旧格式，请先执行 lm-spec init 迁移后保存资源位置');
 }
 
-export async function commandDoctor(root: string): Promise<void> {
+export async function commandDoctor(root: string, parsed: ParsedArgs = { positional: [], flags: {} }): Promise<void> {
+  const web = hasFlag(parsed.flags, 'web');
+  const json = hasFlag(parsed.flags, 'json');
+  if (web && json) throw new Error('doctor --web 与 --json 不能同时使用');
   const issues: { level: 'error' | 'warn'; code: string; message: string }[] = [];
   let context: Awaited<ReturnType<typeof loadProjectContext>>;
   try { context = await loadProjectContext(root); }
@@ -606,7 +609,7 @@ export async function commandDoctor(root: string): Promise<void> {
     if (!registered.some(entry => entry === item.name || (entry && typeof entry === 'object' && (entry as PlainObject)[item.kind === 'skill' ? 'name' : 'server'] === item.name))) issues.push({ level: 'warn', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 声明的${item.kind === 'skill' ? '技能' : '必需 MCP'} ${item.name} 已存在，但 config.yaml 的 flowResources 未登记，建议 lm-spec update template --flow ${item.flow}` });
   }
   const adapters = { copilot: createAdapterSafe('copilot'), dsh: createAdapterSafe('dsh') };
-  output({
+  const report = {
     healthy: !issues.some(issue => issue.level === 'error'),
     workspace: root,
     host,
@@ -616,8 +619,28 @@ export async function commandDoctor(root: string): Promise<void> {
     resources,
     adapters,
     issues,
-  });
+  };
+  if (json) { output(report); }
+  else if (web || (process.stdin.isTTY && process.stdout.isTTY && await askDoctorWorkbench())) {
+    const { startDoctorWorkbench } = await import('../../project/workbench/server.js');
+    const workbench = await startDoctorWorkbench(report, true);
+    output(`Doctor 工作台已启动：${workbench.url}\n按 Ctrl+C 结束服务。`);
+    await new Promise<void>(resolve => {
+      const stop = (): void => { process.off('SIGINT', stop); process.off('SIGTERM', stop); void workbench.close().finally(resolve); };
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+    });
+  } else output(report);
   if (issues.some(issue => issue.level === 'error')) process.exitCode = 1;
+}
+
+async function askDoctorWorkbench(): Promise<boolean> {
+  const { createInterface } = await import('node:readline/promises');
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = (await terminal.question('检查完成。是否打开本机 Doctor 可视化工作台？[Y/n] ')).trim().toLowerCase();
+    return answer === '' || answer === 'y' || answer === 'yes';
+  } finally { terminal.close(); }
 }
 
 export function createAdapterSafe(kind: 'copilot' | 'dsh'): PlainObject {

@@ -55,6 +55,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
     if (nodes.has(node.id)) throw new Error(`流程 ${name} 存在重复节点: ${node.id}`);
     if (!['agent', 'subagent', 'approval', 'check', 'doc'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
     if (node.parallelGroup !== undefined && (typeof node.parallelGroup !== 'string' || !node.parallelGroup.trim())) throw new Error(`节点 ${node.id} 的 parallelGroup 必须是非空字符串`);
+    if (node.resourceSelection !== undefined && typeof node.resourceSelection !== 'boolean') throw new Error(`节点 ${node.id} 的 resourceSelection 必须是布尔值`);
     if (node.taskSplit !== undefined && typeof node.taskSplit !== 'boolean') throw new Error(`节点 ${node.id} 的 taskSplit 必须是布尔值`);
     if (node.executionModeRequired !== undefined && typeof node.executionModeRequired !== 'boolean') throw new Error(`节点 ${node.id} 的 executionModeRequired 必须是布尔值`);
     if (node.executionModeRequired === true && node.taskSplit !== true) throw new Error(`节点 ${node.id} 设置 executionModeRequired 时必须声明 taskSplit: true`);

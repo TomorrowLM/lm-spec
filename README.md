@@ -70,6 +70,20 @@ lm-spec init
 
 流程节点在每个 `outputs[]` 中显式填写完整模板 ID。所有内置模板都按流程命名空间存放，例如 `standard/requirements`、`standard/evidence` 和 `front-end/feature-design`；内置文件放在 `assets/templates/<流程>/<模板名>.md`，项目定制副本默认从 `.spec/templates/<流程>/<模板名>.md` 读取，也可由 `config.yaml` 的 `templates.dir` 改写。项目文件只覆盖同 ID 模板，不跨流程回退。初始化时只复制所选流程引用的模板；可用 `lm-spec template front-end/feature-design` 查看指定骨架。
 
+某些节点只会按任务需要使用部分技能或 MCP 时，可在流程节点设置 `resourceSelection: true`。节点输入卡会要求 Agent 在聊天窗展示“全部”、各项资源和“都不选”，等用户选择后再执行；未设置该字段时沿用默认行为，读取全部已声明资源。资源选项来自该节点的 `prerequisites`，不会更改项目安装清单。
+
+```yaml
+- id: p1-discovery
+  type: agent
+  resourceSelection: true
+  prerequisites:
+    skills: [brainstorming]
+    mcp:
+      - { server: yunxiao, tools: [get_work_item, get_workitem_file], required: false }
+      - { server: figma, tools: [get_node], required: false }
+    tools: [read, search]
+```
+
 ## 团队配置与个人配置
 
 `.spec/config.yaml` 保存团队默认流程、文档路径、推荐资源和各节点资源。`.spec/user.yaml` 保存个人覆盖及本机实际可用的技能、MCP；同名对象递归合并，列表整体替换，未填写的配置沿用团队值。
@@ -77,10 +91,12 @@ lm-spec init
 ```powershell
 lm-spec config user   # 交互设置个人资源选择和写入位置
 lm-spec view config   # 查看合并后的生效配置
-lm-spec doctor        # 检查配置、技能、MCP 和执行环境
+lm-spec doctor        # 检查配置、技能、MCP 和执行环境；TTY 下可选择打开工作台
+lm-spec doctor --web  # 直接启动本机 Design / 节点 / Task 工作台
+lm-spec doctor --json # 输出诊断 JSON（适用于脚本）
 ```
 
-已初始化的项目缺少 `user.yaml` 时，`config user` 在用户确认保存后创建它。`doctor` 会列出资源状态和检查过的位置；它对本地 MCP 的检测主要依据配置文件中的服务名。
+已初始化的项目缺少 `user.yaml` 时，`config user` 在用户确认保存后创建它。`doctor` 会列出资源状态和检查过的位置；它对本地 MCP 的检测主要依据配置文件中的服务名。工作台按任务账本里的 Agent 对项目分类，显示 Design、节点和 Task 状态，并每两秒刷新；项目索引保存在用户目录 `~/.lm-spec/cache/projects.json`。服务只监听本机回环地址，关闭 CLI 即停止。
 
 例如，个人只调整 `standard` 流程调研节点的技能：
 
@@ -223,7 +239,7 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec view catalog` | 查看技能和 MCP 来源清单 |
 | `lm-spec view agents` | 查看 Agent 和配置位置 |
 | `lm-spec view credentials` | 查看凭据状态，不显示凭据值 |
-| `lm-spec doctor` | 检查项目配置、资源和执行环境 |
+| `lm-spec doctor` | 检查项目配置、资源和执行环境；支持 `--web` 与 `--json` |
 | `lm-spec serve mcp` | 启动 MCP 聚合网关 |
 | `lm-spec login <服务名>` | 配置并校验网关服务凭据 |
 | `lm-spec clean` | 清理初始化生成的内容 |
