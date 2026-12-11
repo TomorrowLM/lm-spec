@@ -24,6 +24,11 @@ nodes:
   - id: discovery
     name: 需求与现状调研
     type: agent
+    prerequisites:
+      skills: [brainstorming, gitnexus]
+    resourceInstructions:
+      - { resource: brainstorming, instructions: 使用 brainstorming 技能梳理需求和待确认问题。 }
+      - { resource: gitnexus, instructions: 使用 gitnexus 技能调研相关代码与调用关系。 }
     instructions: |
       明确目标、范围、约束和验收标准，调研相关文档与现有实现。
       能从资料确认的事实不重复询问；无法确认的关键问题交用户决定。
@@ -36,9 +41,9 @@ nodes:
     name: 需求确认
     type: approval
     dependsOn: [discovery]
+    prompt: 需求范围和验收标准是否确认？
     inputs:
       - { node: discovery, artifact: outputs }
-    prompt: 需求范围和验收标准是否确认？
 
   - id: design-and-plan
     name: 技术方案与实施计划
@@ -46,21 +51,25 @@ nodes:
     dependsOn: [discovery-approval]
     inputs:
       - { node: discovery, artifact: outputs }
+    prerequisites:
+      skills: [brainstorming]
+    resourceInstructions:
+      - { resource: brainstorming, instructions: 使用 brainstorming 技能梳理方案与取舍。 }
     instructions: |
-      根据已确认需求确定技术方案、文件范围、任务依赖和验证方式。
+      根据已确认需求确定技术方案、文件范围、任务依赖和验证方式，将方案追加到 {entryFile}，保留已有需求内容。
       有可选实现方式时说明取舍；仅在任务相互独立时规划并行。
       按项目和本次变更的实际情况确定所需资源与检查命令。
       本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete design-and-plan。
     outputs:
-      - { template: standard/plan, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.specDir}/implementation-plan.md" }
+      - { template: standard/design-plan, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
 
   - id: plan-approval
     name: 方案和计划确认
     type: approval
     dependsOn: [design-and-plan]
+    prompt: 技术方案、实施计划和验收方式是否确认？
     inputs:
       - { node: design-and-plan, artifact: outputs }
-    prompt: 技术方案、实施计划和验收方式是否确认？
 
   - id: implementation
     name: 实现任务
@@ -70,7 +79,7 @@ nodes:
     inputs:
       - { node: design-and-plan, artifact: outputs }
     instructions: |
-      根据已确认计划使用 lm-spec task add 登记编码实现任务，并仅修改允许的范围。
+      根据已确认方案使用 lm-spec task add 登记任务，并在 {tasksDir} 中完善每个任务说明；调度规则记录在任务账本中。
       依赖任务须经主 Agent 审查后才可解锁；仅计划明确允许的任务可以并行。
       任务结果和返工迭代按账本记录；原会话不能确认续接时暂停并提示。
     outputs:
@@ -84,6 +93,10 @@ nodes:
       - { node: discovery, artifact: outputs }
       - { node: design-and-plan, artifact: outputs }
       - { node: implementation, artifact: results }
+    prerequisites:
+      skills: [verification-before-completion]
+    resourceInstructions:
+      - { resource: verification-before-completion, instructions: 使用 verification-before-completion 技能核对验证证据。 }
     instructions: |
       按已确认的验收标准和项目实际配置选择检查方式并记录证据。
       如实区分通过、失败、未验证和不适用；失败时记录问题并交主 Agent 处理。
@@ -98,6 +111,10 @@ nodes:
     inputs:
       - { node: implementation, artifact: results }
       - { node: verification, artifact: evidence }
+    prerequisites:
+      skills: [requesting-code-review]
+    resourceInstructions:
+      - { resource: requesting-code-review, instructions: 按 requesting-code-review 技能组织独立审查。 }
     instructions: |
       核对任务结果、实际变更和验证证据；审查通过后才能标记 reviewed。
       不通过时生成返工要求；修复后重新验证和审查受影响部分。

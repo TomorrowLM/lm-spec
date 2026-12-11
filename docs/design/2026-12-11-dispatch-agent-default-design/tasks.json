@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "revision": 1,
+  "revision": 2,
   "designId": "2026-12-11-dispatch-agent-default-design",
   "flow": "standard",
   "title": "修复任务派发的默认执行者选择",
@@ -22,7 +22,11 @@
       "taskSplit": false,
       "taskExecution": false,
       "dependsOn": [],
-      "status": "ready"
+      "status": "completed",
+      "completedOutputs": [
+        "docs/design/2026-12-11-dispatch-agent-default-design/index.md"
+      ],
+      "completedAt": "2026-12-11T09:32:41.255Z"
     },
     {
       "id": "discovery-approval",
