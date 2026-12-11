@@ -36,7 +36,7 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 若节点输入卡包含“资源选择”区（流程节点设置了 `resourceSelection: true`），先把选项原文展示在聊天窗并等待用户回复；用户选择前不得读取技能文件、调用 MCP/工具或开始节点工作。用户选择“全部”时使用所有列出的技能、MCP 和工具；选择具体项时只读取或调用选中的项；选择“都不选”时不使用列出的资源。回答不明确时先追问。节点未设置 `resourceSelection` 时按原有行为使用全部已声明资源。
 
-同一 `parallelGroup` 的节点分别生成并展示输入卡；先把组内所有输入卡发到聊天窗。若有资源选择，先收齐用户选择，再并行启动各节点。传给子代理的 prompt 使用对应节点输入卡原文。
+同一 `execution.group` 的节点声明 `execution.mode: subagent`、`execution.parallel: true`，并保持相同 `dependsOn`。分别生成并展示组内输入卡后再并行启动；若有资源选择，先收齐用户选择。传给子代理的 prompt 使用对应节点输入卡原文。
 
 0. **确认 CLI 并检查 npm 更新**：先运行 `npm ls --global lm-spec --depth=0`，确认 CLI 已安装并识别安装方式；再运行 `npm view lm-spec version --registry=https://registry.npmjs.org` 获取 npm 公共仓库的最新版本。若 `npm ls` 显示 `->` 和本地路径，表示 CLI 链接到源码：保留源码运行方式，不要建议切换或覆盖为 npm 包。若是 npm 全局安装，比较已安装版本与最新版本；发现更新时告知当前版本、最新版本和命令 `npm install --global lm-spec@latest --registry=https://registry.npmjs.org`，不要自行安装。用户选择更新时，等用户完成后再继续；用户选择暂不更新时，可继续并说明仍使用旧版本。若查询 npm 失败，说明无法确认最新版本，不猜版本、不阻塞流程。CLI 未安装时，提示安装（需 Node ≥ 24.9）：`npm install --global lm-spec`；安装后在项目根执行 `lm-spec setup`——按配置同步技能与 MCP、自动更新公共 `lm-spec` 技能，并重建缓存后继续下面的步骤。
 1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec update user` 重建，不要手工编辑 `.spec/.cache`。
@@ -50,7 +50,13 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 ## 文档怎么写（单一事实源）
 
-同一事实只在一个文件里完整记录，其他文件写一行结论加相对路径引用，不复述内容：
+编写流程产物时遵守以下规范：
+
+- 优先使用有序列表、无序列表和表格组织结构化内容，禁止长篇大论。
+- 保证内容完整闭环、前后术语一致；需求、方案、关键流程、输出和验收之间要能对应，同一概念始终使用同一名称。
+- 尽量不要重复说明。同一事实只在一个文件里完整记录，其他文件用简短结论和相对路径引用，不复制段落、表格或数据。
+
+各类事实的唯一记录位置如下：
 
 - 需求背景、范围、验收标准与总体方案 → 当前流程声明的需求入口；默认入口为 `index.md`，不重复记录事实。
 - 任务拆分和执行要求 → 按合并配置 `output.design.tasksDir` 和账本的 `task` 路径读取任务说明，默认是需求目录的 `tasks/`；返工要求读取 `currentRework` 对应的文件。

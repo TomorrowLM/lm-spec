@@ -1,6 +1,6 @@
 # lm-spec 内置流程：页面与完整功能模块开发
 # 结构参考 D:/LM/lm-skills/.archived/page-development-workflow 的六阶段门控。
-# type 决定由谁执行；dependsOn 控制先后，parallelGroup 明确标出并行节点组。
+# type 表示节点职责；execution.mode 表示 agent 节点执行方式；dependsOn 控制先后，execution.group 标出并行组。
 version: 1
 name: front-end
 title: 页面与完整功能模块开发
@@ -119,9 +119,9 @@ nodes:
     outputs:
       - { template: front-end/feature-design, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
 
-  # ── Phase 3 拆分方案与实现计划 ──────────────────────────────
+  # ── Phase 3 任务拆分与登记 ────────────────────────────────
   - id: p3-split
-    name: 拆分方案与实现计划
+    name: 任务拆分与登记
     type: agent
     dependsOn: [p2-document]
     taskSplit: true
@@ -131,17 +131,15 @@ nodes:
       - { node: p2-document, artifact: outputs }
       - { node: p2-approval, artifact: decision }
     instructions: |
-      基于已确认需求与 p2 技术方案，提出 3-5 个实现拆分方案，必须包含「不拆分」。
-      说明每个方案的任务边界、目标文件、任务依赖、可并行批次、禁止并行项、合流检查点、验收条件与风险。
-      将候选方案写入 outputs，向用户确认采用的方案，并明确选择执行方式：内联或子代理；多窗口统一按子代理执行。
+      基于已通过技术评审的 feature-design.md「任务拆分」章节，提出 3-5 个可执行的任务拆分方案，必须包含「不拆分」；不得改变已确认的需求和技术范围。
+      说明各方案的任务边界、目标文件、依赖、可并行批次、禁止并行项、合流检查点、验收条件与风险。
+      在聊天窗用简洁表格展示方案差异，并请用户确认拆分方案及执行方式：内联或子代理；多窗口统一按子代理执行。聊天窗用于方案确认，不另写 implementation-plan.md。
       未得到用户明确选择前，不创建 task，也不完成本节点。
-      确认后，将选定方案、执行方式和正式任务清单写入 outputs。若选择「不拆分」，登记一个覆盖完整实现范围的 task；否则每个可独立交付的实现单元登记一个 task。
+      确认后，按用户确认的拆分登记正式 task。若选择「不拆分」，登记一个覆盖完整实现范围的 task；否则每个可独立交付的实现单元登记一个 task。
       对每个任务填写清晰标题、范围、验收条件、依赖、资源与 write-scope；只有依赖关系和文件范围确实不冲突时才标记 parallel。
       每个任务均在本节点登记并归属 p4-implement，命令格式：
       `lm-spec task add p3-split --title "任务标题" --mode inline` 或 `--mode subagent`（按用户选择填写）；再按任务情况填写 `--depends-on`、`--resource`、`--write-scope` 和 `--parallel`。
-      将实际 task ID、依赖和执行方式补入实施计划文档。所有任务登记完成且 outputs 文件已写入后，执行 lm-spec node complete p3-split。
-    outputs:
-      - { template: front-end/implementation-plan, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.specDir}/implementation-plan.md" }
+      tasks.json 与任务说明是正式执行记录。所有任务登记完成后，在聊天窗简要汇报确认方案、执行方式和 task ID，再执行 lm-spec node complete p3-split。
 
   # ── Phase 4 计划确认与编码实现 ──────────────────────────────
   - id: p4-implement
@@ -150,8 +148,6 @@ nodes:
     resourceSelection: true
     taskExecution: true
     dependsOn: [p3-split]
-    inputs:
-      - { node: p3-split, artifact: outputs }
     forbidParallel:
       - 修改同一文件或同一目录入口文件
       - 修改同一函数、组件、Hook、store、service 方法或类型定义
@@ -189,10 +185,10 @@ nodes:
   # ── Phase 5 验收与审查 ─────────────────────────────────────
   - id: p5-verify
     name: 自动化与浏览器验收
-    type: subagent
+    type: agent
+    execution: { mode: subagent, parallel: true, group: p5-checks }
     resourceSelection: true
     dependsOn: [p4-merge-check]
-    parallelGroup: p5-checks
     inputs:
       - { node: p2-document, artifact: outputs }
       - { node: p4-implement, artifact: results }
@@ -211,10 +207,10 @@ nodes:
 
   - id: p5-review
     name: 代码审查
-    type: subagent
+    type: agent
+    execution: { mode: subagent, parallel: true, group: p5-checks }
     resourceSelection: true
     dependsOn: [p4-merge-check]
-    parallelGroup: p5-checks
     inputs:
       - { node: p2-document, artifact: outputs }
       - { node: p4-implement, artifact: results }
@@ -248,7 +244,6 @@ nodes:
     source: ["{entryFile}", "{tasksDir}/", "{designDir}/evidence/"]
     inputs:
       - { node: p2-document, artifact: outputs }
-      - { node: p3-split, artifact: outputs }
       - { node: p4-implement, artifact: results }
       - { node: p5-verify, artifact: outputs }
       - { node: p5-review, artifact: outputs }

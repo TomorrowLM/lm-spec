@@ -5,6 +5,9 @@ export interface NodeView {
   id: string;
   name: string;
   type: string;
+  executionMode?: 'inline' | 'subagent';
+  parallel?: boolean;
+  executionGroup?: string;
   status: NodeStatus;
   dependsOn: string[];
   tasks: Task[];
@@ -84,6 +87,9 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
       id: node.id,
       name: definition.name ?? node.name ?? node.id,
       type: definition.type ?? node.type ?? '',
+      executionMode: (definition.execution as PlainObject | undefined)?.mode as 'inline' | 'subagent' | undefined,
+      parallel: (definition.execution as PlainObject | undefined)?.parallel === true,
+      executionGroup: (definition.execution as PlainObject | undefined)?.group as string | undefined,
       status: (node.status ?? 'pending') as NodeStatus,
       dependsOn: definition.dependsOn ?? node.dependsOn ?? [],
       tasks,
@@ -133,10 +139,13 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
       else if (view.type === 'doc') view.hint = '整理功能说明变更，经 lm-spec feature preview / apply 确认后落库';
       else if (definition.taskExecution === true && view.tasks.length === 0) view.hint = '等待任务拆分节点登记归属此节点的编码 task';
       else if (['agent', 'subagent', 'check'].includes(view.type) && !isTaskExecutor(definition)) {
-        const parallelPeers = definition.parallelGroup
-          ? [...definitions.values()].filter(item => item.parallelGroup === definition.parallelGroup && item.id !== view.id).map(item => item.name ?? item.id)
+        const execution = (definition.execution ?? {}) as PlainObject;
+        const parallelGroup = execution.parallel === true ? execution.group : undefined;
+        const parallelPeers = parallelGroup
+          ? [...definitions.values()].filter(item => (item.execution as PlainObject | undefined)?.group === parallelGroup && item.id !== view.id).map(item => item.name ?? item.id)
           : [];
-        view.hint = `${view.type === 'subagent' ? '子代理阶段' : '执行阶段'}并写入 outputs，完成后运行 lm-spec node complete ${view.id}${parallelPeers.length ? `；并行组 ${definition.parallelGroup}（同时执行：${parallelPeers.join('、')}）` : ''}`;
+        const modeLabel = execution.mode === 'subagent' ? '子代理阶段' : '执行阶段';
+        view.hint = `${modeLabel}并写入 outputs，完成后运行 lm-spec node complete ${view.id}${parallelPeers.length ? `；并行组 ${parallelGroup}（同时执行：${parallelPeers.join('、')}）` : ''}`;
       }
       else if (group.length && window.has(view.id) && view.dependsOn.some(isGroupApproval)) view.hint = '轻量路径：可与合并确认点一起评审';
     }

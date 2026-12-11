@@ -26,7 +26,7 @@ export async function commandNodeComplete(root: string, parsed: ParsedArgs): Pro
   const nodeId = requirePosition(parsed, 0, 'node complete', '<node> [--design <slug>]');
   const definition = context.flow.nodes.find(node => node.id === nodeId);
   if (!definition) throw new Error(`流程 ${context.flowName} 中不存在节点 ${nodeId}`);
-  if (!['agent', 'subagent', 'check'].includes(definition.type)) throw new Error(`节点 ${nodeId} 类型为 ${definition.type}，不能使用 node complete`);
+  if (!['agent', 'check'].includes(definition.type)) throw new Error(`节点 ${nodeId} 类型为 ${definition.type}，不能使用 node complete`);
   if (definition.taskExecution === true || (definition.taskSplit === true && definition.taskTarget === undefined)) throw new Error(`节点 ${nodeId} 是编码 task 节点；完成状态由所属 task 的 review 推导`);
   const outputs = nodeOutputPaths(context, definition);
 

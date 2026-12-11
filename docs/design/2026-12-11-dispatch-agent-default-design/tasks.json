@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 2,
+  "revision": 1,
+  "designId": "2026-12-11-dispatch-agent-default-design",
+  "flow": "standard",
+  "title": "修复任务派发的默认执行者选择",
+  "level": "lightweight",
+  "mergedApprovals": [
+    "discovery-approval",
+    "plan-approval"
+  ],
+  "mergeWindow": [
+    "discovery-approval",
+    "plan-approval",
+    "discovery",
+    "design-and-plan"
+  ],
+  "nodes": [
+    {
+      "id": "discovery",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [],
+      "status": "ready"
+    },
+    {
+      "id": "discovery-approval",
+      "type": "approval",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "discovery"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "design-and-plan",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "discovery-approval"
+      ],
+      "status": "ready"
+    },
+    {
+      "id": "plan-approval",
+      "type": "approval",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "design-and-plan"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "implementation",
+      "type": "agent",
+      "taskSplit": true,
+      "taskExecution": false,
+      "dependsOn": [
+        "plan-approval"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "verification",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "implementation"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "review",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "verification"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "feature-sync",
+      "type": "doc",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "review"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "delivery",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "feature-sync"
+      ],
+      "status": "pending"
+    }
+  ],
+  "tasks": []
+}

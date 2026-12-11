@@ -87,8 +87,10 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     ...resourceChoices.map(item => `- [ ] ${item.kind}：${item.name}${item.detail ? `（${item.detail}）` : ''}`),
     '- [ ] 都不选：本阶段不读取或调用上述资源。',
   ] : [];
-  const peers = node.parallelGroup
-    ? context.flow.nodes.filter(item => item.parallelGroup === node.parallelGroup && item.id !== node.id).map(item => `${item.name ?? item.id} (${item.id})`)
+  const execution = (node.execution ?? {}) as PlainObject;
+  const group = typeof execution.group === 'string' ? execution.group : undefined;
+  const peers = group
+    ? context.flow.nodes.filter(item => (item.execution as PlainObject | undefined)?.group === group && item.id !== node.id).map(item => `${item.name ?? item.id} (${item.id})`)
     : [];
   const tasks = ledger.tasks.filter(task => task.nodeId === node.id);
   const lines = [
@@ -97,7 +99,8 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     `- 需求：${ledger.title ?? context.designId} (${context.designId})`,
     `- 流程：${context.flowName}`,
     `- 节点类型：${node.type}`,
-    ...(node.parallelGroup ? [`- 并行组：${node.parallelGroup}${peers.length ? `；同时执行：${peers.join('、')}` : ''}`] : []),
+    ...(execution.mode ? [`- 执行方式：${execution.mode === 'subagent' ? '子代理' : '内联'}`] : []),
+    ...(execution.parallel === true && group ? [`- 并行组：${group}${peers.length ? `；同时执行：${peers.join('、')}` : ''}`] : []),
     '',
     '## 节点指令',
     resolvedText(context, node, node.instructions),

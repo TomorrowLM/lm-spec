@@ -36,14 +36,14 @@ test('明确选择的资源写入团队默认；流程源声明保持解耦', as
     assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].skills, ['brainstorming']);
     assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].mcp.map(item => item.server), ['yunxiao', 'figma'], '团队声明保留在流程资源集');
     assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].resourceInstructions.map(item => item.resource), ['brainstorming', 'yunxiao', 'figma']);
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-document'].skills, ['api-contract', 'writing-doc', 'gitnexus']);
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-document'].mcp.map(item => item.server), ['lm-swagger']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-summary'].skills, ['api-contract', 'gitnexus']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-summary'].mcp.map(item => item.server), ['lm-swagger']);
     assert.deepEqual(preview.removed, []);
     assert.ok(!preview.actions.some(item => item.includes('api-contract')), '未选择的资源不应提示补装');
     await applyInit(project, preview);
     const flow = parse(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
-    const design = flow.nodes.find(node => node.id === 'p2-document');
-    assert.ok(design.prerequisites.skills.includes('api-contract'), '源流程保留团队资源声明');
+    const summary = flow.nodes.find(node => node.id === 'p2-summary');
+    assert.ok(summary.prerequisites.skills.includes('api-contract'), '源流程保留团队资源声明');
     const effectiveFlow = parse(await readFile(path.join(project, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8'));
     assert.ok(effectiveFlow.nodes.some(node => node.id === 'p2-document'), '初始化生成可执行流程缓存');
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
@@ -56,11 +56,11 @@ test('明确选择的资源写入团队默认；流程源声明保持解耦', as
       ...selection,
       selectedResources: { skills: ['brainstorming'], mcps: ['lm-swagger'] },
     });
-    assert.deepEqual(swaggerPreview.flowResources['front-end'].nodes['p2-document'].mcp.map(item => item.server), ['lm-swagger']);
+    assert.deepEqual(swaggerPreview.flowResources['front-end'].nodes['p2-summary'].mcp.map(item => item.server), ['lm-swagger']);
     assert.ok(!swaggerPreview.removed.some(item => item.name === 'lm-swagger'));
     await applyInit(swaggerProject, swaggerPreview);
     const swaggerFlow = parse(await readFile(path.join(swaggerProject, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8'));
-    assert.equal(swaggerFlow.nodes.find(node => node.id === 'p2-document').prerequisites.mcp[0].server, 'lm-swagger');
+    assert.equal(swaggerFlow.nodes.find(node => node.id === 'p2-summary').prerequisites.mcp[0].server, 'lm-swagger');
 
     const original = 'name: custom\nvariables: { skill: api-contract, server: swagger }\nnodes:\n  - id: a\n    type: agent\n    prerequisites:\n      skills: ["{flow.skill}"]\n      mcp: ["{flow.server}"]\n';
     const existingFlow = path.join(existing, '.spec', 'flows', 'custom.yaml');

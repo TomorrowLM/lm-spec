@@ -300,6 +300,9 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     const id = await changeId(root);
     assert.equal(cli(root, 'node', 'complete', 'p1-discovery', '--change', id).status, 0);
     assert.equal(cli(root, 'task', 'confirm', 'p1-approval', '--note', '需求范围已确认', '--change', id).status, 0);
+    const summaryPrompt = cli(root, 'node', 'prompt', 'p2-summary', '--change', id);
+    assert.equal(summaryPrompt.status, 0, summaryPrompt.text);
+    assert.match(summaryPrompt.text, /lm-swagger/);
     assert.equal(cli(root, 'node', 'complete', 'p2-summary', '--change', id).status, 0);
     const pendingPrompt = cli(root, 'node', 'prompt', 'p3-split', '--change', id);
     assert.equal(pendingPrompt.status, 1, '未就绪节点不能生成执行输入');
@@ -312,7 +315,7 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     assert.equal(documentPrompt.status, 0, documentPrompt.text);
     assert.match(documentPrompt.text, /完整前端技术文档骨架/);
     assert.match(documentPrompt.text, /技能：无声明/);
-    assert.match(documentPrompt.text, /lm-swagger/);
+    assert.match(documentPrompt.text, /MCP：无声明/);
     assert.match(documentPrompt.text, /p2-summary \(conversation\).*聊天窗/);
     assert.match(documentPrompt.text, /p2-approval \(decision\).*技术要点确认/);
     await writeFile(path.join(root, 'docs', 'design', id, 'index.md'), '# 订单页技术方案\n', 'utf8');
@@ -320,12 +323,10 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     const splitPrompt = cli(root, 'node', 'prompt', 'p3-split', '--change', id);
     assert.equal(splitPrompt.status, 0, splitPrompt.text);
     assert.match(splitPrompt.text, new RegExp(`p2-document.*docs/design/${id}/index\\.md`));
-    assert.match(splitPrompt.text, new RegExp(`docs/design/${id}/spec/implementation-plan\\.md`));
+    assert.match(splitPrompt.text, /预期产出\n- 无文件产出/);
     const added = cli(root, 'task', 'add', 'p3-split', '--title', '页面实现任务', '--mode', 'inline', '--change', id);
     assert.equal(added.status, 0, added.text);
     const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
-    await mkdir(path.join(root, 'docs', 'design', id, 'spec'), { recursive: true });
-    await writeFile(path.join(root, 'docs', 'design', id, 'spec', 'implementation-plan.md'), '# 实施计划\n已拆分。\n');
     assert.equal(cli(root, 'node', 'complete', 'p3-split', '--change', id).status, 0);
     const dispatched = cli(root, 'task', 'dispatch', taskId, '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);

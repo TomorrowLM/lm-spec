@@ -11,7 +11,7 @@ import { readProjectRegistry, type RegisteredProject } from './registry.js';
 export interface WorkbenchTask {
   id: string; nodeId: string; title: string; status: string; agent: string | null; runId?: string; startedAt?: string;
 }
-export interface WorkbenchNode { id: string; name: string; type: string; status: string; tasks: WorkbenchTask[] }
+export interface WorkbenchNode { id: string; name: string; type: string; executionMode?: 'inline' | 'subagent'; parallel?: boolean; executionGroup?: string; status: string; tasks: WorkbenchTask[] }
 export interface WorkbenchDesign {
   id: string; title: string; flow: string; status: string; progress: { done: number; total: number };
   agents: string[]; taskCounts: Record<string, number>; nodes: WorkbenchNode[]; tasks: WorkbenchTask[]; lastActivityAt: string | null; error?: string;
@@ -78,7 +78,8 @@ async function scanProject(project: RegisteredProject): Promise<WorkbenchProject
         const designAgents = new Set<string>();
         for (const task of tasks) if (task.agent) { agents.add(task.agent); designAgents.add(task.agent); }
         const nodes: WorkbenchNode[] = view.nodes.map(node => ({
-          id: node.id, name: node.name, type: node.type, status: node.status,
+          id: node.id, name: node.name, type: node.type, executionMode: node.executionMode,
+          parallel: node.parallel, executionGroup: node.executionGroup, status: node.status,
           tasks: tasks.filter(task => task.nodeId === node.id),
         }));
         const taskCounts: Record<string, number> = {};

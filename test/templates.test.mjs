@@ -26,10 +26,11 @@ test('init 按流程命名空间复制模板，项目覆盖只影响对应流程
   try {
     const init = cli(root, ...initArgs);
     assert.equal(init.status, 0, init.text);
-    for (const name of ['feature-design', 'implementation-plan', 'task-result', 'rework', 'evidence', 'feature']) {
+    for (const name of ['feature-design', 'task-result', 'rework', 'evidence', 'feature']) {
       assert.ok(init.json.created.includes(`.spec/templates/front-end/${name}.md`), `未复制模板 front-end/${name}`);
       assert.match(await readFile(path.join(root, '.spec', 'templates', 'front-end', `${name}.md`), 'utf8'), /#\s/);
     }
+    assert.ok(!init.json.created.includes('.spec/templates/front-end/implementation-plan.md'), '不应复制已移除的实施计划模板');
     await writeFile(path.join(root, '.spec', 'templates', 'front-end', 'feature-design.md'), '# 前端方案 {title}\n\n## 项目专有章节\n\n- 工单：{ticket}\n', 'utf8');
     const listed = cli(root, 'template');
     assert.equal(listed.status, 0, listed.text);

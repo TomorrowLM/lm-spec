@@ -183,7 +183,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'lm-spec task list [--status <state>]',
     'lm-spec task show <taskId>',
     '',
-    'taskSplit 节点可按 taskTarget 将编码 task 登记到 taskExecution 节点；普通 agent/subagent/check 阶段用 node complete 登记 outputs；相同 parallelGroup 且依赖相同的 subagent 节点可并行执行。',
+    'taskSplit 节点可按 taskTarget 将编码 task 登记到 taskExecution 节点；普通 agent/check 阶段用 node complete 登记 outputs；execution.mode 选择 agent 节点执行方式，execution.parallel/group 标记同依赖的子代理并行组。',
   ],
   node: [
     'lm-spec node prompt <node> [--design <slug>]   输出就绪节点输入卡，执行前原文展示到聊天窗',

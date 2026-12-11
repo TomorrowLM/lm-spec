@@ -84,8 +84,8 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     assert.ok(preview.actions.some(text => text.includes('figma') && text.includes('凭据')));
     assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].skills, ['brainstorming']);
     assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].mcp.map(item => item.server), ['yunxiao', 'figma']);
-    assert.ok(preview.flowResources['front-end'].nodes['p2-document'].skills.includes('api-contract'));
-    assert.ok(preview.flowResources['front-end'].nodes['p2-document'].mcp.some(item => item.server === 'lm-swagger'));
+    assert.ok(preview.flowResources['front-end'].nodes['p2-summary'].skills.includes('api-contract'));
+    assert.ok(preview.flowResources['front-end'].nodes['p2-summary'].mcp.some(item => item.server === 'lm-swagger'));
 
     await applyInit(project, preview);
     const written = await readFile(path.join(project, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8');
@@ -102,9 +102,9 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     const discovery = parsed.nodes.find(node => node.id === 'p1-discovery');
     assert.deepEqual(discovery.prerequisites.skills, ['brainstorming']);
     assert.deepEqual(discovery.prerequisites.mcp.map(item => item.server), ['yunxiao']);
-    const cachedDesign = parsed.nodes.find(node => node.id === 'p2-document');
-    assert.deepEqual(cachedDesign.prerequisites.skills, []);
-    assert.deepEqual(cachedDesign.prerequisites.mcp.map(item => item.server), ['lm-swagger'], '内置 Swagger MCP 仍然可用');
+    const cachedSummary = parsed.nodes.find(node => node.id === 'p2-summary');
+    assert.deepEqual(cachedSummary.prerequisites.skills, []);
+    assert.deepEqual(cachedSummary.prerequisites.mcp.map(item => item.server), ['lm-swagger'], '内置 Swagger MCP 仍然可用');
     const sourceFlow = await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8');
     assert.ok(sourceFlow.includes('#'), '流程源文件原样保留注释');
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));

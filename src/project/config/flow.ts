@@ -49,12 +49,43 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   const flow = resolveVariables(raw, projectVars, flowVars, configTree) as FlowDefinition;
   // variables 块替换为解析后的值，缓存与下游读到的都是实际路径。
   (flow as PlainObject).variables = flowVars;
+  flow.nodes = flow.nodes.map(candidate => {
+    const node = object(candidate, '流程节点');
+    const execution = node.execution === undefined ? {} : object(node.execution, `节点 ${node.id ?? '?'} execution`);
+    if (node.type === 'subagent') {
+      node.type = 'agent';
+      if (execution.mode !== undefined && execution.mode !== 'subagent') throw new Error(`旧节点 ${node.id} 的 type: subagent 与 execution.mode 冲突`);
+      execution.mode = 'subagent';
+    }
+    if (node.parallelGroup !== undefined) {
+      const group = node.parallelGroup;
+      if (typeof group !== 'string' || !group.trim()) throw new Error(`节点 ${node.id} 的旧 parallelGroup 必须是非空字符串`);
+      if (execution.parallel !== undefined && execution.parallel !== true) throw new Error(`节点 ${node.id} 的 parallelGroup 与 execution.parallel 冲突`);
+      if (execution.group !== undefined && execution.group !== group) throw new Error(`节点 ${node.id} 的 parallelGroup 与 execution.group 冲突`);
+      node.type = 'agent';
+      execution.mode = 'subagent';
+      execution.parallel = true;
+      execution.group = group;
+      delete node.parallelGroup;
+    }
+    if (Object.keys(execution).length) node.execution = execution;
+    return node;
+  });
   const nodes = new Map<string, PlainObject>();
   for (const candidate of flow.nodes) {
     const node = object(candidate, '流程节点'); validName(node.id, '节点 ID');
     if (nodes.has(node.id)) throw new Error(`流程 ${name} 存在重复节点: ${node.id}`);
-    if (!['agent', 'subagent', 'approval', 'check', 'doc'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
-    if (node.parallelGroup !== undefined && (typeof node.parallelGroup !== 'string' || !node.parallelGroup.trim())) throw new Error(`节点 ${node.id} 的 parallelGroup 必须是非空字符串`);
+    if (!['agent', 'approval', 'check', 'doc'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
+    if (node.execution !== undefined) {
+      const execution = object(node.execution, `节点 ${node.id} execution`);
+      if (execution.mode !== undefined && !['inline', 'subagent'].includes(execution.mode)) throw new Error(`节点 ${node.id} 的 execution.mode 只能是 inline 或 subagent`);
+      if (execution.parallel !== undefined && typeof execution.parallel !== 'boolean') throw new Error(`节点 ${node.id} 的 execution.parallel 必须是布尔值`);
+      if (execution.group !== undefined && (typeof execution.group !== 'string' || !execution.group.trim())) throw new Error(`节点 ${node.id} 的 execution.group 必须是非空字符串`);
+      if (node.type !== 'agent' && (execution.mode !== undefined || execution.parallel !== undefined || execution.group !== undefined)) throw new Error(`节点 ${node.id} 只有 agent 节点可以声明 execution`);
+      if (node.taskExecution === true && (execution.mode !== undefined || execution.parallel === true || execution.group !== undefined)) throw new Error(`节点 ${node.id} 是 taskExecution 节点，执行方式由各 task.execution 决定`);
+      if (execution.parallel === true && (execution.mode !== 'subagent' || !execution.group)) throw new Error(`节点 ${node.id} 设置 execution.parallel 时必须指定 mode: subagent 和 group`);
+      if (execution.group !== undefined && execution.parallel !== true) throw new Error(`节点 ${node.id} 设置 execution.group 时必须设置 parallel: true`);
+    }
     if (node.resourceSelection !== undefined && typeof node.resourceSelection !== 'boolean') throw new Error(`节点 ${node.id} 的 resourceSelection 必须是布尔值`);
     if (node.taskSplit !== undefined && typeof node.taskSplit !== 'boolean') throw new Error(`节点 ${node.id} 的 taskSplit 必须是布尔值`);
     if (node.executionModeRequired !== undefined && typeof node.executionModeRequired !== 'boolean') throw new Error(`节点 ${node.id} 的 executionModeRequired 必须是布尔值`);
@@ -69,13 +100,14 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   }
   const parallelGroups = new Map<string, PlainObject[]>();
   for (const node of nodes.values()) {
-    if (node.parallelGroup === undefined) continue;
-    const members = parallelGroups.get(node.parallelGroup) ?? [];
-    members.push(node); parallelGroups.set(node.parallelGroup, members);
+    const group = (node.execution as PlainObject | undefined)?.group;
+    if (group === undefined) continue;
+    const members = parallelGroups.get(group as string) ?? [];
+    members.push(node); parallelGroups.set(group as string, members);
   }
   for (const [group, members] of parallelGroups) {
     if (members.length < 2) throw new Error(`并行组 ${group} 至少需要两个节点`);
-    if (members.some(node => node.type !== 'subagent')) throw new Error(`并行组 ${group} 只能包含 subagent 节点`);
+    if (members.some(node => node.type !== 'agent' || (node.execution as PlainObject | undefined)?.mode !== 'subagent' || (node.execution as PlainObject | undefined)?.parallel !== true)) throw new Error(`并行组 ${group} 只能包含 execution.mode: subagent 且 parallel: true 的 agent 节点`);
     const deps = JSON.stringify(members[0].dependsOn ?? []);
     if (members.some(node => JSON.stringify(node.dependsOn ?? []) !== deps)) throw new Error(`并行组 ${group} 的节点必须声明相同的 dependsOn，才能同时就绪`);
   }
