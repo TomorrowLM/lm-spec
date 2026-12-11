@@ -38,11 +38,9 @@ test('完整路径逐个确认，实现节点必须等方案确认', async () =>
     assert.equal(started.status, 0, started.text);
     assert.equal(started.json.level, 'full');
     const id = await changeOf(root);
-    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
-    cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
-    await writeFile(path.join(root, 'docs', 'design', id, 'results', 'task-0001.md'), '# 调研\n');
-    cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '完成', '--change', id);
-    cli(root, 'task', 'review', 'task-0001', '--pass', '--note', '通过', '--change', id);
+    await writeFile(path.join(root, 'docs', 'design', id, 'index.md'), '# 需求\n', 'utf8');
+    assert.equal(cli(root, 'node', 'complete', 'discovery', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'confirm', 'discovery-approval', '--note', '范围确认', '--change', id).status, 0);
     // 未确认方案前，实现节点不能建任务
     assert.match(cli(root, 'task', 'status', '--change', id).text, /方案和计划确认\s+pending/);
     assert.equal(cli(root, 'task', 'add', 'implementation', '--title', '编码', '--change', id).status, 1);
@@ -55,23 +53,16 @@ test('轻量路径合并为一次评审：先产出需求与方案，再一次�
     const started = cli(root, 'task', 'start', 'small', '--title', '修复文案与样式', '--level', 'lightweight');
     assert.equal(started.json.level, 'lightweight');
     const id = await changeOf(root);
-    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
-    cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
-    await writeFile(path.join(root, 'docs', 'design', id, 'results', 'task-0001.md'), '# 调研\n');
-    cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '完成', '--change', id);
-    cli(root, 'task', 'review', 'task-0001', '--pass', '--note', '通过', '--change', id);
+    await writeFile(path.join(root, 'docs', 'design', id, 'index.md'), '# 需求\n', 'utf8');
+    assert.equal(cli(root, 'node', 'complete', 'discovery', '--change', id).status, 0);
 
     // 轻量路径下需求确认被延后，方案节点可先产出，两个确认点都还没到待确认
     const interim = cli(root, 'task', 'status', '--change', id);
     assert.match(interim.text, /技术方案与实施计划\s+ready/);
     assert.match(interim.text, /需求确认\s+pending/);
 
-    cli(root, 'task', 'add', 'design-and-plan', '--title', '方案与计划', '--change', id);
-    cli(root, 'task', 'dispatch', 'task-0002', '--manual', '--change', id);
-    await writeFile(path.join(root, 'docs', 'design', id, 'results', 'task-0002.md'), '# 方案\n');
     await writeFile(path.join(root, 'docs', 'design', id, 'index.md'), '# 计划\n');
-    cli(root, 'task', 'submit', 'task-0002', '--status', 'succeeded', '--summary', '方案完成', '--change', id);
-    cli(root, 'task', 'review', 'task-0002', '--pass', '--note', '通过', '--change', id);
+    assert.equal(cli(root, 'node', 'complete', 'design-and-plan', '--change', id).status, 0);
 
     // 两份产出齐全后，两个确认点作为一组等待，只给一个确认动作
     const status = cli(root, 'task', 'status', '--change', id);
@@ -85,7 +76,8 @@ test('轻量路径合并为一次评审：先产出需求与方案，再一次�
     const confirmed = cli(root, 'task', 'confirm', 'discovery-approval,plan-approval', '--note', '小改动，一次确认', '--change', id);
     assert.equal(confirmed.status, 0, confirmed.text);
     assert.match(confirmed.json.message, /需求确认、方案和计划确认/);
-    assert.equal(cli(root, 'task', 'add', 'implementation', '--title', '编码', '--change', id).status, 0);
+    const added = cli(root, 'task', 'add', 'implementation', '--title', '编码', '--change', id);
+    assert.equal(added.status, 0, added.text);
   } finally { await cleanupWorkspace(root); }
 });
 

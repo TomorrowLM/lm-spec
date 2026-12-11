@@ -38,6 +38,18 @@ async function workspace() {
     'agents:', '  default: copilot', '',
   ].join('\n'));
   await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\n');
+  // 这些用例验证任务账本/派发机制，与内置流程的阶段职责分离。
+  // 使用专用 fixture 将 discovery 标为拆分节点，避免把内置流程语义当成被测对象。
+  await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
+  await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
+    'version: 1', 'name: standard', 'nodes:',
+    '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    taskSplit: true',
+    '    outputs:', '      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }',
+    '  - id: discovery-approval', '    name: 需求确认', '    type: approval', '    dependsOn: [discovery]',
+    '  - id: design-and-plan', '    name: 技术方案与实施计划', '    type: agent', '    taskSplit: true', '    dependsOn: [discovery-approval]',
+    '  - id: plan-approval', '    name: 方案确认', '    type: approval', '    dependsOn: [design-and-plan]',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    taskSplit: true', '    dependsOn: [plan-approval]', '',
+  ].join('\n'));
   return root;
 }
 
@@ -98,7 +110,7 @@ test('sources 声明的必填记录字段缺失时 L12 报告，补齐后不再�
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
       'name: standard', 'nodes:',
-      '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    dependsOn: []',
+      '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    taskSplit: true', '    dependsOn: []',
       '    sources:', '      - { kind: api, required: true, record: [tool, source, result] }',
       '  - id: discovery-approval', '    name: 需求确认', '    type: approval', '    dependsOn: [discovery]', '',
     ].join('\n'));
@@ -183,14 +195,19 @@ test('外部任务缺少可核验会话 ID 时，返工暂停且不生成新运�
     const id = await changeId(root);
     const ref = path.join('docs', 'design', id);
     cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
-    const dispatched = cliEnv(root, { LM_SPEC_DSH_CLI: process.execPath }, 'task', 'dispatch', 'task-0001', '--agent', 'dsh', '--change', id);
+    const dispatched = cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
     await writeFile(path.join(root, ref, 'results', 'task-0001.md'), '# 调研 v1\n');
-    assert.equal(cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '产出 v1', '--change', id).status, 0);
+    await writeFile(path.join(root, ref, 'index.md'), '# 调研结论\n范围已确认\n');
+    const submitted = cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '产出 v1', '--change', id);
+    assert.equal(submitted.status, 0, submitted.text);
     assert.equal(cli(root, 'task', 'review', 'task-0001', '--rework', '--note', '需要补充范围', '--change', id).status, 0);
 
     const before = JSON.parse(await readFile(path.join(root, ref, 'tasks.json'), 'utf8'));
     assert.equal(before.tasks[0].runtimes.length, 1);
+    // 模拟外部宿主只留下会话类型、未返回可核验 ID 的账本状态。
+    before.tasks[0].runtimes[0].sessionRef = { kind: 'copilot-chat' };
+    await writeFile(path.join(root, ref, 'tasks.json'), `${JSON.stringify(before, null, 2)}\n`, 'utf8');
     const rework = cli(root, 'task', 'rework', 'task-0001', '--change', id);
     assert.equal(rework.status, 1, rework.text);
     assert.match(rework.text, /没有可核验的会话 ID/);
@@ -278,16 +295,44 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     assert.match(teamConfig, /skills:\s*\n\s*- brainstorming/);
     assert.match(teamConfig, /mcp:\s*\n\s*- server: yunxiao/);
 
-    cli(root, 'task', 'start', 'page', '--title', '订单页', '--flow', 'front-end');
+    const pageStart = cli(root, 'task', 'start', 'page', '--title', '订单页', '--flow', 'front-end');
+    assert.ok(pageStart.json.next.some(action => action.includes('node prompt p1-discovery')));
     const id = await changeId(root);
-    cli(root, 'task', 'add', 'p1-discovery', '--title', '页面调研', '--change', id);
-    const dispatched = cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
+    assert.equal(cli(root, 'node', 'complete', 'p1-discovery', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'confirm', 'p1-approval', '--note', '需求范围已确认', '--change', id).status, 0);
+    assert.equal(cli(root, 'node', 'complete', 'p2-summary', '--change', id).status, 0);
+    const pendingPrompt = cli(root, 'node', 'prompt', 'p3-split', '--change', id);
+    assert.equal(pendingPrompt.status, 1, '未就绪节点不能生成执行输入');
+    assert.match(pendingPrompt.text, /pending|前置未满足/);
+    const approvalPrompt = cli(root, 'node', 'prompt', 'p2-approval', '--change', id);
+    assert.equal(approvalPrompt.status, 0, approvalPrompt.text);
+    assert.match(approvalPrompt.text, /技术实现要点、取舍与风险是否确认/);
+    assert.equal(cli(root, 'task', 'confirm', 'p2-approval', '--note', '技术要点确认', '--change', id).status, 0);
+    const documentPrompt = cli(root, 'node', 'prompt', 'p2-document', '--change', id);
+    assert.equal(documentPrompt.status, 0, documentPrompt.text);
+    assert.match(documentPrompt.text, /完整前端技术文档骨架/);
+    assert.match(documentPrompt.text, /技能：无声明/);
+    assert.match(documentPrompt.text, /lm-swagger/);
+    assert.match(documentPrompt.text, /p2-summary \(conversation\).*聊天窗/);
+    assert.match(documentPrompt.text, /p2-approval \(decision\).*技术要点确认/);
+    await writeFile(path.join(root, 'docs', 'design', id, 'index.md'), '# 订单页技术方案\n', 'utf8');
+    assert.equal(cli(root, 'node', 'complete', 'p2-document', '--change', id).status, 0);
+    const splitPrompt = cli(root, 'node', 'prompt', 'p3-split', '--change', id);
+    assert.equal(splitPrompt.status, 0, splitPrompt.text);
+    assert.match(splitPrompt.text, new RegExp(`p2-document.*docs/design/${id}/index\\.md`));
+    assert.match(splitPrompt.text, new RegExp(`docs/design/${id}/spec/implementation-plan\\.md`));
+    const added = cli(root, 'task', 'add', 'p3-split', '--title', '页面实现任务', '--mode', 'inline', '--change', id);
+    assert.equal(added.status, 0, added.text);
+    const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
+    await mkdir(path.join(root, 'docs', 'design', id, 'spec'), { recursive: true });
+    await writeFile(path.join(root, 'docs', 'design', id, 'spec', 'implementation-plan.md'), '# 实施计划\n已拆分。\n');
+    assert.equal(cli(root, 'node', 'complete', 'p3-split', '--change', id).status, 0);
+    const dispatched = cli(root, 'task', 'dispatch', taskId, '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
-    const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', 'task-0001.md'), 'utf8');
+    const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', `${taskId}.md`), 'utf8');
     assert.ok(!/\{[a-zA-Z_][\w.]*\}/.test(brief), `页面简报残留占位符:\n${brief}`);
-    assert.match(brief, /brainstorming/);
-    assert.match(brief, /yunxiao\(可选\)/);
-    assert.match(brief, new RegExp(`docs/design/${id}/index\\.md`));
+    assert.match(brief, /test-driven-development/);
+    assert.match(brief, new RegExp(`docs/design/${id}/results/${taskId}\\.md`));
   } finally { await rmAll(root); }
 });
 

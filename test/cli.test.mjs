@@ -1,9 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const bin = fileURLToPath(new URL('../bin/lm-spec.js', import.meta.url));
+
+test('--version 从包内 package.json 读取版本，独立安装时无需 dist', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-version-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packageRoot = path.join(root, 'node_modules', 'lm-spec');
+  const installedBin = path.join(packageRoot, 'bin', 'lm-spec.js');
+  await mkdir(path.dirname(installedBin), { recursive: true });
+  await copyFile(bin, installedBin);
+  await copyFile(new URL('../package.json', import.meta.url), path.join(packageRoot, 'package.json'));
+  const { version } = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8'));
+
+  const result = spawnSync(process.execPath, [installedBin, '--version'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), `lm-spec ${version}`);
+});
 
 test('help presents project, task and document commands without project initialization', () => {
   const result = spawnSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });

@@ -422,7 +422,7 @@ resources:
 flowResources:
   front-end:
     nodes:
-      p2-design:
+      p2-document:
         skills: [api-contract]
         mcp: [lm-swagger]
 output: { ... }
@@ -683,15 +683,15 @@ nodes:
 
 通用流程通过 `outputs[].file` 声明需求文档、实施计划、任务结果与验收证据，并使用 `inputs` 将这些产物与确认、执行及后续节点关联；功能说明文件由 `feature apply` 根据当前页面或模块配置确定，实际写入地址记入账本。轻量路径的确认合并已实现（组内确认点一起进入待确认，`confirm` 可一次传多个）；产物裁剪规则仍待设计。
 
-页面流程按六阶段展开，包含 12 个节点、4 个 approval 确认闸门：
+页面流程按六阶段展开，包含 13 个节点、4 个 approval 确认闸门：
 
 | 阶段 | 节点 | 类型 |
 | --- | --- | --- |
 | Phase 1 | `p1-discovery` → `p1-approval` | `agent` → `approval` |
-| Phase 2 | `p2-design` → `p2-approval` | `agent` → `approval` |
+| Phase 2 | `p2-summary` → `p2-approval` → `p2-document` | `agent` → `approval` → `agent` |
 | Phase 3 | `p3-split` | `agent` |
 | Phase 4 | `p4-implement` → `p4-merge-check` | `agent`（计划选择、任务登记与编码）→ `check` |
-| Phase 5 | `p5-verify` + `p5-review` → `p5-approval` | `agent` → `approval` |
+| Phase 5 | `p5-verify` + `p5-review` → `p5-approval` | `subagent`（`parallelGroup: p5-checks`）→ `approval` |
 | Phase 6 | `p6-feature-sync` → `p6-delivery` | `doc` → `approval` |
 
 原工作流的 HARD-GATE 在 YAML 中的落点：
@@ -702,7 +702,7 @@ nodes:
 | 关键阶段产出需人工确认 | Phase1、Phase2、Phase5 与交付阶段使用 `approval` 节点；Phase3 计划由 Phase4 在登记任务前确认 |
 | 验收确认被拒绝 | `p5-approval.onReject: p4-implement`；检查或审查失败的返工另见 §7.2 |
 | 依赖任务须前置 `reviewed` | §7.2 全局约束，节点无需重复声明 |
-| 小改动允许合并需求与技术方案确认 | `classify.lightweight.mergeApprovals` 配置 Phase1、Phase2 确认节点 |
+| 小改动允许合并需求与技术要点确认 | `classify.lightweight.mergeApprovals` 配置 Phase1、Phase2 确认节点 |
 | 统一 `tasks.json` 账本 | `config.yaml` 的 `output.design.ledger` |
 
 项目可直接选用该内置流程，也可在 `.spec/flows/` 下同名覆盖。换技术栈时保持 `type` 与阶段结构，只调整 `commands`、`prerequisites` 和 `sources`；例如 VS Code 插件项目把 `p4-merge-check` 的命令换成 `npm run build` 加启动冒烟，并删除浏览器验收相关技能声明。

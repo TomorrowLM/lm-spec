@@ -7,7 +7,7 @@ import { parse } from 'yaml';
 import { previewInit, applyInit } from '../dist/project/init/index.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
-test('明确选择的资源决定新建流程副本；已有流程不被覆盖且保留实际资源', async () => {
+test('明确选择的资源写入团队默认；流程源声明保持解耦', async () => {
   const previous = { LM_SPEC_SHARED_SKILLS: process.env.LM_SPEC_SHARED_SKILLS, LM_SPEC_MCP_CONFIG: process.env.LM_SPEC_MCP_CONFIG, LM_SPEC_AGENTS: process.env.LM_SPEC_AGENTS };
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-selected-'));
   try {
@@ -34,18 +34,18 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
     };
     const preview = await previewInit(project, selection);
     assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].skills, ['brainstorming']);
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].mcp.map(item => item.server), ['yunxiao']);
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].resourceInstructions.map(item => item.resource), ['brainstorming', 'yunxiao']);
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'].skills, []);
-    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-design'].mcp, []);
-    assert.ok(preview.removed.some(item => item.name === 'api-contract' && /未选择/.test(item.reason)));
-    assert.ok(preview.removed.some(item => item.name === 'lm-swagger' && /未选择/.test(item.reason)));
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].mcp.map(item => item.server), ['yunxiao', 'figma'], '团队声明保留在流程资源集');
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p1-discovery'].resourceInstructions.map(item => item.resource), ['brainstorming', 'yunxiao', 'figma']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-document'].skills, ['api-contract', 'writing-doc', 'gitnexus']);
+    assert.deepEqual(preview.flowResources['front-end'].nodes['p2-document'].mcp.map(item => item.server), ['lm-swagger']);
+    assert.deepEqual(preview.removed, []);
     assert.ok(!preview.actions.some(item => item.includes('api-contract')), '未选择的资源不应提示补装');
     await applyInit(project, preview);
     const flow = parse(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
-    const design = flow.nodes.find(node => node.id === 'p2-design');
-    assert.deepEqual(design.prerequisites?.skills ?? [], []);
-    assert.deepEqual(design.prerequisites?.mcp ?? [], []);
+    const design = flow.nodes.find(node => node.id === 'p2-document');
+    assert.ok(design.prerequisites.skills.includes('api-contract'), '源流程保留团队资源声明');
+    const effectiveFlow = parse(await readFile(path.join(project, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8'));
+    assert.ok(effectiveFlow.nodes.some(node => node.id === 'p2-document'), '初始化生成可执行流程缓存');
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
     assert.deepEqual(teamConfig.resources.skills, ['brainstorming']);
     assert.deepEqual(teamConfig.resources.mcps, ['yunxiao']);
@@ -56,17 +56,17 @@ test('明确选择的资源决定新建流程副本；已有流程不被覆盖�
       ...selection,
       selectedResources: { skills: ['brainstorming'], mcps: ['lm-swagger'] },
     });
-    assert.deepEqual(swaggerPreview.flowResources['front-end'].nodes['p2-design'].mcp.map(item => item.server), ['lm-swagger']);
+    assert.deepEqual(swaggerPreview.flowResources['front-end'].nodes['p2-document'].mcp.map(item => item.server), ['lm-swagger']);
     assert.ok(!swaggerPreview.removed.some(item => item.name === 'lm-swagger'));
     await applyInit(swaggerProject, swaggerPreview);
-    const swaggerFlow = parse(await readFile(path.join(swaggerProject, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
-    assert.equal(swaggerFlow.nodes.find(node => node.id === 'p2-design').prerequisites.mcp[0].server, 'lm-swagger');
+    const swaggerFlow = parse(await readFile(path.join(swaggerProject, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8'));
+    assert.equal(swaggerFlow.nodes.find(node => node.id === 'p2-document').prerequisites.mcp[0].server, 'lm-swagger');
 
     const original = 'name: custom\nvariables: { skill: api-contract, server: swagger }\nnodes:\n  - id: a\n    type: agent\n    prerequisites:\n      skills: ["{flow.skill}"]\n      mcp: ["{flow.server}"]\n';
     const existingFlow = path.join(existing, '.spec', 'flows', 'custom.yaml');
     await writeFile(existingFlow, original);
     const conflict = await previewInit(existing, { flows: ['custom'], defaultFlow: 'custom', featuresMode: 'module', agentsMd: 'skip', templates: 'skip', selectedResources: { skills: [], mcps: [] } });
-    assert.ok(conflict.warnings.some(warning => /未应用/.test(warning)));
+    assert.deepEqual(conflict.removed, [], '已有流程资源声明不受本机选择影响');
     assert.deepEqual(conflict.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
     await applyInit(existing, conflict);
     assert.equal(await readFile(existingFlow, 'utf8'), original);

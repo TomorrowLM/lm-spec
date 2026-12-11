@@ -132,7 +132,12 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
       if (view.type === 'check') view.hint = '按节点声明的 commands 在项目内执行检查，并把结果写入 evidence 文件';
       else if (view.type === 'doc') view.hint = '整理功能说明变更，经 lm-spec feature preview / apply 确认后落库';
       else if (definition.taskExecution === true && view.tasks.length === 0) view.hint = '等待任务拆分节点登记归属此节点的编码 task';
-      else if (['agent', 'check'].includes(view.type) && !isTaskExecutor(definition)) view.hint = `执行阶段并写入 outputs，完成后运行 lm-spec node complete ${view.id}`;
+      else if (['agent', 'subagent', 'check'].includes(view.type) && !isTaskExecutor(definition)) {
+        const parallelPeers = definition.parallelGroup
+          ? [...definitions.values()].filter(item => item.parallelGroup === definition.parallelGroup && item.id !== view.id).map(item => item.name ?? item.id)
+          : [];
+        view.hint = `${view.type === 'subagent' ? '子代理阶段' : '执行阶段'}并写入 outputs，完成后运行 lm-spec node complete ${view.id}${parallelPeers.length ? `；并行组 ${definition.parallelGroup}（同时执行：${parallelPeers.join('、')}）` : ''}`;
+      }
       else if (group.length && window.has(view.id) && view.dependsOn.some(isGroupApproval)) view.hint = '轻量路径：可与合并确认点一起评审';
     }
   }
@@ -183,23 +188,27 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
   const nextActions: string[] = [];
   // 合并组一次性给出一个确认动作，避免用户被同一批内容反复追问。
   const pendingGroup = group.filter(id => views.get(id)?.status === 'waiting');
-  const handled = new Set(pendingGroup);
-  if (pendingGroup.length > 1) nextActions.push(`lm-spec task confirm ${pendingGroup.join(',')} --note "一次性评审需求、方案与计划"`);
+  const handled = new Set(pendingGroup.length > 1 ? pendingGroup : []);
+  if (pendingGroup.length > 1) {
+    for (const id of pendingGroup) nextActions.push(`先运行 lm-spec node prompt ${id} --design ${ledger.designId}，将输出原文发到聊天窗`);
+    nextActions.push(`lm-spec task confirm ${pendingGroup.join(',')} --note "一次性评审需求、方案与计划"`);
+  }
   for (const node of waiting) {
     if (handled.has(node.id)) continue;
-    nextActions.push(`lm-spec task confirm ${node.id} --note "结论"`);
+    nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再运行 lm-spec task confirm ${node.id} --note "结论"`);
   }
   for (const node of blocked) nextActions.push(`先处理 ${node.name} 的阻塞原因，再 lm-spec task list --status blocked`);
-  for (const node of active.filter(item => item.status === 'ready' && item.type === 'agent')) {
+  for (const node of active.filter(item => item.status === 'ready' && ['agent', 'subagent'].includes(item.type))) {
     const definition = definitions.get(node.id) ?? {};
-    if (definition.taskSplit === true) nextActions.push(`lm-spec task add ${node.id} --title "..."${typeof definition.taskTarget === 'string' ? `（任务归属 ${definition.taskTarget}）` : ''}`);
+    if (definition.taskSplit === true) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再按计划运行 lm-spec task add ${node.id} --title "..."${typeof definition.taskTarget === 'string' ? `（任务归属 ${definition.taskTarget}）` : ''}`);
     else if (definition.taskExecution === true && !node.tasks.length) nextActions.push(`等待任务拆分节点登记 ${node.id} 的编码 task`);
     else if (definition.taskExecution === true) {
       for (const task of node.tasks.filter(item => item.status === 'pending')) nextActions.push(`lm-spec task dispatch ${task.id}`);
     }
-    else nextActions.push(`执行阶段 ${node.id} 并写入 outputs，然后运行 lm-spec node complete ${node.id}`);
+    else nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再执行阶段 ${node.id}，写入 outputs 后运行 lm-spec node complete ${node.id}`);
   }
-  for (const node of active.filter(item => item.status === 'ready' && item.type === 'check' && !isTaskExecutor(definitions.get(item.id) ?? {}))) nextActions.push(`执行检查并写入 outputs，然后运行 lm-spec node complete ${node.id}`);
+  for (const node of active.filter(item => item.status === 'ready' && item.type === 'check' && !isTaskExecutor(definitions.get(item.id) ?? {}))) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再执行检查并写入 outputs，然后运行 lm-spec node complete ${node.id}`);
+  for (const node of active.filter(item => item.status === 'ready' && item.type === 'doc')) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再按节点来源执行功能说明 preview / apply`);
   for (const task of ledger.tasks.filter(item => item.status === 'rework_requested')) nextActions.push(`lm-spec task rework ${task.id} --result <新结果文件>`);
   for (const task of ledger.tasks.filter(item => item.status === 'completed')) nextActions.push(`lm-spec task review ${task.id} --pass --note "..."`);
   return { nodes: ordered, flowStatus, nextActions, mergedGroup: pendingGroup };

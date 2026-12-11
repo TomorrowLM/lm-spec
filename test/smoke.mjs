@@ -86,8 +86,14 @@ run('task', 'start', 'orders-page', '--title', '订单列表页', '--flow', 'fro
 const pageChange = (await readdir(path.join(root, 'docs', 'design'))).find(name => name.includes('orders-page'));
 run('task', 'status', '--change', pageChange);
 run('task', 'next', '--change', pageChange);
-run('task', 'add', 'p2-design', '--title', '页面方案', '--change', pageChange);
-run('task', 'dispatch', 'task-0001', '--manual', '--change', pageChange);
+run('node', 'complete', 'p1-discovery', '--change', pageChange);
+run('task', 'confirm', 'p1-approval', '--note', '需求范围确认', '--change', pageChange);
+run('node', 'complete', 'p2-summary', '--change', pageChange);
+run('task', 'confirm', 'p2-approval', '--note', '技术要点确认', '--change', pageChange);
+await mkdir(path.join(root, 'docs', 'design', pageChange), { recursive: true });
+await writeFile(path.join(root, 'docs', 'design', pageChange, 'index.md'), '# 订单列表页技术文档\n');
+run('node', 'complete', 'p2-document', '--change', pageChange);
+run('task', 'add', 'p3-split', '--title', '页面实现拆分', '--mode', 'inline', '--change', pageChange);
 run('task', 'list', '--change', pageChange);
 
 // 收尾：停止运行进程并移除临时工作区，避免留下常驻进程。

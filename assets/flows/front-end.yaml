@@ -1,6 +1,6 @@
 # lm-spec 内置流程：页面与完整功能模块开发
 # 结构参考 D:/LM/lm-skills/.archived/page-development-workflow 的六阶段门控。
-# type 决定由谁执行；门控由 dependsOn 的先后关系实现，编码节点在拆分方案之后完成计划确认并触发实现。
+# type 决定由谁执行；dependsOn 控制先后，parallelGroup 明确标出并行节点组。
 version: 1
 name: front-end
 title: 页面与完整功能模块开发
@@ -57,13 +57,48 @@ nodes:
     name: Phase1 确认
     type: approval
     dependsOn: [p1-discovery]
+    inputs:
+      - { node: p1-discovery, artifact: conversation }
     prompt: 需求共识、范围边界与待决策点是否确认？
 
   # ── Phase 2 技术方案 ───────────────────────────────────────
-  - id: p2-design
-    name: 技术方案编写
+  - id: p2-summary
+    name: 技术方案要点
     type: agent
     dependsOn: [p1-approval]
+    inputs:
+      - { node: p1-discovery, artifact: conversation }
+      - { node: p1-approval, artifact: decision }
+    prerequisites:
+      skills: [api-contract, gitnexus]
+      mcp:
+        - { server: lm-swagger, tools: [get_swagger_mcp], required: false }
+    resourceInstructions:
+      - { resource: api-contract, instructions: 核对影响方案的接口契约并汇总关键字段。 }
+      - { resource: gitnexus, instructions: 评估现有代码影响范围并归纳技术重点。 }
+      - { resource: lm-swagger, instructions: 可用时查询接口并记录来源和结果。 }
+    instructions: |
+      基于已确认需求与现状，简要描述重点前端技术实现，覆盖路由、组件拆分、hooks/utils、类型常量、
+      接口字段映射与状态展示映射；说明关键取舍、风险和待确认项。结果仅在对话中供用户评审，
+      不生成文档、不创建 task。用户确认后执行 lm-spec node complete p2-summary。
+
+  - id: p2-approval
+    name: Phase2 技术要点确认
+    type: approval
+    dependsOn: [p2-summary]
+    inputs:
+      - { node: p2-summary, artifact: conversation }
+    prompt: 技术实现要点、取舍与风险是否确认？
+
+  - id: p2-document
+    name: 完整技术文档
+    type: agent
+    dependsOn: [p2-approval]
+    inputs:
+      - { node: p1-discovery, artifact: conversation }
+      - { node: p1-approval, artifact: decision }
+      - { node: p2-summary, artifact: conversation }
+      - { node: p2-approval, artifact: decision }
     sources:
       - { kind: api, required: true, record: [tool, source, result, fallbackReason] }
       - { kind: design, required: false, record: [nodeRef, referenceImage] }
@@ -77,33 +112,30 @@ nodes:
       - { resource: gitnexus, instructions: 使用 gitnexus 技能评估已有代码的影响范围。 }
       - { resource: lm-swagger, instructions: 使用 lm-swagger 获取接口信息并记录查询结果。 }
     instructions: |
-      使用 lm-spec template front-end/feature-design 获取文档骨架（项目覆盖从 config.templates.dir 读取，默认 .spec/templates），
-      再合并 Phase1 已确认的需求共识，简要描述重点前端技术实现，重点覆盖路由、组件拆分、hooks/utils、类型常量、
-      接口字段映射与状态展示映射；按需删去不适用章节，避免扩写成实现细节大全。
+      使用 lm-spec template front-end/feature-design 获取完整前端技术文档骨架（项目覆盖从 config.templates.dir 读取，默认 .spec/templates），
+      结合 Phase1 已确认的需求共识与 Phase2 已确认的技术要点，完整填写技术文档；说明路由、组件拆分、hooks/utils、
+      类型常量、接口字段映射、状态展示映射、业务规则、关键交互与验收边界，按需删去不适用章节。
       逐接口记录实际来源工具、source、查询结果；使用回退来源时记录原因与资源标识，
       不得把其他来源的结果标记为已通过原来源验证。
       改动现有模块前做影响面评估。方案涉及的页面需在 {flow.pageRegistry} 注册：
       key 为页面标识（如 login、town-home），条目按合并配置 output.features.registry.entry 的结构填写
       （title/path/description/design；子页面放 children，同结构递归；design 关联本次需求目录）。
-      将简要技术方案写入 {entryFile}；不保留模板占位符；检查内容无内部矛盾和明显歧义。
-      本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete p2-design。
+      将完整技术文档写入 {entryFile}；不保留模板占位符；检查内容无内部矛盾和明显歧义。
+      本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete p2-document。
     outputs:
       - { template: front-end/feature-design, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
-
-  - id: p2-approval
-    name: Phase2 确认
-    type: approval
-    dependsOn: [p2-design]
-    prompt: 技术方案是否可以进入计划阶段？
 
   # ── Phase 3 拆分方案与实现计划 ──────────────────────────────
   - id: p3-split
     name: 拆分方案与实现计划
     type: agent
-    dependsOn: [p2-approval]
+    dependsOn: [p2-document]
     taskSplit: true
     taskTarget: p4-implement
     executionModeRequired: true
+    inputs:
+      - { node: p2-document, artifact: outputs }
+      - { node: p2-approval, artifact: decision }
     instructions: |
       基于已确认需求与 p2 技术方案，提出 3-5 个实现拆分方案，必须包含「不拆分」。
       说明每个方案的任务边界、目标文件、任务依赖、可并行批次、禁止并行项、合流检查点、验收条件与风险。
@@ -147,6 +179,8 @@ nodes:
     name: Phase4 合流门禁
     type: check
     dependsOn: [p4-implement]
+    inputs:
+      - { node: p4-implement, artifact: results }
     commands:
       - "{flow.typecheck}"
       - "{flow.lint}"
@@ -160,8 +194,13 @@ nodes:
   # ── Phase 5 验收与审查 ─────────────────────────────────────
   - id: p5-verify
     name: 自动化与浏览器验收
-    type: agent
+    type: subagent
     dependsOn: [p4-merge-check]
+    parallelGroup: p5-checks
+    inputs:
+      - { node: p2-document, artifact: outputs }
+      - { node: p4-implement, artifact: results }
+      - { node: p4-merge-check, artifact: outputs }
     prerequisites:
       skills: [verification-before-completion, browser-verification, visual-workflow]
     instructions: |
@@ -169,21 +208,28 @@ nodes:
       禁止自行启动 dev server；服务已启动时复用现有服务与页面，不占新端口。
       每项记录通过 / 失败 / 未验证 / 阻塞；工具能力缺失导致无法验证的写未验证，不推断为通过。
       验收失败时记录证据并发起返工；修复后重新执行受影响的验证。
-      本验收阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete p5-verify。
+      本节点作为原生子代理执行。主 Agent 与 p5-review 同时启动本节点，不等待另一节点；
+      使用本节点声明的技能与验收输入，产出独立 evidence 文件后执行 lm-spec node complete p5-verify。
     outputs:
       - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: p5-review
     name: 代码审查
-    type: agent
+    type: subagent
     dependsOn: [p4-merge-check]
+    parallelGroup: p5-checks
+    inputs:
+      - { node: p2-document, artifact: outputs }
+      - { node: p4-implement, artifact: results }
+      - { node: p4-merge-check, artifact: outputs }
     prerequisites:
       skills: [requesting-code-review]
     instructions: |
       Critical / Important 必须修复并重新执行受影响验收与 Delta Review。
       Minor 记录处理状态，不把未处理的写成无问题。
       审查不通过时记录问题和证据并发起返工；修复后重新审查受影响部分。
-      本审查阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete p5-review。
+      本节点作为原生子代理执行。主 Agent 与 p5-verify 同时启动本节点，不等待另一节点；
+      使用本节点声明的审查技能独立完成审查，产出独立 evidence 文件后执行 lm-spec node complete p5-review。
     outputs:
       - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
@@ -191,6 +237,9 @@ nodes:
     name: Phase5 确认验收结论
     type: approval
     dependsOn: [p5-verify, p5-review]
+    inputs:
+      - { node: p5-verify, artifact: outputs }
+      - { node: p5-review, artifact: outputs }
     onReject: p4-implement
     prompt: 验收证据与审查结论是否接受？失败项是否返工？
 
@@ -200,6 +249,12 @@ nodes:
     type: doc
     dependsOn: [p5-approval]
     source: ["{entryFile}", "{tasksDir}/", "{designDir}/evidence/"]
+    inputs:
+      - { node: p2-document, artifact: outputs }
+      - { node: p3-split, artifact: outputs }
+      - { node: p4-implement, artifact: results }
+      - { node: p5-verify, artifact: outputs }
+      - { node: p5-review, artifact: outputs }
     confirmRequired: true
     outputs:
       - { template: front-end/feature, file: "{output.root}/{output.features.dir}/{output.features.document}" }
@@ -209,4 +264,6 @@ nodes:
     name: 收尾交付
     type: approval
     dependsOn: [p6-feature-sync]
+    inputs:
+      - { node: p6-feature-sync, artifact: outputs }
     prompt: 是否提交？推送、PR、合并、发布需再次确认。

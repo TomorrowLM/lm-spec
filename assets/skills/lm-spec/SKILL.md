@@ -30,10 +30,16 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 ## 使用步骤
 
+### 在聊天窗展示节点输入
+
+每次进入一个 ready 节点或 waiting 确认节点前，先运行 `lm-spec node prompt <node> --design <需求标识>`。将命令返回的 Markdown 输入卡原文作为一条可见消息发到当前聊天窗，再执行节点或向用户确认；不要改写、省略或只留在终端工具结果里。它包含节点专属指令、上游文件或聊天结论与确认记录、资源声明和输出路径，不包含宿主隐藏的系统提示或 MCP 工具内部定义。
+
+同一 `parallelGroup` 的节点分别生成并展示输入卡；先把组内所有输入卡发到聊天窗，再并行启动各节点。传给子代理的 prompt 使用对应节点输入卡原文。
+
 0. **确认 CLI 并检查 npm 更新**：先运行 `npm ls --global lm-spec --depth=0`，确认 CLI 已安装并识别安装方式；再运行 `npm view lm-spec version --registry=https://registry.npmjs.org` 获取 npm 公共仓库的最新版本。若 `npm ls` 显示 `->` 和本地路径，表示 CLI 链接到源码：保留源码运行方式，不要建议切换或覆盖为 npm 包。若是 npm 全局安装，比较已安装版本与最新版本；发现更新时告知当前版本、最新版本和命令 `npm install --global lm-spec@latest --registry=https://registry.npmjs.org`，不要自行安装。用户选择更新时，等用户完成后再继续；用户选择暂不更新时，可继续并说明仍使用旧版本。若查询 npm 失败，说明无法确认最新版本，不猜版本、不阻塞流程。CLI 未安装时，提示安装（需 Node ≥ 24.9）：`npm install --global lm-spec`；安装后在项目根执行 `lm-spec setup`——按配置同步技能与 MCP、自动更新公共 `lm-spec` 技能，并重建缓存后继续下面的步骤。
 1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec update user` 重建，不要手工编辑 `.spec/.cache`。
 2. 根据当前缓存的 `flows.enabled` 与 `flows.default` 选择流程；`full` 和 `lightweight` 是需求级别，不是流程名。用 `lm-spec task start <slug> --title "..."` 创建 design；指定流程时只选已启用的名称，有明确需要时用 `--level full|lightweight` 指定级别。已有 design 用 `lm-spec task status` 和 `lm-spec task next` 查看状态；有多个 design 时使用 `--design <标识>`。
-3. 按当前节点要求完成调研、方案、验证、审查等流程阶段。只有显式声明 `taskSplit: true` 的 agent 节点可调用 `lm-spec task add <node> --title "..."`；若该节点配置 `taskTarget`，新 task 归属指定的 `taskExecution: true` 编码节点。不能因为节点 `type: agent` 或 `check` 就创建 task。普通 agent/check 节点直接执行阶段工作，写入声明的 `outputs` 后运行 `lm-spec node complete <node>`；没有 outputs 的节点也可直接登记完成。读取生效技能、MCP 与上游产物；缺少必需资源时如实报告，不编造资料。检查节点命令须匹配项目技术栈。确认节点只有进入 waiting 后才能通过 `lm-spec task confirm` 推进；轻量路径按流程配置合并确认。拒绝后 CLI 只提示回退意图，不自动重置节点；暂停并向主 Agent 或用户说明。
+3. 按当前节点要求完成调研、方案、验证、审查等流程阶段；遵守上方聊天窗输入卡规则。只有显式声明 `taskSplit: true` 的 agent 节点可调用 `lm-spec task add <node> --title "..."`；若该节点配置 `taskTarget`，新 task 归属指定的 `taskExecution: true` 编码节点。不能因为节点 `type: agent` 或 `check` 就创建 task。普通 agent/check 节点直接执行阶段工作，写入声明的 `outputs` 后运行 `lm-spec node complete <node>`；没有 outputs 的节点也可直接登记完成。读取生效技能、MCP 与上游产物；缺少必需资源时如实报告，不编造资料。检查节点命令须匹配项目技术栈。确认节点只有进入 waiting 后才能通过 `lm-spec task confirm` 推进；轻量路径按流程配置合并确认。拒绝后 CLI 只提示回退意图，不自动重置节点；暂停并向主 Agent 或用户说明。
 4. 在拆分方案经确认后，由流程指定的 taskSplit 节点按方案登记实现 task，记录目标、文件范围、验收和依赖；`taskTarget` 指向实际执行 task 的节点。若节点声明 `executionModeRequired: true`，必须先取得人工选择，并用 `lm-spec task add --mode inline|subagent` 显式传入；CLI 校验后写入 `tasks.json` 的 `execution.mode`，派发时按该值执行。多窗口统一按 `subagent`。前置 task 须审查通过。并行任务须允许并行并通过 `--write-scope` 声明不重叠的项目内文件或目录；共享接口、数据库等非文件冲突另行判断。`writeScope` 是声明而非权限隔离，不能仅凭它认定真实运行安全。
 5. 使用 `lm-spec task dispatch <taskId> --manual` 内联执行，或按当前宿主能力选择适配器派发子 Agent。保存本次派发输出的 `runId`；完成后写入非空结果及节点声明的产出，执行 `lm-spec task submit <taskId> --run-id RUN_ID --status succeeded --summary "实际结果"`。将 RUN_ID 替换为本次实际返回的值，不从账本最新记录推测代替；blocked 或 failed 需提供 `--reason`。多个 design 时加 `--design <标识>`。
 6. 主 Agent 检查结果后用 `lm-spec task review <taskId> --pass --note "..."` 审查通过；只有 reviewed 才可解锁依赖。若审查不通过，`lm-spec task review <taskId> --rework --note "..."` 生成返工要求；按 `currentRework` 定位该任务的返工文件，使用 `lm-spec task rework <taskId>` 继续原会话。只有 CLI 明确返回已核验并续接原会话后才能继续；适配器仅显示 started/running 不算确认。保存返工返回的新 runId 并用于重新提交。不能确认恢复原会话时暂停并提示，不自动新建会话。运行仍处于 starting 或启动结果不明时先核对宿主，不重复派发。

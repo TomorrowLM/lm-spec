@@ -69,6 +69,8 @@ test('同步流程保留团队节点资源专属指令，重新初始化保留�
     assert.equal(sync.flowResources.custom.nodes.work.skills[0].instructions, '技能指引');
     assert.equal(sync.flowResources.custom.nodes.work.mcp[0].instructions, '接口指引');
     const init = await previewInit(root, { flows: ['custom'], defaultFlow: 'custom', featuresMode: 'module', agentsMd: 'skip', templates: 'skip' });
-    assert.equal(init.files.find(item => item.path === '.spec/user.yaml').action, 'skip-existing');
+    const userFile = init.files.find(item => item.path === '.spec/user.yaml');
+    assert.equal(userFile.action, 'overwrite');
+    assert.match(userFile.content, /skills: \[ personal \]/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

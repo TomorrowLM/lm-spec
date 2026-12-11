@@ -37,7 +37,7 @@ test('交互初始化先选模板和资源，取消不写入，确认后只保�
     assert.equal(config.output.root, 'docs-custom');
     // 公共 lm-spec 技能不依赖 AGENTS.md 选项，默认初始化都会安装。
     assert.match(await readFile(path.join(root, 'skills', 'lm-spec', 'SKILL.md'), 'utf8'), /name: lm-spec/);
-    const flow = await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8');
+    const flow = await readFile(path.join(project, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8');
     assert.doesNotMatch(flow, /gitnexus|server:\s*(figma|lm-swagger|yunxiao)/);
     assert.ok(await stat(path.join(project, 'AGENTS.md')));
   } finally {

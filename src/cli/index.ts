@@ -34,7 +34,7 @@ import { applyClean, previewClean, type CleanPreview } from '../project/clean/in
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from './shared.js';
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
 import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
-import { commandNodeComplete } from './commands/node.js';
+import { commandNodeComplete, commandNodePrompt } from './commands/node.js';
 import { commandUserConfig, commandUpdate } from './commands/user.js';
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
   init: commandInit,
@@ -180,9 +180,10 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'lm-spec task list [--status <state>]',
     'lm-spec task show <taskId>',
     '',
-    'taskSplit 节点可按 taskTarget 将编码 task 登记到 taskExecution 节点；普通 agent/check 阶段用 node complete 登记 outputs。',
+    'taskSplit 节点可按 taskTarget 将编码 task 登记到 taskExecution 节点；普通 agent/subagent/check 阶段用 node complete 登记 outputs；相同 parallelGroup 且依赖相同的 subagent 节点可并行执行。',
   ],
   node: [
+    'lm-spec node prompt <node> [--design <slug>]   输出就绪节点输入卡，执行前原文展示到聊天窗',
     'lm-spec node complete <node> [--design <slug>]   校验已声明的 outputs 并登记阶段完成',
   ],
   feature: [
@@ -238,8 +239,9 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (name === 'node') {
     const sub = parsed.positional.shift();
-    if (sub !== 'complete') throw new Error('node 需要 complete');
-    await commandNodeComplete(root, parsed);
+    if (sub === 'prompt') await commandNodePrompt(root, parsed);
+    else if (sub === 'complete') await commandNodeComplete(root, parsed);
+    else throw new Error('node 需要 prompt|complete');
     return;
   }
   if (name === 'runtime') {

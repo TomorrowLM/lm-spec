@@ -101,7 +101,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
   } else if (operation.type === 'completeNode') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
-    if (!['agent', 'check'].includes(node.type)) throw new Error(`节点 ${operation.nodeId} 类型为 ${node.type}，不能通过 node complete 完成`);
+    if (!['agent', 'subagent', 'check'].includes(node.type)) throw new Error(`节点 ${operation.nodeId} 类型为 ${node.type}，不能通过 node complete 完成`);
     if (node.taskExecution === true || (node.taskSplit === true && node.taskTarget === undefined)) throw new Error(`节点 ${operation.nodeId} 是编码 task 节点；完成状态由所属 task 的 review 推导`);
     if (node.status !== 'ready') throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}，只有 ready 阶段可以 complete`);
     if (ledger.tasks.some(task => task.nodeId === operation.nodeId)) throw new Error(`节点 ${operation.nodeId} 已有关联 task，不能通过 node complete 绕过 task 审查`);
@@ -160,7 +160,9 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         const inWindow = merged.length > 0 && (ledger.mergeWindow ?? []).includes(task.nodeId);
         // 合并窗口内的节点把组内确认点延后到同一次评审；窗口外仍需 confirmed，HARD-GATE 不放宽。
         const gating = (node?.dependsOn ?? []).filter(id => !(inWindow && merged.includes(id)));
-        if (gating.some(id => !['reviewed', 'confirmed'].includes(ledger.nodes.find(item => item.id === id)?.status ?? 'pending'))) throw new Error('所属节点的前置依赖尚未 reviewed 或 confirmed');
+        // 普通阶段通过 node complete 登记为 completed；它们没有 task review，
+        // 因此前置阶段完成即可解锁下游 task，task 节点仍要求 reviewed。
+        if (gating.some(id => !['completed', 'reviewed', 'confirmed'].includes(ledger.nodes.find(item => item.id === id)?.status ?? 'pending'))) throw new Error('所属节点的前置依赖尚未 completed、reviewed 或 confirmed');
         task.status = 'running';
         if (task.runtimes && task.attempt === undefined) task.runtimes.push({ id: operation.runId ?? `run-${randomUUID()}`, status: 'starting', startedAt: new Date().toISOString() });
         else task.dispatch = 'intent';

@@ -33,7 +33,8 @@ test('预览确认后安装公共技能并幂等注入项目指令，不覆盖�
     // 技能须把"取生效配置"指向 lm-spec config，而不是让 AI 自己读两个文件合并。
     assert.match(skill, /lm-spec view config/);
     assert.match(skill, /不要自己读两个文件手工合并|不要自己.*合并/);
-    assert.doesNotMatch(skill, /\{[a-zA-Z_]/, '渲染后不应残留占位符');
+    assert.match(skill, /\{output\.root\}/, '公共技能可以说明通用配置占位符');
+    assert.doesNotMatch(skill, /documentation|src\/pages|p1-discovery/, '不得残留具体项目配置快照');
     const second = await previewInit(project, selection);
     await applyInit(project, second);
     assert.equal(await readFile(agents, 'utf8'), content);

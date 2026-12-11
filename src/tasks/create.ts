@@ -20,7 +20,8 @@ export interface TaskCreationInput {
 export async function prepareTaskNode(root: string, context: DesignContext, nodeId: string): Promise<PreparedTaskNode> {
   const node = context.flow.nodes.find(item => item.id === nodeId);
   if (!node) throw new Error(`流程 ${context.flowName} 中不存在节点 ${nodeId}`);
-  if (node.type !== 'agent' || node.taskSplit !== true) throw new Error(`节点 ${nodeId} 未声明 taskSplit: true；只有任务拆分节点可以登记 task`);
+  if (node.type !== 'agent') throw new Error(`节点 ${nodeId} 类型为 ${node.type}，不能派发任务：approval 用 confirm，doc 用 feature preview / apply`);
+  if (node.taskSplit !== true) throw new Error(`节点 ${nodeId} 未声明 taskSplit: true；只有任务拆分节点可以登记 task`);
   const target = typeof node.taskTarget === 'string' ? context.flow.nodes.find(item => item.id === node.taskTarget) : node;
   if (!target || target.type !== 'agent' || (target.taskExecution !== true && target.taskSplit !== true)) throw new Error(`节点 ${nodeId} 的任务执行目标无效`);
   const relative = await ledgerPath(context);

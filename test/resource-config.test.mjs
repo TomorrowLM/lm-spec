@@ -210,7 +210,7 @@ test('init 向导把已保存 Agent、技能位置与 MCP 目标作为默认值'
   try {
     const saved = resourceConfig(root);
     assert.equal(saved.status, 0, saved.text);
-    const wizard = run(root, ['init', '--interactive'], ['', '', '', '', '', '', '', '', '', '', '', '', 'yes']);
+    const wizard = run(root, ['init', '--interactive'], ['', '', '', '', '', '', '', '', '', '', '', '', 'no', 'no', 'no', 'no', 'yes']);
     assert.equal(wizard.status, 0, wizard.text);
     assert.match(wizard.text, /codex\s*\[推荐\]/);
     assert.match(wizard.text, /1\. 安装到项目 .agents\/skills \(project\)/);

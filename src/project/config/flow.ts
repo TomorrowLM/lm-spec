@@ -53,7 +53,8 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   for (const candidate of flow.nodes) {
     const node = object(candidate, '流程节点'); validName(node.id, '节点 ID');
     if (nodes.has(node.id)) throw new Error(`流程 ${name} 存在重复节点: ${node.id}`);
-    if (!['agent', 'approval', 'check', 'doc'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
+    if (!['agent', 'subagent', 'approval', 'check', 'doc'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
+    if (node.parallelGroup !== undefined && (typeof node.parallelGroup !== 'string' || !node.parallelGroup.trim())) throw new Error(`节点 ${node.id} 的 parallelGroup 必须是非空字符串`);
     if (node.taskSplit !== undefined && typeof node.taskSplit !== 'boolean') throw new Error(`节点 ${node.id} 的 taskSplit 必须是布尔值`);
     if (node.executionModeRequired !== undefined && typeof node.executionModeRequired !== 'boolean') throw new Error(`节点 ${node.id} 的 executionModeRequired 必须是布尔值`);
     if (node.executionModeRequired === true && node.taskSplit !== true) throw new Error(`节点 ${node.id} 设置 executionModeRequired 时必须声明 taskSplit: true`);
@@ -64,6 +65,18 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
     if (node.taskExecution === true && node.taskSplit === true) throw new Error(`节点 ${node.id} 不能同时作为任务拆分节点和任务执行节点`);
     if (node.dependsOn !== undefined && (!Array.isArray(node.dependsOn) || node.dependsOn.some((id: any) => typeof id !== 'string'))) throw new Error(`节点 ${node.id} 依赖格式无效`);
     nodes.set(node.id, node);
+  }
+  const parallelGroups = new Map<string, PlainObject[]>();
+  for (const node of nodes.values()) {
+    if (node.parallelGroup === undefined) continue;
+    const members = parallelGroups.get(node.parallelGroup) ?? [];
+    members.push(node); parallelGroups.set(node.parallelGroup, members);
+  }
+  for (const [group, members] of parallelGroups) {
+    if (members.length < 2) throw new Error(`并行组 ${group} 至少需要两个节点`);
+    if (members.some(node => node.type !== 'subagent')) throw new Error(`并行组 ${group} 只能包含 subagent 节点`);
+    const deps = JSON.stringify(members[0].dependsOn ?? []);
+    if (members.some(node => JSON.stringify(node.dependsOn ?? []) !== deps)) throw new Error(`并行组 ${group} 的节点必须声明相同的 dependsOn，才能同时就绪`);
   }
   for (const node of nodes.values()) {
     if (node.taskTarget !== undefined) {

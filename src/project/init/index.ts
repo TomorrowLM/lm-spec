@@ -181,12 +181,11 @@ async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-e
     return { action: 'skip-existing', kept: {}, note: `.spec/user.yaml 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}` };
   }
   if (parsed.version === 2) {
-    // 旧版把初始化信息或节点索引放在个人层：移除过期字段，保留其他个人配置与资源写入偏好。
-    if (parsed.initialization !== undefined || parsed.flowResources !== undefined) {
+    // 旧版 initialization 已迁移；flowResources 仍是有效的个人节点覆盖配置，必须保留。
+    if (parsed.initialization !== undefined) {
       const kept = { ...parsed };
       delete kept.initialization;
-      delete kept.flowResources;
-      return { action: 'overwrite', kept, note: '.spec/user.yaml 中的旧 initialization / flowResources 已迁移；个人配置与资源写入偏好保留，本机可用资源清单由本次探测更新。' };
+      return { action: 'overwrite', kept, note: '.spec/user.yaml 中的旧 initialization 已迁移；个人配置与节点覆盖保留，本机可用资源清单由本次探测更新。' };
     }
     return { action: 'skip-existing', kept: parsed, note: null };
   }
