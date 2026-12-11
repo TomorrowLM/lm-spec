@@ -218,7 +218,7 @@ test('外部任务缺少可核验会话 ID 时，返工暂停且不生成新运�
   } finally { await rmAll(root); }
 });
 
-test('适配器不可用时任务转 blocked，不会停在 running', async () => {
+test('执行器缺失或无效时派发前拒绝，账本不生成运行记录', async () => {
   const root = await workspace();
   try {
     cli(root, 'task', 'start', 'demo', '--title', '示例');
@@ -226,8 +226,11 @@ test('适配器不可用时任务转 blocked，不会停在 running', async () =
     cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
     const dispatched = cli(root, 'task', 'dispatch', 'task-0001', '--agent', 'nope', '--change', id);
     assert.equal(dispatched.status, 1);
+    assert.match(dispatched.text, /不支持的 Agent.*copilot.*dsh/);
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
-    assert.equal(ledger.tasks[0].status, 'blocked');
+    assert.equal(ledger.tasks[0].status, 'pending');
+    assert.equal(ledger.tasks[0].dispatch, undefined);
+    assert.equal(ledger.tasks[0].runtimes, undefined);
   } finally { await rmAll(root); }
 });
 
