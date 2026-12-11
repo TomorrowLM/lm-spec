@@ -61,6 +61,29 @@ test('templates skip 不落盘模板，但内置版本仍然可用', async () =>
   } finally { await cleanupWorkspace(root); }
 });
 
+test('upgrade 只同步 config.flows.enabled 流程及其引用的模板', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-upgrade-enabled-'));
+  try {
+    const init = cli(root, ...initArgs, '--templates', 'skip');
+    assert.equal(init.status, 0, init.text);
+    const builtinTemplate = path.join(root, '.spec', 'templates', 'front-end', 'feature-design.md');
+    const missingTemplate = path.join(root, '.spec', 'templates', 'front-end', 'evidence.md');
+    const customTemplate = path.join(root, '.spec', 'templates', 'custom', 'review.md');
+    await mkdir(path.dirname(builtinTemplate), { recursive: true });
+    await writeFile(builtinTemplate, '# local edit\n');
+    await mkdir(path.dirname(customTemplate), { recursive: true });
+    await writeFile(customTemplate, '# team custom\n');
+    const upgraded = cli(root, 'upgrade');
+    assert.equal(upgraded.status, 0, upgraded.text);
+    assert.ok(await readFile(path.join(root, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
+    await assert.rejects(() => readFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'utf8'), { code: 'ENOENT' });
+    await assert.rejects(() => readFile(path.join(root, '.spec', 'templates', 'standard', 'requirements.md'), 'utf8'), { code: 'ENOENT' });
+    assert.match(await readFile(builtinTemplate, 'utf8'), /需求概述/);
+    await assert.rejects(() => readFile(missingTemplate, 'utf8'), { code: 'ENOENT' });
+    assert.equal(await readFile(customTemplate, 'utf8'), '# team custom\n');
+  } finally { await cleanupWorkspace(root); }
+});
+
 test('review --rework 生成的返工文档使用模板并填入迭代信息', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-tpl-rework-'));
   try {

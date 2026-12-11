@@ -103,11 +103,14 @@ flowResources:
 | 修改团队 `config.yaml` 中的节点资源 | `lm-spec update config` | 同步到项目流程模板并重建缓存 |
 | 修改 `.spec/flows/*.yaml` 中的节点资源 | `lm-spec update template` | 同步到团队 `config.yaml` 并重建缓存 |
 | 修改个人 `user.yaml` 或准备本机资源 | `lm-spec update user` | 按团队资源清单补齐本机资源，将实际可用项写入 `user.yaml` 并重建缓存 |
+| 将项目中的内置配置、流程和模板升级到当前 CLI 版本 | `lm-spec upgrade` | 覆盖 CLI 管理的默认流程和模板，补齐配置默认项，并重建缓存；`--preview` 可先查看改动 |
 | 编辑配置或流程后执行完整同步 | `lm-spec update` | 先以流程模板为来源同步团队节点资源，再按合并配置同步本机资源并重建缓存 |
 | 首次在本机接入已有项目 | `lm-spec setup` | 与完整 `update` 执行同一流程：先以流程模板为来源同步团队节点资源，再同步本机资源和缓存 |
 | 查看完整更新计划 | `lm-spec view update` | 预览更新，不写入配置或安装资源 |
 
 `update` 适合日常修改后的完整同步；如果直接修改的是团队 `config.yaml` 中的节点资源，应先运行 `lm-spec update config`，再按需运行 `lm-spec update`。修改个人 `user.yaml` 后可使用 `lm-spec update user`。
+
+`upgrade` 用于同步新版 CLI 随包提供的资源。它只替换项目中已存在、且属于启用流程的内置流程和模板；不会新增缺失文件，也不会删除其他流程或模板。配置只补齐缺少的默认项并保留现有值，升级后重建缓存。项目另建的自定义流程和模板会保留；要定制时请使用自己的名称，并在项目配置或流程中引用。
 
 双向同步只处理节点技能、MCP 和资源专属指令；节点的通用任务说明、依赖关系和产出路径由流程模板管理。`update template` 不会自动把新增依赖加入 `resources.skills/mcps`；需要使用的资源应同时出现在生效资源清单中。
 
@@ -214,6 +217,7 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec update config` | 将团队节点资源配置同步到流程模板 |
 | `lm-spec update template` | 将流程模板中的节点资源同步到团队配置 |
 | `lm-spec update user` | 按生效配置同步本机资源和缓存 |
+| `lm-spec upgrade [--preview]` | 同步当前 CLI 的内置配置默认项、默认流程和模板，并重建缓存 |
 | `lm-spec view config` | 查看合并后的生效配置 |
 | `lm-spec view update` | 预览完整更新 |
 | `lm-spec view catalog` | 查看技能和 MCP 来源清单 |

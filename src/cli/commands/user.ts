@@ -24,6 +24,7 @@ import { loadAgents, type AgentDefinition } from '../../resources/agents/index.j
 import { previewMcpConfig, expandMcpConfigTargets, applyMcpConfig, type McpAgent, type McpConfigPreview, type McpConfigApplyResult, type McpScope } from '../../mcp/config/index.js';
 import { previewResourceConfig, applyResourceConfig, previewUserResources, applyUserResources, type ResourceConfigPreview } from '../../project/config/user-resources.js';
 import { refreshCache, CONFIG_CACHE_PATH, FLOW_CACHE_DIR } from '../../project/config/cache.js';
+import { upgradeProject } from '../../project/upgrade.js';
 import { afterGitNexusInit, parseGitNexusChoice } from '../wizard/gitnexus.js';
 import { initWizard } from '../wizard/init.js';
 import { WizardCancel, runSteps, type WizardIO, type WizardStep } from '../wizard/engine.js';
@@ -210,5 +211,10 @@ export async function commandUpdate(root: string, parsed: ParsedArgs, scope: 'al
   }
   if (scope !== 'template' && scope !== 'config') await commandSetup(root, parsed);
   else if (!previewOnly) output({ message: '缓存已重建', ...await refreshCache(root) });
+}
+
+/** 将当前 CLI 随包的默认配置、流程和模板同步到项目并刷新缓存。 */
+export async function commandUpgrade(root: string, parsed: ParsedArgs): Promise<void> {
+  output(await upgradeProject(root, hasFlag(parsed.flags, 'preview')));
 }
 

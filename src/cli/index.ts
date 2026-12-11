@@ -35,8 +35,9 @@ import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition,
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
 import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
 import { commandNodeComplete, commandNodePrompt } from './commands/node.js';
-import { commandUserConfig, commandUpdate } from './commands/user.js';
+import { commandUserConfig, commandUpdate, commandUpgrade } from './commands/user.js';
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
+  upgrade: commandUpgrade,
   init: commandInit,
   config: async (root, parsed) => {
     const sub = parsed.positional.shift();
@@ -80,6 +81,7 @@ const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<voi
 };
 
 const COMMAND_USAGE: Record<string, string[]> = {
+  upgrade: ['lm-spec upgrade [--preview]', '替换已存在且属于启用流程的内置文件，不新增或删除流程与模板，并重建 .spec/.cache。'],
   update: ['lm-spec update [user|template|config]', 'template：流程同步到团队配置；config：团队配置同步到流程；user：同步本机资源。'],
   view: ['lm-spec view config|update|catalog|agents|credentials', '查看配置或预览完整更新。'],
   serve: ['lm-spec serve mcp [--servers a,b]'],
