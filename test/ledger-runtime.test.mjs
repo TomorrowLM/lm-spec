@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 let ledgerModule;
 let ledgerStore;
+let taskStatusModule;
 try {
   ledgerModule = await import('../src/controller/operations.ts');
   ledgerStore = await import('../src/storage/ledger/index.ts');
+  taskStatusModule = await import('../src/tasks/status.ts');
 } catch (error) {
   if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
   ledgerModule = {};
@@ -41,6 +43,96 @@ test('运行 ID 防止旧运行提交并保留未确认的启动记录', async (
     assert.equal(ledger.tasks[0].runtimes.at(-1).iteration, undefined);
     await assert.rejects(() => apply(ledger, { type: 'submit', taskId: 't', runId: 'run-first', verdict: { status: 'succeeded', summary: 'stale', reason: '' } }), /运行|run/i);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('任务进度只能更新当前运行，工具调用期间记录等待返回，完成后拒绝旧心跳', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lm-spec-task-progress-'));
+  try {
+    const apply = (ledger, operation) => ledgerModule.applyOperation(ledger, operation, root);
+    let ledger = ledgerModule.createLedger('design', 'standard', []);
+    ledger = await apply(ledger, { type: 'addTask', task: { id: 't', nodeId: 'implementation', title: 'Task', dependsOn: [], resultFile: 'results/t.md', execution: { mode: 'subagent', agent: 'copilot' } } });
+    ledger = await apply(ledger, { type: 'dispatchIntent', taskId: 't', runId: 'run-current' });
+    ledger = await apply(ledger, { type: 'markRunning', taskId: 't', runId: 'run-current', sessionRef: { kind: 'copilot-chat' } });
+    ledger = await apply(ledger, { type: 'progress', taskId: 't', runId: 'run-current', message: '开始实现', source: 'agent' });
+    assert.deepEqual(ledger.tasks[0].runtimes[0].activity, { state: 'running', message: '开始实现', source: 'agent', updatedAt: ledger.tasks[0].runtimes[0].activity.updatedAt });
+    assert.equal(taskStatusModule.taskStatusView(ledger.tasks[0]).status, 'running');
+    ledger = await apply(ledger, { type: 'progress', taskId: 't', runId: 'run-current', message: 'DSH 子代理已完成', source: 'host', hostStatus: 'completed', sessionId: 'child-1' });
+    assert.equal(taskStatusModule.taskStatusView(ledger.tasks[0]).status, 'completed', '宿主查询到的子代理终态应在 Agent 状态中体现');
+    assert.equal(ledger.tasks[0].status, 'running', '宿主观察不能代替 Agent 提交任务结论');
+    ledger = await apply(ledger, { type: 'progress', taskId: 't', runId: 'run-current', message: 'DSH 子代理仍在运行', source: 'host', hostStatus: 'running', sessionId: 'child-1' });
+    assert.equal(taskStatusModule.taskStatusView(ledger.tasks[0]).status, 'running');
+    ledger = await apply(ledger, { type: 'progress', taskId: 't', runId: 'run-current', message: '运行构建', source: 'agent', tool: 'npm run build' });
+    assert.equal(ledger.tasks[0].runtimes[0].activity.state, 'tool-running');
+    assert.equal(ledger.tasks[0].runtimes[0].activity.tool, 'npm run build');
+    ledger.tasks[0].runtimes[0].activity.updatedAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    assert.equal(taskStatusModule.taskStatusView(ledger.tasks[0]).status, 'running', '工具运行中的状态不受心跳超时影响');
+    ledger.tasks[0].runtimes[0].activity.state = 'running';
+    assert.equal(taskStatusModule.taskStatusView(ledger.tasks[0]).status, 'unknown', '普通进度过期后状态未知');
+    ledger.tasks[0].runtimes[0].activity.state = 'tool-running';
+    await assert.rejects(() => apply(ledger, { type: 'progress', taskId: 't', runId: 'stale-run', message: '旧会话', source: 'agent' }), /运行 ID/);
+    await mkdir(join(root, 'results'));
+    await writeFile(join(root, 'results/t.md'), 'result');
+    ledger = await apply(ledger, { type: 'submit', taskId: 't', runId: 'run-current', verdict: { status: 'succeeded', summary: 'done', reason: '' } });
+    assert.equal(taskStatusModule.taskStatusView(ledger.tasks[0]).status, 'completed');
+    await assert.rejects(() => apply(ledger, { type: 'progress', taskId: 't', runId: 'run-current', message: '迟到回报', source: 'agent' }), /running/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('task reset 只重置明确指定的非终态任务并保留运行历史', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lm-spec-task-reset-'));
+  try {
+    const apply = (ledger, operation) => ledgerModule.applyOperation(ledger, operation, root);
+    let ledger = ledgerModule.createLedger('design', 'standard', []);
+    for (const id of ['task-0001', 'task-0002', 'task-0003', 'task-0004']) {
+      ledger = await apply(ledger, { type: 'addTask', task: { id, nodeId: 'implementation', title: id, dependsOn: [], resultFile: `results/${id}.md`, execution: { mode: 'subagent', agent: 'copilot' } } });
+    }
+    Object.assign(ledger.tasks[0], { status: 'reviewed', runtimes: [{ id: 'run-1', status: 'succeeded', startedAt: '2026-01-01T00:00:00.000Z' }] });
+    Object.assign(ledger.tasks[1], { status: 'blocked', diagnostic: 'dispatch failed', runtimes: [{ id: 'run-2', status: 'blocked', startedAt: '2026-01-01T00:00:00.000Z' }] });
+    Object.assign(ledger.tasks[2], { status: 'running', runtimes: [{ id: 'run-3', status: 'running', startedAt: '2026-01-01T00:00:00.000Z', sessionRef: { kind: 'copilot' } }] });
+    const firstBefore = structuredClone(ledger.tasks[0]);
+    const historiesBefore = ledger.tasks.slice(1).map(task => structuredClone(task.runtimes));
+
+    ledger = await apply(ledger, { type: 'resetTasks', taskIds: ['task-0002', 'task-0003', 'task-0004'], note: '用户请求初始化任务状态' });
+
+    assert.deepEqual(ledger.tasks[0], firstBefore, '未指定的 task-0001 完全不变');
+    assert.deepEqual(ledger.tasks.slice(1).map(task => task.status), ['pending', 'pending', 'pending']);
+    assert.deepEqual(ledger.tasks.slice(1).map(task => task.runtimes), historiesBefore, '已有运行记录保持原样');
+    assert.deepEqual(ledger.tasks.slice(1).map(task => task.resetHistory?.at(-1)?.from), ['blocked', 'running', 'pending']);
+    assert.ok(ledger.tasks.slice(1).every(task => task.resetHistory?.at(-1)?.note === '用户请求初始化任务状态'));
+    await assert.rejects(() => apply(ledger, { type: 'resetTasks', taskIds: ['task-0001'], note: '不允许重置已审查任务' }), /pending、running 或 blocked/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('task execution config 支持跨仓库互不重叠的 subagent 并行范围', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lm-spec-task-execution-'));
+  const externalRoots = ['task-0002', 'task-0003', 'task-0004'].map(id => join(root, '..', `${id}-external`));
+  try {
+    for (const externalRoot of externalRoots) await mkdir(externalRoot, { recursive: true });
+    const apply = (ledger, operation) => ledgerModule.applyOperation(ledger, operation, root);
+    let ledger = ledgerModule.createLedger('design', 'standard', []);
+    for (const id of ['task-0001', 'task-0002', 'task-0003', 'task-0004']) {
+      ledger = await apply(ledger, { type: 'addTask', task: { id, nodeId: 'implementation', title: id, dependsOn: [], resultFile: `results/${id}.md`, execution: { mode: id === 'task-0001' ? 'inline' : 'subagent', agent: 'auto', parallel: false } } });
+    }
+    Object.assign(ledger.tasks[0], { status: 'reviewed', runtimes: [{ id: 'run-1', status: 'succeeded', startedAt: '2026-01-01T00:00:00.000Z' }] });
+    const firstBefore = structuredClone(ledger.tasks[0]);
+
+    ledger = await apply(ledger, { type: 'configureTasks', note: '用户要求子代理并行', tasks: externalRoots.map((scope, index) => ({ taskId: `task-000${index + 2}`, mode: 'subagent', parallel: true, writeScope: [scope] })) });
+
+    assert.deepEqual(ledger.tasks[0], firstBefore, 'task-0001 未变化');
+    for (let index = 1; index < 4; index++) {
+      assert.deepEqual(ledger.tasks[index].execution, { mode: 'subagent', agent: 'auto', parallel: true });
+      assert.deepEqual(ledger.tasks[index].writeScope, [await realpath(externalRoots[index - 1])]);
+      assert.equal(ledger.tasks[index].executionHistory.at(-1).previousExecution.parallel, false);
+    }
+    await mkdir(join(externalRoots[0], 'nested'));
+    await assert.rejects(() => apply(ledger, { type: 'configureTasks', note: '重复范围不得并行', tasks: [
+      { taskId: 'task-0002', mode: 'subagent', parallel: true, writeScope: [externalRoots[0]] },
+      { taskId: 'task-0003', mode: 'subagent', parallel: true, writeScope: [join(externalRoots[0], 'nested')] },
+    ] }), /修改范围冲突/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    for (const externalRoot of externalRoots) await rm(externalRoot, { recursive: true, force: true });
+  }
 });
 
 test('design 账本使用新字段并从运行记录恢复会话', async () => {

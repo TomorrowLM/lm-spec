@@ -94,10 +94,71 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
     if (task.maxAttempts !== undefined && (!Number.isInteger(task.maxAttempts) || task.maxAttempts < 1)) throw new Error('maxAttempts 必须是正整数');
     assertInside(workspaceRoot, task.resultFile);
     if (task.task) assertInside(workspaceRoot, task.task);
-    for (const scope of task.writeScope ?? []) { if (/[*?{}]/.test(scope)) throw new Error('修改范围只支持明确的文件或目录'); assertInside(workspaceRoot, scope); }
+    for (const scope of task.writeScope ?? []) {
+      if (/[*?{}]/.test(scope)) throw new Error('修改范围只支持明确的文件或目录');
+      if (isAbsolute(scope)) await realpath(scope); else assertInside(workspaceRoot, scope);
+    }
     if (task.execution && (!['inline', 'subagent'].includes(task.execution.mode) || !task.execution.agent)) throw new Error('任务执行方式无效');
     const inputTask = { ...task }; if (inputTask.execution) { delete inputTask.executor; delete inputTask.maxAttempts; }
     ledger.tasks.push({ ...inputTask, status: 'pending', ...(task.execution ? { attempt: undefined as unknown as number, reworks: [], runtimes: [] } : { attempt: 1, reworkCount: 0, iterations: [{ attempt: 1, resultFile: task.resultFile }] }) });
+  } else if (operation.type === 'resetTasks') {
+    assertString(operation.note, 'reset note');
+    if (!Array.isArray(operation.taskIds) || !operation.taskIds.length) throw new Error('至少指定一个 task ID');
+    if (new Set(operation.taskIds).size !== operation.taskIds.length) throw new Error('task ID 不能重复');
+    const targets = operation.taskIds.map(id => taskFor(ledger, id));
+    const invalid = targets.find(task => !['pending', 'running', 'blocked'].includes(task.status));
+    if (invalid) throw new Error(`任务 ${invalid.id} 当前为 ${invalid.status}；只允许重置 pending、running 或 blocked 任务`);
+    const resetAt = new Date().toISOString();
+    for (const task of targets) {
+      const previousRun = currentRun(task);
+      task.resetHistory ??= [];
+      task.resetHistory.push({ from: task.status as TaskStatus, to: 'pending', resetAt, note: operation.note.trim(), ...(previousRun?.id ? { previousRunId: previousRun.id } : {}), ...(task.diagnostic ? { previousDiagnostic: task.diagnostic } : {}) });
+      task.status = 'pending';
+      delete task.diagnostic;
+      delete task.dispatch;
+    }
+  } else if (operation.type === 'configureTasks') {
+    assertString(operation.note, 'execution config note');
+    if (!Array.isArray(operation.tasks) || operation.tasks.length < 2) throw new Error('并行配置至少需要指定两个任务');
+    const ids = operation.tasks.map(item => item.taskId);
+    if (new Set(ids).size !== ids.length) throw new Error('task ID 不能重复');
+    const targets = operation.tasks.map(item => taskFor(ledger, item.taskId));
+    if (targets.some(task => task.status !== 'pending')) throw new Error('只能配置 pending 任务的执行方式');
+    const scopes = new Map<string, string[]>();
+    for (const item of operation.tasks) {
+      if (!['inline', 'subagent'].includes(item.mode) || typeof item.parallel !== 'boolean') throw new Error(`任务 ${item.taskId} 执行配置无效`);
+      if (!item.writeScope?.length) throw new Error(`任务 ${item.taskId} 必须声明修改范围`);
+      const canonical: string[] = [];
+      for (const scope of item.writeScope) {
+        assertString(scope, 'writeScope');
+        if (/[*?{}]/.test(scope)) throw new Error('修改范围只支持明确的文件或目录');
+        const absolute = isAbsolute(scope) ? scope : assertInside(workspaceRoot, scope);
+        canonical.push(await realpath(absolute));
+      }
+      scopes.set(item.taskId, canonical);
+    }
+    const conflicts = (a: string, b: string) => {
+      const x = resolve(a).replace(/\\/g, '/').replace(/\/+$/, '');
+      const y = resolve(b).replace(/\\/g, '/').replace(/\/+$/, '');
+      const left = process.platform === 'win32' ? x.toLowerCase() : x;
+      const right = process.platform === 'win32' ? y.toLowerCase() : y;
+      return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+    };
+    for (let i = 0; i < operation.tasks.length; i++) {
+      const current = operation.tasks[i];
+      for (let j = 0; j < i; j++) {
+        const previous = operation.tasks[j];
+        if ((current.parallel || previous.parallel) && scopes.get(current.taskId)!.some(a => scopes.get(previous.taskId)!.some(b => conflicts(a, b)))) throw new Error('并行任务修改范围冲突');
+      }
+    }
+    const changedAt = new Date().toISOString();
+    for (const item of operation.tasks) {
+      const task = taskFor(ledger, item.taskId);
+      task.executionHistory ??= [];
+      task.executionHistory.push({ changedAt, note: operation.note.trim(), previousExecution: task.execution ? { ...task.execution } : undefined, ...(task.writeScope ? { previousWriteScope: [...task.writeScope] } : {}) });
+      task.execution = { ...(task.execution ?? { agent: 'auto' }), mode: item.mode, parallel: item.parallel };
+      task.writeScope = scopes.get(item.taskId)!;
+    }
   } else if (operation.type === 'completeNode') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
@@ -185,6 +246,39 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
           } else task.runtimes.push({ ...(task.attempt === undefined ? { id: operation.runId ?? `run-${randomUUID()}` } : { iteration: task.attempt }), ...(agent ? { agent } : {}), sessionRef: operation.sessionRef, ...(task.currentRework ? { reworkId: task.currentRework } : {}), status: 'running', startedAt: new Date().toISOString() });
         }
         break;
+      case 'progress': {
+        if (task.status !== 'running') throw new Error('任务不在 running 状态，不能回报进度');
+        assertString(operation.message, 'progress message');
+        if (operation.message.length > 2_000) throw new Error('progress message 不能超过 2000 个字符');
+        if (!['agent', 'host'].includes(operation.source)) throw new Error('progress source 必须是 agent 或 host');
+        if (operation.hostStatus && operation.source !== 'host') throw new Error('只有宿主查询可以回报 hostStatus');
+        if (operation.hostStatus && !['running', 'completed', 'failed', 'unknown'].includes(operation.hostStatus)) throw new Error('hostStatus 必须是 running、completed、failed 或 unknown');
+        const run = currentRun(task);
+        const sessionId = operation.sessionId?.trim();
+        // DSH 原生子代理启动后由宿主回报真实 childId；这条回报同时确认 starting 已进入运行态。
+        if (run?.status === 'starting' && operation.source === 'host' && sessionId && operation.hostStatus !== 'unknown') {
+          run.status = 'running';
+          run.sessionRef = { kind: run.sessionRef?.kind ?? run.agent ?? 'dsh-subagent', sessionId };
+        }
+        const tool = operation.tool?.trim();
+        if (tool && tool.length > 500) throw new Error('tool 不能超过 500 个字符');
+        if (task.execution || task.attempt === undefined) {
+          const unresolvedHostObservation = operation.source === 'host' && operation.hostStatus === 'unknown' && run?.status === 'starting';
+          if (!operation.runId || !run?.id || operation.runId !== run.id || (run.status !== 'running' && !unresolvedHostObservation)) throw new Error('运行 ID 缺失或不是当前有效运行');
+        } else if (operation.attempt !== taskAttempt(task)) {
+          throw new Error('进度对应的迭代已过期，请核对当前 attempt');
+        }
+        const currentSessionId = run?.sessionRef?.sessionId ?? task.sessionRef?.sessionId;
+        if (currentSessionId && sessionId && currentSessionId !== sessionId) throw new Error('会话 ID 与当前运行记录不一致');
+        if (run) {
+          if (sessionId) run.sessionRef = { ...(run.sessionRef ?? {}), kind: run.sessionRef?.kind ?? run.agent ?? 'agent', sessionId };
+          run.activity = { state: tool ? 'tool-running' : 'running', message: operation.message.trim(), source: operation.source, updatedAt: new Date().toISOString(), ...(operation.hostStatus ? { hostStatus: operation.hostStatus } : {}), ...(tool ? { tool } : {}), ...(sessionId ?? currentSessionId ? { sessionId: sessionId ?? currentSessionId } : {}) };
+        } else {
+          if (sessionId) task.sessionRef = { ...(task.sessionRef ?? {}), kind: task.sessionRef?.kind ?? task.executor ?? 'agent', sessionId };
+          task.activity = { state: tool ? 'tool-running' : 'running', message: operation.message.trim(), source: operation.source, updatedAt: new Date().toISOString(), ...(operation.hostStatus ? { hostStatus: operation.hostStatus } : {}), ...(tool ? { tool } : {}), ...(sessionId ?? currentSessionId ? { sessionId: sessionId ?? currentSessionId } : {}) };
+        }
+        break;
+      }
       case 'submit': {
         if (task.attempt === undefined) {
           const run = currentRun(task);

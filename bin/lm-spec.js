@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 
-const commands = ['init', 'setup', 'update', 'upgrade', 'view', 'config', 'doctor', 'serve', 'login', 'clean', 'task', 'node', 'feature', 'runtime', 'skill', 'catalog', 'agents', 'mcp', 'credentials', 'template'];
+const commands = ['init', 'setup', 'update', 'upgrade', 'view', 'config', 'doctor', 'serve', 'login', 'clean', 'task', 'node', 'flow', 'feature', 'runtime', 'skill', 'catalog', 'agents', 'mcp', 'credentials', 'template'];
 const args = process.argv.slice(2);
 let command;
 for (let index = 0; index < args.length; index++) {

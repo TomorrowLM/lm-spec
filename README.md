@@ -178,6 +178,21 @@ lm-spec task add implementation --title "实现登录功能" --id task-0001 --mo
 lm-spec task dispatch task-0001 --manual
 ```
 
+自动派发的子 Agent 要在开始和重要阶段后运行 `lm-spec task progress <任务ID> --run-id <运行ID> --message "当前进展"`。开始长时间工具调用前增加 `--tool "工具名称"`，工具返回后再回报结果；CLI 不会因工具等待时间长而将其判为未知。普通进度回报超过 2 分钟后显示“状态未知”，避免把账本中的 `running` 误当作宿主仍在运行的证据。
+
+DSH 原生子代理启动后返回 `childId`。将 `taskId` 或 `nodeId` 与输入卡一起传给 `lm_spec_start_subagent`，子代理完成或失败后，DSH 插件会通过 `SessionController` 向发起它的主会话排队通知。主会话收到通知后调用 `lm_spec_subagent_status({ childId })` 读取终态：
+
+```powershell
+lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD_ID --host-status running --message "DSH 子代理仍在运行"
+lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD_ID --host-status completed --message "DSH 子代理已完成"
+```
+
+`--host-status` 支持 `running`、`completed`、`failed` 和 `unknown`。它只更新 Agent 状态观察，不代替子代理执行 `task submit`；账本任务状态仍由 `submit`、`review` 等 CLI 命令管理。节点子代理的通知也不代表节点已完成，主 Agent 检查输出后再运行 `lm-spec node complete`。
+
+没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。命令默认最多等待 30 秒，返回节点/任务状态和下一步动作；普通进度心跳不会唤醒它。超时后可处理其他任务，再次调用。Copilot 等没有宿主查询接口的环境仍以任务提交、节点完成和最近进度回报为准。
+
+只有用户明确要求时，才使用 `lm-spec task reset <taskId[,taskId...]> --design <需求标识> --note "原因"` 将指定的 `pending`、`running` 或 `blocked` 任务状态重置为 `pending`。命令保留所有运行历史并记录重置前状态；它不会停止宿主中可能仍在运行的 Agent。已完成、已审查或失败的任务不能通过此命令重置。
+
 派发后记下输出的 `runId`，按任务说明完成要求，填写结果文件和节点声明的产出文件。`succeeded` 要求结果文件存在且非空，并满足节点的产出要求。下方 `RUN_ID` 替换为本次派发返回的值；返工或恢复后使用新返回的运行 ID。
 
 ```powershell
@@ -260,6 +275,9 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task list` | 查看子任务列表 |
 | `lm-spec task show` | 查看单个任务和执行说明 |
 | `lm-spec task dispatch` | 将任务派发到宿主或交给主会话内联执行 |
+| `lm-spec task progress` | 回报 Agent 进度，或同步宿主查询到的子代理状态 |
+| `lm-spec flow wait` | 等待账本发生有效变化；用于没有主会话通知 API 的宿主 |
+| `lm-spec task reset` | 经明确请求后将指定的非终态任务重置为 pending，并保留历史 |
 | `lm-spec task submit` | 提交任务结论和产物 |
 | `lm-spec task review` | 审查任务，通过或要求返工 |
 | `lm-spec task rework` | 继续执行返工 |

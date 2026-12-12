@@ -3,7 +3,7 @@ import { evidencePath, nodeVariables, taskResultPath, type DesignContext } from 
 import { nodeOutputSpecs } from '../nodes/outputs.js';
 import { renderTemplate, resolveTemplate } from '../documents/templates/index.js';
 
-export async function taskBrief(context: DesignContext, node: PlainObject, task: PlainObject, designTitle?: string): Promise<string> {
+export async function taskBrief(context: DesignContext, node: PlainObject, task: PlainObject, designTitle?: string, executionId?: string): Promise<string> {
   const variables = { nodeId: node.id, taskId: task.id, attempt: String(task.attempt ?? 1), nodeEvidence: evidencePath(context, node.id) };
   const specs = nodeOutputSpecs(context, node, variables);
   const prerequisites = node.prerequisites ?? {};
@@ -71,10 +71,18 @@ export async function taskBrief(context: DesignContext, node: PlainObject, task:
     `- 只修改本任务允许的文件；需要扩大范围时先 blocked 并说明原因。`,
     `- 能从源码或既有文档确认的事实，不反问用户。`,
     ``,
+    `## 执行状态回报`,
+    `开始执行和每个重要阶段完成后，调用以下命令回报进度；message 写明当前正在做什么。`,
+    '```bash',
+    `lm-spec task progress ${task.id} --design ${context.designId} --run-id ${executionId ?? 'RUN_ID'} --message "正在处理……"`,
+    `lm-spec task progress ${task.id} --design ${context.designId} --run-id ${executionId ?? 'RUN_ID'} --message "正在运行……" --tool "工具或命令名称"`,
+    '```',
+    `调用长时间工具前先使用带 --tool 的回报；工具返回后再回报结果（不带 --tool）。工具调用等待返回期间不会因心跳间隔而超时。RUN_ID 使用本次派发输出中的运行 ID。`,
+    ``,
     `## 完成后必须回写`,
     '```bash',
-    `lm-spec task submit ${task.id} --design ${context.designId} --run-id RUN_ID --status succeeded --summary "实际产出与位置"`,
-    `lm-spec task submit ${task.id} --design ${context.designId} --run-id RUN_ID --status blocked --reason "缺少什么、需要谁决定"`,
+    `lm-spec task submit ${task.id} --design ${context.designId} --run-id ${executionId ?? 'RUN_ID'} --status succeeded --summary "实际产出与位置"`,
+    `lm-spec task submit ${task.id} --design ${context.designId} --run-id ${executionId ?? 'RUN_ID'} --status blocked --reason "缺少什么、需要谁决定"`,
     '```',
     `RUN_ID 使用本次派发输出或派发消息中的运行 ID，不能从当前账本推测替换；结论字段 status ∈ succeeded|blocked|failed；succeeded 时 summary 非空且 reason 为空；结果文件必须存在且非空。`,
   ].join('\n');

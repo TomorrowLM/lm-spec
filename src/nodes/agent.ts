@@ -4,11 +4,16 @@ import type { AdapterOptions, DispatchRequest } from '../adapters/types.js';
 import { runOperation } from '../runtime/client.js';
 import type { Task } from '../storage/ledger/types.js';
 
-/** Resolve the executor selected for an agent task using the existing precedence. */
-export function selectDispatchAgent(task: Task, explicitAgent: string | undefined, host: HostKind): string | undefined {
+export interface DispatchAgentDefaults { flow?: string; project?: string }
+
+/** Resolve the executor for a task, keeping the VS Code host hint distinct from Copilot identity. */
+export function selectDispatchAgent(task: Task, explicitAgent: string | undefined, host: HostKind, defaults: DispatchAgentDefaults = {}): string | undefined {
+  const configured = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
   const hostExecutor = host === 'dsh' ? 'dsh' : undefined;
-  return explicitAgent ?? (task.execution?.agent && task.execution.agent !== 'auto' ? task.execution.agent : undefined)
-    ?? hostExecutor ?? (task.execution ? undefined : task.executor);
+  const taskExecutor = task.execution?.agent === 'auto' ? undefined : configured(task.execution?.agent);
+  const legacyExecutor = task.execution ? undefined : configured(task.executor);
+  return configured(explicitAgent) ?? taskExecutor ?? hostExecutor ?? legacyExecutor
+    ?? configured(defaults.flow) ?? configured(defaults.project);
 }
 
 export type AgentStartResult =

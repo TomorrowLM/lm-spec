@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,6 +70,50 @@ test('门控阻止跳过前置：未调研不能建下游任务，也不能提�
     assert.match(early.text, /尚未进入待确认状态/);
     assert.equal(cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id).status, 0);
   } finally { await rmAll(root); }
+});
+
+test('task reset CLI 只重置指定任务并保留运行记录与审查任务', async () => {
+  const root = await workspace();
+  try {
+    cli(root, 'task', 'start', 'reset-demo', '--title', '状态重置');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '保留任务', '--id', 'task-0001', '--design', id);
+    cli(root, 'task', 'add', 'discovery', '--title', '待重置任务', '--id', 'task-0002', '--design', id);
+
+    const reset = cli(root, 'task', 'reset', 'task-0002', '--design', id, '--note', '用户请求初始化状态');
+    assert.equal(reset.status, 0, reset.text);
+    assert.deepEqual(reset.json.reset.map(item => [item.id, item.from, item.to]), [['task-0002', 'pending', 'pending']]);
+    assert.match(reset.json.warning, /不会停止宿主/);
+    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.deepEqual(ledger.tasks.map(task => task.status), ['pending', 'pending']);
+    assert.equal(ledger.tasks[1].resetHistory.at(-1).note, '用户请求初始化状态');
+  } finally { await rmAll(root); }
+});
+
+test('task configure CLI 将 pending 任务设为互不重叠的子代理并行组', async () => {
+  const root = await workspace();
+  const scopes = await Promise.all(['a', 'b', 'c'].map(async name => {
+    const target = await mkdtemp(path.join(os.tmpdir(), `lm-spec-scope-${name}-`));
+    return target;
+  }));
+  try {
+    cli(root, 'task', 'start', 'configure-demo', '--title', '执行配置');
+    const id = await changeId(root);
+    for (let index = 0; index < 3; index++) cli(root, 'task', 'add', 'discovery', '--title', `task-${index + 2}`, '--id', `task-000${index + 2}`, '--design', id);
+    const encodedScopes = scopes.map((scope, index) => `task-000${index + 2}=${scope}`).join(';');
+    const configured = cli(root, 'task', 'configure', '--task-scopes', encodedScopes, '--mode', 'subagent', '--parallel', '--note', '用户要求子代理并行', '--design', id);
+    assert.equal(configured.status, 0, configured.text);
+    assert.deepEqual(configured.json.tasks.map(task => [task.id, task.status, task.execution.mode, task.execution.parallel]), [
+      ['task-0002', 'pending', 'subagent', true], ['task-0003', 'pending', 'subagent', true], ['task-0004', 'pending', 'subagent', true],
+    ]);
+    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.deepEqual(ledger.tasks.map(task => task.status), ['pending', 'pending', 'pending']);
+    assert.deepEqual(ledger.tasks.map(task => task.writeScope), scopes.map(scope => [scope]));
+    assert.ok(ledger.tasks.every(task => task.executionHistory.at(-1).note === '用户要求子代理并行'));
+  } finally {
+    await rmAll(root);
+    await Promise.all(scopes.map(scope => rm(scope, { recursive: true, force: true })));
+  }
 });
 
 test('确认理由写入账本，缺失时 L05 提示无法回溯', async () => {
@@ -230,7 +274,67 @@ test('执行器缺失或无效时派发前拒绝，账本不生成运行记录',
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(ledger.tasks[0].status, 'pending');
     assert.equal(ledger.tasks[0].dispatch, undefined);
-    assert.equal(ledger.tasks[0].runtimes, undefined);
+    assert.deepEqual(ledger.tasks[0].runtimes, []);
+  } finally { await rmAll(root); }
+});
+
+test('VS Code 中 agent:auto 使用项目默认 Copilot 执行器正常派发', async () => {
+  const root = await workspace();
+  try {
+    const config = (await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8')).replace(
+      'agents:\n  default: copilot\n',
+      `agents:\n  default: copilot\n  copilot:\n    command: ${JSON.stringify(process.execPath)}\n`,
+    );
+    await writeFile(path.join(root, '.spec', 'config.yaml'), config);
+    cli(root, 'task', 'start', 'demo', '--title', '示例');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+
+    const dispatched = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '' }, 'task', 'dispatch', 'task-0001', '--change', id);
+    assert.equal(dispatched.status, 0, dispatched.text);
+    assert.equal(dispatched.json.executor, 'copilot');
+    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.tasks[0].status, 'running');
+    assert.equal(ledger.tasks[0].runtimes[0].agent, 'copilot');
+  } finally { await rmAll(root); }
+});
+
+test('没有可用默认执行器时派发前拒绝且不改变任务状态', async () => {
+  const root = await workspace();
+  try {
+    const config = (await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8')).replace('agents:\n  default: copilot\n', 'agents: {}\n');
+    await writeFile(path.join(root, '.spec', 'config.yaml'), config);
+    cli(root, 'task', 'start', 'demo', '--title', '示例');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+
+    const dispatched = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '' }, 'task', 'dispatch', 'task-0001', '--change', id);
+    assert.equal(dispatched.status, 1);
+    assert.match(dispatched.text, /无法确认当前 Agent.*--agent/);
+    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.tasks[0].status, 'pending');
+    assert.equal(ledger.tasks[0].dispatch, undefined);
+    assert.deepEqual(ledger.tasks[0].runtimes, []);
+  } finally { await rmAll(root); }
+});
+
+test('执行器已解析但 adapter 启动失败时仍将任务记为 blocked', async () => {
+  const root = await workspace();
+  try {
+    const config = (await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8')).replace(
+      'agents:\n  default: copilot\n',
+      `agents:\n  default: copilot\n  copilot:\n    command: ${JSON.stringify(path.join(root, 'missing-copilot.exe'))}\n`,
+    );
+    await writeFile(path.join(root, '.spec', 'config.yaml'), config);
+    cli(root, 'task', 'start', 'demo', '--title', '示例');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+
+    const dispatched = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '' }, 'task', 'dispatch', 'task-0001', '--change', id);
+    assert.equal(dispatched.status, 1);
+    assert.match(dispatched.text, /启动 Copilot 聊天失败/);
+    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.tasks[0].status, 'blocked');
   } finally { await rmAll(root); }
 });
 
@@ -264,8 +368,25 @@ test('DSH 环境输出包含简报与技能正文的原生子代理任务包', a
     assert.match(inDsh.json.arguments.prompt, /# lm-spec 任务简报/);
     assert.match(inDsh.json.arguments.prompt, /Skill injection evidence/);
     assert.match(inDsh.json.arguments.prompt, /lm-spec task submit task-0001/);
-    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
-    assert.equal(ledger.tasks[0].runtimes[0].status, 'starting');
+    assert.match(inDsh.json.arguments.prompt, /lm-spec task progress task-0001/);
+    const before = cli(root, 'task', 'status', '--change', id);
+    assert.match(before.text, /任务 task-0001 Agent 状态：状态未知/);
+    const unknown = cli(root, 'task', 'progress', 'task-0001', '--design', id, '--run-id', inDsh.json.runId, '--source', 'host', '--session-id', 'child-1', '--host-status', 'unknown', '--message', '当前宿主没有状态记录');
+    assert.equal(unknown.status, 0, unknown.text);
+    assert.equal(unknown.json.agentStatus, 'unknown');
+    let ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.tasks[0].runtimes[0].status, 'starting', '未知宿主状态不能被记作真实运行');
+    const reported = cli(root, 'task', 'progress', 'task-0001', '--design', id, '--run-id', inDsh.json.runId, '--source', 'host', '--session-id', 'child-1', '--message', 'DSH 子代理已启动');
+    assert.equal(reported.status, 0, reported.text);
+    assert.equal(reported.json.agentStatus, 'running');
+    const hostCompleted = cli(root, 'task', 'progress', 'task-0001', '--design', id, '--run-id', inDsh.json.runId, '--source', 'host', '--session-id', 'child-1', '--host-status', 'completed', '--message', 'DSH 子代理已完成');
+    assert.equal(hostCompleted.status, 0, hostCompleted.text);
+    assert.equal(hostCompleted.json.agentStatus, 'completed');
+    const displayed = cli(root, 'task', 'status', '--design', id);
+    assert.match(displayed.text, /任务 task-0001 Agent 状态：已完成/);
+    ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.tasks[0].runtimes[0].status, 'running');
+    assert.equal(ledger.tasks[0].runtimes[0].sessionRef.sessionId, 'child-1');
   } finally { await rmAll(root); }
 });
 

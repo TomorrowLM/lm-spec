@@ -37,6 +37,7 @@ import { selectDispatchAgent, startAgentTask } from '../../nodes/agent.js';
 import { checkDeclaredOutputs } from '../../nodes/check.js';
 import { resolveReworkContext, resumeOriginalSession } from '../../tasks/rework.js';
 import { createTask, prepareTaskNode } from '../../tasks/create.js';
+import { taskStatusView } from '../../tasks/status.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from '../shared.js';
 import { mcpDeclarations } from '../../mcp/config/declarations.js';
@@ -86,8 +87,16 @@ export async function renderStatus(root: string, context: DesignContext): Promis
     `需求：${context.designId}    流程：${context.flowName}    级别：${ledger.level ?? 'full'}    流程状态：${view.flowStatus}`,
     '',
     ...view.nodes.map(node => {
-      const suffix = node.tasks.length ? `任务 ${node.tasks.length}（${node.tasks.map(task => task.status).join('/')}）` : (node.hint || '');
+      const suffix = node.tasks.length ? `任务 ${node.tasks.length}（${node.tasks.map(task => `${task.status}/${taskStatusLabel(taskStatusView(task).status)}`).join('；')}）` : (node.hint || '');
       return `${padDisplay(node.name, 24)}${padDisplay(node.status, 12)}${suffix}`;
+    }),
+    ...ledger.tasks.filter(task => task.status === 'running').map(task => {
+      const observation = taskStatusView(task);
+      const activity = observation.activity;
+      const detail = activity?.state === 'tool-running'
+        ? `；${activity.message}，等待工具返回${activity.tool ? `（${activity.tool}）` : ''}`
+        : activity ? `；最近回报：${activity.message}（${activity.updatedAt}）` : '';
+      return `任务 ${task.id} Agent 状态：${taskStatusLabel(observation.status)}${detail}`;
     }),
     ...ledger.tasks.filter(task => task.status === 'running' && currentRun(task)?.status === 'starting').map(task => `任务 ${task.id} 启动结果未确认（${currentRun(task)?.id}）；请检查宿主，勿重复派发。`),
     '',
@@ -137,7 +146,75 @@ export async function commandTaskList(root: string, parsed: ParsedArgs): Promise
   const { ledger } = await currentLedger(root, context);
   const status = flagValue(parsed.flags, 'status');
   const tasks = ledger.tasks.filter(task => !status || task.status === status);
-  output(tasks.map(task => ({ id: task.id, node: task.nodeId, title: task.title, status: task.status, runId: currentRun(task)?.id ?? null, reworkCount: taskReworkCount(task), resultFile: task.resultFile, session: taskSession(task) ?? null, diagnostic: task.diagnostic ?? null })));
+  output(tasks.map(task => ({ id: task.id, node: task.nodeId, title: task.title, status: task.status, agentStatus: taskStatusView(task).status, activity: currentRun(task)?.activity ?? task.activity ?? null, runId: currentRun(task)?.id ?? null, reworkCount: taskReworkCount(task), resultFile: task.resultFile, session: taskSession(task) ?? null, diagnostic: task.diagnostic ?? null })));
+}
+
+export async function commandTaskReset(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'task reset');
+  const rawIds = parsed.positional.flatMap(value => value.split(',')).map(value => value.trim()).filter(Boolean);
+  if (!rawIds.length) throw new Error('task reset 需要 <taskId[,taskId...]>');
+  const note = requireValue(parsed.flags, 'note', 'task reset');
+  const relative = await ledgerPath(context);
+  const before = await readLedger(await projectPath(root, relative));
+  const current = rawIds.map(id => {
+    const task = before.tasks.find(item => item.id === id);
+    if (!task) throw new Error(`任务不存在：${id}`);
+    return { id, from: task.status, runId: currentRun(task)?.id ?? null };
+  });
+  const updated = await runOperation(root, relative, { type: 'resetTasks', taskIds: rawIds, note });
+  output({ message: '任务账本状态已初始化为 pending', designId: context.designId, revision: updated.revision, reset: current.map(item => ({ ...item, to: 'pending' })), warning: '此次操作只重置账本状态并保留运行历史；不会停止宿主中可能仍在运行的 Agent。' });
+}
+
+export async function commandTaskConfigure(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'task configure');
+  const raw = requireValue(parsed.flags, 'task-scopes', 'task configure');
+  const note = requireValue(parsed.flags, 'note', 'task configure');
+  const rawMode = flagValue(parsed.flags, 'mode') ?? 'subagent';
+  if (rawMode !== 'inline' && rawMode !== 'subagent') throw new Error('--mode 只能是 inline 或 subagent');
+  const mode: 'inline' | 'subagent' = rawMode;
+  const tasks = raw.split(';').map(entry => {
+    const separator = entry.indexOf('=');
+    if (separator <= 0 || separator === entry.length - 1) throw new Error('--task-scopes 格式为 taskId=绝对路径;taskId=绝对路径');
+    return { taskId: entry.slice(0, separator).trim(), mode, parallel: hasFlag(parsed.flags, 'parallel'), writeScope: [entry.slice(separator + 1).trim()] };
+  });
+  const relative = await ledgerPath(context);
+  const updated = await runOperation(root, relative, { type: 'configureTasks', tasks, note });
+  output({ message: '任务执行方式已更新', designId: context.designId, revision: updated.revision, tasks: tasks.map(item => {
+    const task = updated.tasks.find(candidate => candidate.id === item.taskId)!;
+    return { id: task.id, status: task.status, execution: task.execution, writeScope: task.writeScope };
+  }), note: '仅更新任务执行配置；没有派发或启动子代理。' });
+}
+
+function taskStatusLabel(status: ReturnType<typeof taskStatusView>['status']): string {
+  return ({ running: '运行中', completed: '已完成', failed: '失败', blocked: '受阻', unknown: '状态未知' })[status];
+}
+
+export async function commandTaskProgress(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'progress');
+  const taskId = requirePosition(parsed, 0, 'progress', '<taskId> --message "..."');
+  const relative = await ledgerPath(context);
+  const before = await readLedger(path.join(root, relative));
+  const task = before.tasks.find(item => item.id === taskId);
+  if (!task) throw new Error(`任务不存在：${taskId}`);
+  const message = requireValue(parsed.flags, 'message', 'task progress');
+  const sourceValue = flagValue(parsed.flags, 'source') ?? 'agent';
+  if (sourceValue !== 'agent' && sourceValue !== 'host') throw new Error('--source 只能是 agent 或 host');
+  const hostStatus = flagValue(parsed.flags, 'host-status');
+  if (hostStatus && (sourceValue !== 'host' || !['running', 'completed', 'failed', 'unknown'].includes(hostStatus))) throw new Error('--host-status 仅适用于 --source host，且只能是 running|completed|failed|unknown');
+  const operation = {
+    type: 'progress' as const,
+    taskId,
+    ...(flagValue(parsed.flags, 'run-id') ? { runId: flagValue(parsed.flags, 'run-id') } : task.execution || task.attempt === undefined ? {} : { attempt: taskAttempt(task) }),
+    message,
+    source: sourceValue as 'agent' | 'host',
+    ...(hostStatus ? { hostStatus: hostStatus as 'running' | 'completed' | 'failed' | 'unknown' } : {}),
+    ...(flagValue(parsed.flags, 'tool') ? { tool: flagValue(parsed.flags, 'tool') } : {}),
+    ...(flagValue(parsed.flags, 'session-id') ? { sessionId: flagValue(parsed.flags, 'session-id') } : {}),
+  };
+  const updated = await runOperation(root, relative, operation);
+  const current = updated.tasks.find(item => item.id === taskId)!;
+  const view = taskStatusView(current);
+  output({ taskId, taskStatus: current.status, agentStatus: view.status, activity: currentRun(current)?.activity ?? current.activity ?? null });
 }
 
 export async function commandTaskShow(root: string, parsed: ParsedArgs): Promise<void> {
@@ -161,29 +238,45 @@ export function adapterOptions(context: DesignContext, kind: string): PlainObjec
   return { command: typeof copilot.command === 'string' ? copilot.command : undefined };
 }
 
+function requireDispatchAgent(kind: string | undefined): asserts kind is 'copilot' | 'dsh' {
+  if (!kind) throw new Error('无法确认当前 Agent，请配置流程 defaults.executor 或项目 agents.default，或使用 --agent 指定 copilot 或 dsh');
+  if (kind !== 'copilot' && kind !== 'dsh') throw new Error(`不支持的 Agent：${kind}；可选值为 copilot 或 dsh，请修正执行者配置或使用 --agent 指定`);
+}
+
 export async function commandDispatch(root: string, parsed: ParsedArgs): Promise<void> {
   const context = await resolveDesign(root, parsed, 'dispatch');
   const taskId = requirePosition(parsed, 0, 'dispatch', '<taskId>');
   const relative = await ledgerPath(context);
-  await syncNodeStatuses(root, context, relative);
+  const current = await syncNodeStatuses(root, context, relative);
+  const pendingTask = current.tasks.find(item => item.id === taskId);
+  if (!pendingTask) throw new Error(`任务不存在：${taskId}`);
+  const node = context.flow.nodes.find(item => item.id === pendingTask.nodeId);
+  if (!node) throw new Error(`任务 ${taskId} 关联的流程节点不存在：${pendingTask.nodeId}`);
+  const inline = pendingTask.execution?.mode === 'inline' || hasFlag(parsed.flags, 'manual');
+  const flowDefaults = context.flow.defaults as PlainObject | undefined;
+  const agents = context.config.agents as PlainObject | undefined;
+  const kind = selectDispatchAgent(pendingTask, flagValue(parsed.flags, 'agent'), detectHost().host, {
+    flow: typeof flowDefaults?.executor === 'string' ? flowDefaults.executor : undefined,
+    project: typeof agents?.default === 'string' ? agents.default : undefined,
+  });
+  // Resolve and validate before dispatchIntent. A missing or invalid adapter must not create
+  // a starting runtime or turn a still-pending task into blocked.
+  if (!inline) requireDispatchAgent(kind);
   const ledger = await runOperation(root, relative, { type: 'dispatchIntent', taskId });
   const task = ledger.tasks.find(item => item.id === taskId)!;
   const runId = currentRun(task)?.id;
-  const node = context.flow.nodes.find(item => item.id === task.nodeId)!;
-  // 执行者优先级：--agent 显式 > 当前宿主（在 DSH 里用 DSH 子代理，在 VS Code/Copilot 里用 Copilot）> 任务登记值。
-  const kind = selectDispatchAgent(task, flagValue(parsed.flags, 'agent'), detectHost().host);
   const briefRelative = task.task ?? path.posix.join(context.designRef, 'briefs', `${taskId}.md`);
   const briefAbsolute = await projectPath(root, briefRelative);
   await mkdir(path.dirname(briefAbsolute), { recursive: true });
-  if (!task.task) await writeFile(briefAbsolute, await taskBrief(context, node, task as unknown as PlainObject, ledger.title), 'utf8');
+  if (!task.task) await writeFile(briefAbsolute, await taskBrief(context, node, task as unknown as PlainObject, ledger.title, runId), 'utf8');
   const files = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
-  let prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。完成后必须在工作区 ${root} 内执行 lm-spec task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
-  if ((task.execution ? task.execution.mode === 'inline' : false) || hasFlag(parsed.flags, 'manual')) {
+  let prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。开始工作和每个重要阶段完成后，在工作区 ${root} 执行 lm-spec task progress ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。完成后必须执行 lm-spec task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
+  if (inline) {
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
     output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
     return;
   }
-  if (!kind) { const reason = '无法确认当前 Agent，请使用 --agent 指定 copilot 或 dsh'; await runOperation(root, relative, { type: 'block', taskId, reason }); throw new Error(reason); }
+  requireDispatchAgent(kind);
   if (kind === 'dsh') {
     const sections: string[] = [prompt, `\n工作区：${root}`, `任务简报：\n${await readFile(briefAbsolute, 'utf8')}`];
     const includedSkills: string[] = [];
@@ -204,8 +297,8 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
       if (!includedSkills.includes(skillName)) missingSkills.push(skillName);
     }
     const nativePrompt = sections.join('\n');
-    output({ message: `已准备原生子代理任务包：${taskId}`, executor: 'dsh-native-subagent', runId, tool: 'lm_spec_start_subagent', arguments: { prompt: nativePrompt, label: task.title }, briefFile: briefRelative, files, includedSkills, missingSkills,
-      instructions: '在当前 DSH 主会话调用 lm_spec_start_subagent，并将 arguments 原样传入。工具返回子代理结果后，确认其已按简报执行 lm-spec task submit；若启动或执行失败，使用 lm-spec task block 回写失败。缺失技能要先补齐或按 blocked 处理。' });
+    output({ message: `已准备原生子代理任务包：${taskId}`, executor: 'dsh-native-subagent', runId, tool: 'lm_spec_start_subagent', arguments: { prompt: nativePrompt, label: task.title, taskId, designId: context.designId, runId }, briefFile: briefRelative, files, includedSkills, missingSkills,
+      instructions: `在当前 DSH 主会话调用 lm_spec_start_subagent，并将 arguments 原样传入。工具会立即返回 childId；随后用 lm-spec task progress ${taskId} --design ${context.designId} --run-id ${runId} --source host --session-id <childId> --host-status running --message "DSH 子代理已启动" 记录真实会话。执行期间定时调用 lm_spec_subagent_status 查询 childId，并将每次查询状态同步到账本：running 用 --host-status running，completed 用 --host-status completed，failed 用 --host-status failed，unknown 用 --host-status unknown；示例：lm-spec task progress ${taskId} --design ${context.designId} --run-id ${runId} --source host --session-id <childId> --host-status completed --message "DSH 子代理已完成"。宿主状态只更新 Agent 状态观察，不替代子代理执行 task submit。子会话也按简报回报进度并提交结果。收到完成结果后确认 task 已提交并执行 review；失败或受阻时回写 task block。缺失技能要先补齐或按 blocked 处理。` });
     return;
   }
   const launch = await startAgentTask({ root, ledgerPath: relative, taskId, runId, kind,

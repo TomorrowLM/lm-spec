@@ -24,9 +24,20 @@ export interface FlowNode {
 }
 export interface Verdict { status: 'succeeded' | 'blocked' | 'failed'; summary: string; reason: string; artifacts?: string[]; }
 export interface SessionRef { kind: string; sessionId?: string; [key: string]: unknown; }
+export interface TaskActivity {
+  state: 'running' | 'tool-running';
+  message: string;
+  source: 'agent' | 'host';
+  updatedAt: string;
+  hostStatus?: 'running' | 'completed' | 'failed' | 'unknown';
+  tool?: string;
+  sessionId?: string;
+}
 export interface TaskInput { id: string; nodeId: string; title: string; dependsOn: string[]; executor?: string; resultFile: string; task?: string; writeScope?: string[]; execution?: { mode: 'inline' | 'subagent'; agent: string; parallel?: boolean }; resources?: string[]; maxAttempts?: number; }
+export interface TaskExecutionHistory { changedAt: string; note: string; previousExecution: TaskInput['execution']; previousWriteScope?: string[]; }
 export interface Iteration { attempt: number; resultFile: string; verdict?: Verdict; reviewNote?: string; reworkFile?: string; }
-export interface Task extends TaskInput { status: TaskStatus; attempt: number; reworkCount?: number; sessionRef?: SessionRef; verdict?: Verdict; reviewNote?: string; diagnostic?: string; dispatch?: 'intent' | 'started'; iterations?: Iteration[]; previousResultHash?: string; currentRework?: string; reworks?: { id: string; iteration?: number; reason: string; task: string; status: 'requested' | 'running' | 'completed' | 'reviewed' }[]; runtimes?: { id?: string; iteration?: number; agent?: string; sessionRef?: SessionRef; reworkId?: string; status: string; startedAt: string; completedAt?: string }[]; }
+export interface TaskResetRecord { from: TaskStatus; to: 'pending'; resetAt: string; note: string; previousRunId?: string; previousDiagnostic?: string; }
+export interface Task extends TaskInput { status: TaskStatus; attempt: number; executionHistory?: TaskExecutionHistory[]; reworkCount?: number; sessionRef?: SessionRef; activity?: TaskActivity; resetHistory?: TaskResetRecord[]; verdict?: Verdict; reviewNote?: string; diagnostic?: string; dispatch?: 'intent' | 'started'; iterations?: Iteration[]; previousResultHash?: string; currentRework?: string; reworks?: { id: string; iteration?: number; reason: string; task: string; status: 'requested' | 'running' | 'completed' | 'reviewed' }[]; runtimes?: { id?: string; iteration?: number; agent?: string; sessionRef?: SessionRef; activity?: TaskActivity; reworkId?: string; status: string; startedAt: string; completedAt?: string }[]; }
 export interface Ledger {
   schemaVersion: 1 | 2;
   revision: number;
@@ -46,8 +57,11 @@ export interface Ledger {
 export type Operation =
   | { type: 'status' }
   | { type: 'addTask'; task: TaskInput }
+  | { type: 'resetTasks'; taskIds: string[]; note: string }
+  | { type: 'configureTasks'; tasks: { taskId: string; mode: 'inline' | 'subagent'; parallel: boolean; writeScope: string[] }[]; note: string }
   | { type: 'dispatchIntent'; taskId: string; runId?: string }
   | { type: 'markRunning'; taskId: string; runId?: string; sessionRef: SessionRef }
+  | { type: 'progress'; taskId: string; runId?: string; attempt?: number; message: string; source: 'agent' | 'host'; hostStatus?: 'running' | 'completed' | 'failed' | 'unknown'; tool?: string; sessionId?: string }
   | { type: 'submit'; taskId: string; runId?: string; attempt?: number; verdict: Verdict; expectedOutputs?: string[] }
   | { type: 'review'; taskId: string; passed: boolean; actor: string; note: string; reworkFile?: string; reworkContent?: string }
   | { type: 'rework'; taskId: string; runId?: string; maxAttempts?: number; resumeConfirmed: boolean; resultFile?: string }

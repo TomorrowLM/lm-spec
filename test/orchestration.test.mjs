@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+
+const bin = path.resolve('bin/lm-spec.js');
+
+async function writeLedger(file, ledger) {
+  const temporary = `${file}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+  await rm(file, { force: true });
+  await import('node:fs/promises').then(fs => fs.rename(temporary, file));
+}
+
+test('flow wait ignores progress heartbeats and returns when a task reaches a terminal state', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-flow-wait-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
+  await mkdir(path.join(root, 'docs', 'design', 'demo'), { recursive: true });
+  await writeFile(path.join(root, '.spec', 'config.yaml'), [
+    'version: 1', 'flows:', '  enabled: [standard]', '  default: standard',
+    'output:', '  root: docs', '  features:', '    dir: features', '  design:', '    dir: design', '',
+  ].join('\n'));
+  await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\n');
+  await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
+    'version: 1', 'name: standard', 'nodes:',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    taskExecution: true', '',
+  ].join('\n'));
+  const ledgerFile = path.join(root, 'docs', 'design', 'demo', 'tasks.json');
+  const ledger = {
+    schemaVersion: 2, revision: 1, designId: 'demo', flow: 'standard',
+    nodes: [{ id: 'implementation', type: 'agent', status: 'running' }],
+    tasks: [{
+      id: 'task-0001', nodeId: 'implementation', title: '实现功能', status: 'running',
+      resultFile: 'docs/design/demo/results/task-0001.md', execution: { mode: 'subagent', agent: 'dsh' },
+      runtimes: [{ id: 'run-1', status: 'running', startedAt: new Date().toISOString(), activity: {
+        state: 'running', source: 'agent', message: '正在执行', updatedAt: new Date().toISOString(),
+      } }],
+    }],
+  };
+  await writeLedger(ledgerFile, ledger);
+
+  const child = spawn(process.execPath, [bin, '--cwd', root, 'flow', 'wait', '--design', 'demo', '--interval-ms', '25', '--timeout-ms', '2000'], {
+    env: { ...process.env, LM_SPEC_HOME: path.join(root, '.lm-spec-home') },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+
+  const heartbeat = setTimeout(async () => {
+    ledger.revision++;
+    ledger.tasks[0].runtimes[0].activity.message = '仍在执行另一个工具';
+    ledger.tasks[0].runtimes[0].activity.updatedAt = new Date().toISOString();
+    await writeLedger(ledgerFile, ledger);
+  }, 250);
+  const completion = setTimeout(async () => {
+    ledger.revision++;
+    ledger.tasks[0].status = 'completed';
+    ledger.tasks[0].verdict = { status: 'succeeded', summary: '实现完成', reason: '' };
+    ledger.tasks[0].runtimes[0].status = 'succeeded';
+    ledger.tasks[0].runtimes[0].completedAt = new Date().toISOString();
+    await writeLedger(ledgerFile, ledger);
+  }, 900);
+
+  const exitCode = await new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', resolve);
+  });
+  clearTimeout(heartbeat);
+  clearTimeout(completion);
+
+  assert.equal(exitCode, 0, `${stdout}${stderr}`);
+  const result = JSON.parse(stdout);
+  assert.equal(result.reason, 'state_changed');
+  assert.equal(result.tasks[0].status, 'completed');
+  assert.equal(result.tasks[0].agentStatus, 'completed');
+  assert.ok(result.nextActions.some(action => action.includes('task review task-0001')));
+});

@@ -34,9 +34,10 @@ import { registerProject } from '../project/workbench/registry.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from './shared.js';
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
-import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
+import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskReset, commandTaskConfigure, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
 import { commandNodeComplete, commandNodePrompt } from './commands/node.js';
 import { commandUserConfig, commandUpdate, commandUpgrade } from './commands/user.js';
+import { commandFlowWait } from './commands/flow.js';
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
   upgrade: commandUpgrade,
   init: commandInit,
@@ -179,6 +180,9 @@ const COMMAND_USAGE: Record<string, string[]> = {
   task: [
     'lm-spec task start|status|next|confirm|reject|check|archive',
     'lm-spec task dispatch|submit|review|rework|resume <taskId>',
+    'lm-spec task reset <taskId[,taskId...]> --note "原因" [--design <slug>]',
+    'lm-spec task configure --task-scopes "taskId=绝对路径;taskId=绝对路径" --mode subagent --parallel --note "原因" [--design <slug>]',
+    'lm-spec task progress <taskId> --message "..." [--source agent|host] [--host-status running|completed|failed|unknown] [--tool "..."] [--run-id <id>] [--session-id <id>] [--design <slug>]',
     'lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent] [--manual] [--parallel --write-scope path,...]',
     'lm-spec task list [--status <state>]',
     'lm-spec task show <taskId>',
@@ -206,6 +210,13 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'lm-spec runtime stop     停止本工作区的运行进程',
     '',
     '一般由命令按需拉起，连续空闲后自退；移除工作区前建议先 stop。',
+  ],
+  flow: [
+    'lm-spec flow wait [--design <标识>] [--interval-ms 1000] [--timeout-ms 30000]',
+    '',
+    '等待账本出现有意义的状态变化，再返回节点、任务状态及 nextActions。普通进度心跳不会重复唤醒。',
+    '默认等待 30 秒；超时返回当前快照，主 Agent 可继续处理其他工作后再次调用。存在可处理动作时立即返回。',
+    'DSH 可由宿主插件在子代理结束时通知主会话；没有通知 API 的宿主使用此命令轮询。',
   ],
 };
 
@@ -236,14 +247,16 @@ export async function main(argv: string[]): Promise<void> {
   if (name === 'task') {
     const sub = parsed.positional.shift();
     const handlers: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
-      add: commandTaskAdd, list: commandTaskList, show: commandTaskShow,
+      add: commandTaskAdd, configure: commandTaskConfigure, list: commandTaskList, show: commandTaskShow,
+      reset: commandTaskReset,
       start: commandStart, status: async (r, p) => renderStatus(r, await resolveDesign(r, p, 'status')),
+      progress: commandTaskProgress,
       next: commandNext, confirm: (r, p) => commandApproval(r, p, true), reject: (r, p) => commandApproval(r, p, false),
       check: commandCheck, archive: commandArchive, dispatch: commandDispatch, submit: commandSubmit,
       review: commandReview, rework: commandRework, resume: commandResume,
     };
     const handler = sub ? handlers[sub] : undefined;
-    if (!handler) throw new Error('task 需要 start|status|next|confirm|reject|check|archive|add|list|show|dispatch|submit|review|rework|resume');
+    if (!handler) throw new Error('task 需要 start|status|next|confirm|reject|check|archive|add|list|show|dispatch|progress|reset|submit|review|rework|resume');
     await handler(root, parsed);
     return;
   }
@@ -252,6 +265,12 @@ export async function main(argv: string[]): Promise<void> {
     if (sub === 'prompt') await commandNodePrompt(root, parsed);
     else if (sub === 'complete') await commandNodeComplete(root, parsed);
     else throw new Error('node 需要 prompt|complete');
+    return;
+  }
+  if (name === 'flow') {
+    const sub = parsed.positional.shift();
+    if (sub === 'wait') await commandFlowWait(root, parsed);
+    else throw new Error('flow 需要 wait');
     return;
   }
   if (name === 'runtime') {
