@@ -1,4 +1,4 @@
-import { currentRun } from '../controller/operations.js';
+import { currentRun } from '../tasks/state.js';
 import { deriveFlowView } from '../controller/flow-state.js';
 import type { FlowDefinition } from '../project/config/index.js';
 import type { Ledger } from '../storage/ledger/types.js';

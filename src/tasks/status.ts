@@ -1,4 +1,4 @@
-import { currentRun } from '../controller/operations.ts';
+import { currentRun } from './state.js';
 import type { Task, TaskActivity } from '../storage/ledger/types.ts';
 
 export const DEFAULT_ACTIVITY_STALE_MS = 120_000;

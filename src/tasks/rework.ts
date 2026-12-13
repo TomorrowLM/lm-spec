@@ -1,7 +1,7 @@
 import type { DesignContext } from '../documents/design/context.js';
 import { reworkPath } from '../documents/design/context.js';
 import type { SessionRef, Task } from '../storage/ledger/types.js';
-import { taskReworkCount, taskSession } from '../controller/operations.js';
+import { taskReworkCount, taskSession } from './state.js';
 import type { AgentAdapter } from '../adapters/types.js';
 
 export interface ReworkContext {

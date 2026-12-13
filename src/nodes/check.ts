@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { projectPath } from '../project/config/index.js';
 import { evidencePath, type DesignContext } from '../documents/design/context.js';
-import { taskAttempt } from '../controller/operations.js';
+import { taskAttempt } from '../tasks/state.js';
 import type { Ledger } from '../storage/ledger/types.js';
 import { nodeOutputPaths } from './outputs.js';
 

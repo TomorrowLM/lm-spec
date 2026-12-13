@@ -85,6 +85,7 @@ flowchart TB
     CLI -->|查询| Ledger[("tasks.json<br/>任务与流程状态")]
     CLI -->|等待状态变化| Waiter["编排等待器<br/>flow wait 有界轮询"]
     CLI --> Docs["文档管理"]
+    CLI -->|节点状态同步用例| FlowSync["application/flow-sync"]
 
     Init -->|先选择模板，再选择资源| Builtins["内置模板与资源<br/>通用、页面流程、技能、文档模板"]
     Init -->|核对服务名，写入本机可用清单| MCP["MCP 资源<br/>Agent 配置中的服务名"]
@@ -94,13 +95,17 @@ flowchart TB
     Init -->|建立缺失配置| Config["项目配置<br/>路径、流程选择与可选覆盖"]
     Runner -->|读取| Config
     Runner -->|选用流程等资源| Builtins
-    Runner -->|读写状态| Ledger
+    Runner -->|执行账本操作| Controller["controller/<br/>账本操作与流程状态规则"]
+    Controller -->|读写状态| Ledger
     Waiter -->|读取同一份状态| Ledger
     Waiter -->|返回当前状态与 nextActions| User
 
+    FlowSync -->|推导节点状态| Controller
+    FlowSync -->|读取与同步账本| Runner
     Runner -->|调度| Executor["节点执行接口"]
     Executor --> Local["内置节点<br/>确认、检查、文档"]
     Executor --> Adapter["Agent 适配层"]
+    Local --> FlowSync
     Local --> Docs
     Builtins -->|同名覆盖解析文档模板| Templates["文档模板<br/>骨架写入简报与返工文档"]
     Templates --> Docs
@@ -122,6 +127,7 @@ flowchart TB
 | 层次 | 职责 |
 | --- | --- |
 | CLI 入口 | 提供初始化、需求、流程、任务、确认、检查命令；人和 Agent 使用同一套命令 |
+| 应用用例 | 编排跨模块动作，例如读取账本、推导节点状态，再通过运行进程提交同步操作 |
 | 运行进程 | 按需启动，接收命令请求并推进流程；CLI 命令结束后可继续运行。端点按工作区派生，lock 文件记录 pid 与 token，重复启动会被拒绝 |
 | 项目初始化 | 展示内置资源并由用户选择确认；按用户选择接入或跳过 `AGENTS.md` 管理段，为缺失的项目配置建立骨架 |
 | 配置解析 | 合并内置默认与项目覆盖，解析输出路径、命名格式与适配器参数 |
@@ -136,7 +142,7 @@ flowchart TB
 
 运行进程与流程中控的关系如下。图中只将已明确由运行进程承载的流程中控画在进程边界内，任务管理、适配器及存储作为协作模块展示。
 
-源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责状态规则和流程状态视图，`orchestration/` 汇总主会话所需状态并实现等待器，`tasks/` 包含任务创建、标识和续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查；配置和项目初始化、资源发现、MCP、文档及账本代码分别位于 `project/`、`resources/`、`mcp/`、`documents/` 和 `storage/`。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。宿主通知能力属于宿主插件，不把 DSH API 硬编码进跨宿主 CLI 核心。
+源码按上述职责拆分：`cli/` 提供命令入口，`application/` 编排跨模块用例，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态并实现等待器，`tasks/` 包含任务创建、标识、状态查询和续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查；配置和项目初始化、资源发现、MCP、文档及账本代码分别位于 `project/`、`resources/`、`mcp/`、`documents/` 和 `storage/`。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。宿主通知能力属于宿主插件，不把 DSH API 硬编码进跨宿主 CLI 核心。
 
 当前源码目录如下。npm 命令只从 `bin/lm-spec.js` 进入，再调用 `src/cli/index.ts` 的构建产物；模块搬迁后不保留旧路径的转发文件。构建先清理 `dist/`，避免旧编译入口混入安装包。
 
@@ -146,6 +152,7 @@ src/
 ├── cli/
 │   ├── commands/             # 命令处理
 │   └── wizard/               # 初始化和资源配置向导
+├── application/              # 编排跨模块用例（例如按 flow 同步节点状态）
 ├── controller/               # 流程状态和账本操作规则
 ├── orchestration/
 │   ├── coordinator.ts        # 汇总节点、任务状态与下一步动作
@@ -173,7 +180,8 @@ src/
 ├── runtime/                  # 运行进程、客户端、通信和锁
 ├── storage/
 │   └── ledger/               # 账本文件读写与结构
-└── tasks/                    # 任务标识、创建和返工
+└── tasks/                    # 任务创建、状态、标识和返工
+    └── state.ts              # 任务运行记录、会话与返工状态查询
 ```
 
 ```mermaid

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../../controller/operations.js';
+import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../../tasks/state.js';
 import { readLedger } from '../../storage/ledger/index.js';
 import type { FlowNode, Ledger, Verdict } from '../../storage/ledger/types.js';
 import { createAdapter, detectHost } from '../../adapters/index.js';

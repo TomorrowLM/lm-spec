@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../controller/operations.js';
+import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../tasks/state.js';
 import { readLedger } from '../storage/ledger/index.js';
 import type { FlowNode, Ledger, Verdict } from '../storage/ledger/types.js';
 import { createAdapter, detectHost } from '../adapters/index.js';
@@ -41,8 +41,8 @@ export async function readJsonFile(root: string, relative: string, label: string
   return JSON.parse(text) as PlainObject;
 }
 
-import { syncNodeStatuses } from '../controller/sync.js';
-export { syncNodeStatuses } from '../controller/sync.js';
+import { syncNodeStatuses } from '../application/flow-sync.js';
+export { syncNodeStatuses } from '../application/flow-sync.js';
 
 /** 优先读取 --design；--change 用于旧命令兼容。 */
 export async function resolveDesign(root: string, parsed: ParsedArgs, command: string, position = -1): Promise<DesignContext> {

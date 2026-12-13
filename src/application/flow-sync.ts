@@ -1,8 +1,9 @@
 import type { DesignContext } from '../documents/design/context.js';
 import type { Ledger } from '../storage/ledger/types.js';
+import { deriveFlowView } from '../controller/flow-state.js';
 import { runOperation } from '../runtime/client.js';
-import { deriveFlowView } from './flow-state.js';
 
+/** Synchronize ledger node statuses with the status derived from the flow and its tasks. */
 export async function syncNodeStatuses(root: string, context: DesignContext, relativeLedger: string): Promise<Ledger> {
   const ledger = await runOperation(root, relativeLedger, { type: 'status' });
   const view = deriveFlowView(ledger, context.flow);
@@ -12,4 +13,3 @@ export async function syncNodeStatuses(root: string, context: DesignContext, rel
   }
   return ledger;
 }
-

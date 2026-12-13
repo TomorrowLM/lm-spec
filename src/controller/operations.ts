@@ -3,6 +3,8 @@ import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promis
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import type { TaskStatus, NodeStatus, FlowNode, Verdict, SessionRef, TaskInput, Iteration, Task, Ledger, Operation } from '../storage/ledger/types.ts';
+import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../tasks/state.js';
+export { currentRun, taskAttempt, taskReworkCount, taskSession } from '../tasks/state.js';
 
 /** 中控推导状态的推进顺序：同步只允许前进，不允许回退。 */
 const NODE_RANK: NodeStatus[] = ['pending', 'ready', 'waiting', 'running', 'blocked', 'failed', 'completed', 'reviewed'];
@@ -56,23 +58,6 @@ function taskFor(ledger: Ledger, taskId: string): Task {
   return task;
 }
 
-/** 新账本从运行记录读取会话，旧账本回退顶层字段。 */
-export function taskSession(task: Task): SessionRef | undefined {
-  if (task.status === 'pending') return undefined;
-  const latestRun = currentRun(task);
-  if (!latestRun) return task.sessionRef;
-  if (latestRun.sessionRef) return latestRun.sessionRef;
-  if (!latestRun.reworkId) return undefined;
-  return task.runtimes?.slice(0, -1).reverse().find(item => item.sessionRef)?.sessionRef ?? task.sessionRef;
-}
-
-/** 新账本以返工列表为准，旧账本保留独立计数。 */
-export function taskReworkCount(task: Task): number {
-  return task.reworks?.length ?? task.reworkCount ?? 0;
-}
-
-export function taskAttempt(task: Task): number { return task.attempt ?? (taskReworkCount(task) + (task.status === 'rework_requested' ? 0 : 1)); }
-export function currentRun(task: Task) { return task.runtimes?.at(-1); }
 function blockRun(task: Task, reason: string): void {
   task.status = 'blocked'; task.diagnostic = reason;
   const run = currentRun(task);
