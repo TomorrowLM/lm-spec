@@ -189,7 +189,9 @@ lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD
 
 `--host-status` 支持 `running`、`completed`、`failed` 和 `unknown`。它只更新 Agent 状态观察，不代替子代理执行 `task submit`；账本任务状态仍由 `submit`、`review` 等 CLI 命令管理。节点子代理的通知也不代表节点已完成，主 Agent 检查输出后再运行 `lm-spec node complete`。
 
-没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。命令默认最多等待 30 秒，返回节点/任务状态和下一步动作；普通进度心跳不会唤醒它。超时后可处理其他任务，再次调用。Copilot 等没有宿主查询接口的环境仍以任务提交、节点完成和最近进度回报为准。
+没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。命令默认最多等待 30 秒，返回节点/任务状态和下一步动作；普通进度心跳不会唤醒它。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。超时后可处理其他任务，再次调用。Copilot 等没有宿主查询接口的环境仍以任务提交、节点完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
+
+Copilot 用户级 hook 安装在 `%USERPROFILE%\.copilot\hooks`（或 `COPILOT_HOME/hooks`），也可运行 `lm-spec hooks install [--preview]` 单独管理。hook 配置与脚本使用独立的 lm-spec 文件，不覆盖其他 hook。Copilot hook 受宿主策略和运行环境控制；Copilot hooks 文档为 CLI 记录了连续阻止 8 次的保护上限，VS Code 的具体行为以当前宿主版本为准。hook 用于阻止常规提前结束，不能替代主 Agent 持续处理并审查；只有所有相关任务均为 `reviewed` 时才允许正常结束。
 
 只有用户明确要求时，才使用 `lm-spec task reset <taskId[,taskId...]> --design <需求标识> --note "原因"` 将指定的 `pending`、`running` 或 `blocked` 任务状态重置为 `pending`。命令保留所有运行历史并记录重置前状态；它不会停止宿主中可能仍在运行的 Agent。已完成、已审查或失败的任务不能通过此命令重置。
 
@@ -243,7 +245,7 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | --- | --- |
 | `lm-spec init` | 初始化项目 |
 | `lm-spec config user` | 交互设置个人资源和写入位置 |
-| `lm-spec setup` | 首次接入已有项目；与完整 `update` 执行同一流程 |
+| `lm-spec setup` | 首次接入已有项目；与完整 `update` 执行同一流程，并安装用户级 Copilot Stop hook |
 | `lm-spec update` | 编辑配置或流程后执行完整同步；先以流程模板同步团队节点资源，再同步本机资源和缓存 |
 | `lm-spec update config` | 将团队节点资源配置同步到流程模板 |
 | `lm-spec update template` | 将流程模板中的节点资源同步到团队配置 |
@@ -286,6 +288,7 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec feature apply` | 写入已预览的功能说明 |
 | `lm-spec runtime` | 前台启动流程运行进程 |
 | `lm-spec runtime stop` | 停止当前工作区的运行进程 |
+| `lm-spec hooks install` | 安装用户级 Copilot agentStop 门禁；支持 `--preview` |
 
 `lm-spec clean` 会删除项目 `.spec` 和 lm-spec 管理内容；公共 `lm-spec` 技能可能被其他项目共用，清理前先执行 `lm-spec clean --preview` 查看预览，或使用 `--keep-shared` 保留公共技能。更多参数可运行 `lm-spec <命令> --help`。
 

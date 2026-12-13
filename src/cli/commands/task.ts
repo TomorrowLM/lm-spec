@@ -9,6 +9,7 @@ import { applyNodeResources, loadFlow, projectPath, readLayered, readYaml, valid
 import { hasFlag, flagValue, parseArgs, requireValue, workspaceRoot, type ParsedArgs } from '../args.js';
 import { deriveFlowView, mergePlan } from '../../controller/flow-state.js';
 import { runOperation } from '../../runtime/client.js';
+import { registerActiveTaskProject } from '../../resources/active-task-projects.js';
 import { runtimeEndpoint } from '../../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../../nodes/outputs.js';
@@ -37,6 +38,7 @@ import { selectDispatchAgent, startAgentTask } from '../../nodes/agent.js';
 import { checkDeclaredOutputs } from '../../nodes/check.js';
 import { resolveReworkContext, resumeOriginalSession } from '../../tasks/rework.js';
 import { createTask, prepareTaskNode } from '../../tasks/create.js';
+import { taskWorkspaceRoot } from '../../tasks/workspace.js';
 import { taskStatusView } from '../../tasks/status.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from '../shared.js';
@@ -59,9 +61,6 @@ export async function commandStart(root: string, parsed: ParsedArgs): Promise<vo
   const levelSource = requested ? '命令行显式指定' : judged.source;
   await mkdir(context.designDir, { recursive: true });
   for (const dir of [context.config.output.design.tasksDir ?? 'tasks', 'results', 'reworks', 'evidence', 'assets']) await mkdir(await projectPath(root, path.posix.join(context.designRef, dir)), { recursive: true });
-  // 旧流程可能仍声明 spec 路径；只为这些流程创建旧目录，保留已定制流程兼容。
-  const flowText = JSON.stringify(context.flow);
-  if (flowText.includes('{specDir}') || flowText.includes('{designDir}/spec/') || flowText.includes('{changeDir}/spec/')) await mkdir(await projectPath(root, path.posix.join(context.designRef, context.config.output.design.specDir ?? 'spec')), { recursive: true });
   const plan = mergePlan(context.flow, level);
   const ledger = await runOperation(root, relative, { type: 'initialize', designId: context.designId, flow: context.flowName, nodes, level, title, ...plan });
   const entryRelative = path.posix.join(context.designRef, context.config.output.design.entry ?? 'index.md');
@@ -137,6 +136,7 @@ export async function commandTaskAdd(root: string, parsed: ParsedArgs): Promise<
   const mode = flagValue(parsed.flags, 'mode');
   if (mode && mode !== 'inline' && mode !== 'subagent') throw new Error('--mode 只能是 inline 或 subagent');
   if (mode && hasFlag(parsed.flags, 'manual')) throw new Error('--mode 与 --manual 不能同时使用');
+  await registerActiveTaskProject(root);
   output(await createTask(root, context, prepared, { nodeId, title, id: flagValue(parsed.flags, 'id'), dependsOn, resources, writeScope,
     agent: flagValue(parsed.flags, 'agent') ?? 'auto', manual: hasFlag(parsed.flags, 'manual'), mode: mode as 'inline' | 'subagent' | undefined, parallel: hasFlag(parsed.flags, 'parallel') }));
 }
@@ -162,6 +162,7 @@ export async function commandTaskReset(root: string, parsed: ParsedArgs): Promis
     return { id, from: task.status, runId: currentRun(task)?.id ?? null };
   });
   const updated = await runOperation(root, relative, { type: 'resetTasks', taskIds: rawIds, note });
+  await registerActiveTaskProject(root);
   output({ message: '任务账本状态已初始化为 pending', designId: context.designId, revision: updated.revision, reset: current.map(item => ({ ...item, to: 'pending' })), warning: '此次操作只重置账本状态并保留运行历史；不会停止宿主中可能仍在运行的 Agent。' });
 }
 
@@ -250,6 +251,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const current = await syncNodeStatuses(root, context, relative);
   const pendingTask = current.tasks.find(item => item.id === taskId);
   if (!pendingTask) throw new Error(`任务不存在：${taskId}`);
+  await registerActiveTaskProject(root);
   const node = context.flow.nodes.find(item => item.id === pendingTask.nodeId);
   if (!node) throw new Error(`任务 ${taskId} 关联的流程节点不存在：${pendingTask.nodeId}`);
   const inline = pendingTask.execution?.mode === 'inline' || hasFlag(parsed.flags, 'manual');
@@ -259,6 +261,10 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
     flow: typeof flowDefaults?.executor === 'string' ? flowDefaults.executor : undefined,
     project: typeof agents?.default === 'string' ? agents.default : undefined,
   });
+  // Copilot 的聊天上下文应落在任务仓库；账本仍由下方显式 --cwd 指向 lm-spec 项目。
+  const agentWorkspaceRoot = kind === 'copilot'
+    ? taskWorkspaceRoot(root, pendingTask.writeScope ?? [])
+    : root;
   // Resolve and validate before dispatchIntent. A missing or invalid adapter must not create
   // a starting runtime or turn a still-pending task into blocked.
   if (!inline) requireDispatchAgent(kind);
@@ -269,8 +275,10 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const briefAbsolute = await projectPath(root, briefRelative);
   await mkdir(path.dirname(briefAbsolute), { recursive: true });
   if (!task.task) await writeFile(briefAbsolute, await taskBrief(context, node, task as unknown as PlainObject, ledger.title, runId), 'utf8');
-  const files = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
-  let prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。开始工作和每个重要阶段完成后，在工作区 ${root} 执行 lm-spec task progress ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。完成后必须执行 lm-spec task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
+  // Copilot 已切到目标仓库，简报和附加资料改用绝对路径确保仍能读取 Portal 下的文件。
+  const filePaths = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) || path.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
+  const files = filePaths.map(item => path.isAbsolute(item) ? item : path.resolve(root, item));
+  let prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。开始工作和每个重要阶段完成后，执行 lm-spec --cwd "${root}" task progress ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。完成后必须执行 lm-spec --cwd "${root}" task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
   if (inline) {
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
     output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
@@ -303,7 +311,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   }
   const launch = await startAgentTask({ root, ledgerPath: relative, taskId, runId, kind,
     options: () => adapterOptions(context, kind),
-    request: { workspaceRoot: root, prompt, files, sessionId: taskSession(task)?.sessionId } });
+    request: { workspaceRoot: agentWorkspaceRoot, prompt, files, sessionId: taskSession(task)?.sessionId } });
   if (launch.status === 'blocked') {
     output({ message: `任务未启动：${taskId}`, reason: launch.reason, briefFile: briefRelative,
       ...(launch.startError ? { note: '任务已记为 blocked；确认宿主可用后 lm-spec task resume 继续，或重新派发。' } : {}) });
@@ -320,6 +328,7 @@ export async function commandSubmit(root: string, parsed: ParsedArgs): Promise<v
   const ledger = await readLedger(await projectPath(root, relative));
   const task = ledger.tasks.find(item => item.id === taskId);
   if (!task) throw new Error(`任务不存在：${taskId}`);
+  await registerActiveTaskProject(root);
   const runId = flagValue(parsed.flags, 'run-id');
   if (task.attempt === undefined && !runId) throw new Error('submit 需要 --run-id <本次运行 ID>；请从派发结果取得');
   let verdict: Verdict;
@@ -348,6 +357,7 @@ export async function commandSubmit(root: string, parsed: ParsedArgs): Promise<v
 export async function commandReview(root: string, parsed: ParsedArgs): Promise<void> {
   const taskId = requirePosition(parsed, 0, 'review', '<taskId> --pass|--rework --note "..."');
   const context = await resolveDesign(root, parsed, 'review');
+  await registerActiveTaskProject(root);
   const passed = hasFlag(parsed.flags, 'pass');
   if (!passed && !hasFlag(parsed.flags, 'rework')) throw new Error('review 需要 --pass 或 --rework');
   const relative = await ledgerPath(context);
@@ -382,6 +392,7 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
   const ledger = await readLedger(await projectPath(root, relative));
   const task = ledger.tasks.find(item => item.id === taskId);
   if (!task) throw new Error(`任务不存在：${taskId}`);
+  await registerActiveTaskProject(root);
   if (task.status !== 'rework_requested') throw new Error(`任务 ${taskId} 当前为 ${task.status}，没有待执行的返工`);
   const { session, kind, reworkFile, maxAttempts } = resolveReworkContext(context, task);
   if (kind === 'manual') {

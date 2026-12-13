@@ -40,7 +40,6 @@ export function configDocument(selection: InitSelection, variables: PlainObject 
         dir: DEFAULTS.designsDir,
         folder: '{date}-{slug}-design',
         entry: 'index.md',
-        specDir: 'spec',
         tasksDir: 'tasks',
         ledger: 'tasks.json',
         results: 'results/{taskId}.md',

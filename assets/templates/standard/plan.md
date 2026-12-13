@@ -2,7 +2,7 @@
 
 - 需求标识：{designId}
 - 节点：{nodeName}（{nodeId}）
-- 依据方案：{specDir}
+- 依据方案：{entryFile}
 
 ## 任务拆分
 

@@ -38,3 +38,8 @@ export function hasActionableWork(ledger: Ledger, flow: FlowDefinition): boolean
   const snapshot = createFlowSnapshot(ledger, flow);
   return snapshot.nextActions.length > 0 || snapshot.flowStatus !== 'running';
 }
+
+/** A running task or an unconfirmed dispatch must finish before the parent waits or stops. */
+export function hasInFlightTasks(ledger: Ledger): boolean {
+  return ledger.tasks.some(task => task.status === 'running' || task.dispatch === 'intent');
+}

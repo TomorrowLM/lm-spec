@@ -58,7 +58,12 @@ function taskFor(ledger: Ledger, taskId: string): Task {
 
 /** 新账本从运行记录读取会话，旧账本回退顶层字段。 */
 export function taskSession(task: Task): SessionRef | undefined {
-  return task.runtimes?.slice().reverse().find(item => item.sessionRef)?.sessionRef ?? task.sessionRef;
+  if (task.status === 'pending') return undefined;
+  const latestRun = currentRun(task);
+  if (!latestRun) return task.sessionRef;
+  if (latestRun.sessionRef) return latestRun.sessionRef;
+  if (!latestRun.reworkId) return undefined;
+  return task.runtimes?.slice(0, -1).reverse().find(item => item.sessionRef)?.sessionRef ?? task.sessionRef;
 }
 
 /** 新账本以返工列表为准，旧账本保留独立计数。 */
@@ -233,7 +238,9 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         if (task.status !== 'running' && task.status !== 'blocked') throw new Error('任务不在 running 或 blocked 状态');
         if (task.status === 'blocked' && task.reworks?.find(item => item.id === task.currentRework)?.status === 'requested') throw new Error('返工尚未启动，不能通过 resume 绕过返工限制');
         if (!operation.sessionRef || typeof operation.sessionRef.kind !== 'string') throw new Error('缺少会话标识');
-        if (taskSession(task) && JSON.stringify(taskSession(task)) !== JSON.stringify(operation.sessionRef)) throw new Error('会话标识与账本记录不一致，无法确认是原会话');
+        const lastRun = currentRun(task);
+        const expectedSession = lastRun?.status === 'starting' && operation.runId === lastRun.id ? lastRun.sessionRef : taskSession(task);
+        if (expectedSession && JSON.stringify(expectedSession) !== JSON.stringify(operation.sessionRef)) throw new Error('会话标识与账本记录不一致，无法确认是原会话');
         task.status = 'running'; if (!task.runtimes) task.sessionRef = operation.sessionRef; if (task.attempt !== undefined) task.dispatch = 'started'; delete task.diagnostic;
         if (task.execution && operation.sessionRef.kind === 'manual') task.execution.mode = 'inline';
         if (task.runtimes) {
@@ -260,6 +267,8 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
           run.status = 'running';
           run.sessionRef = { kind: run.sessionRef?.kind ?? run.agent ?? 'dsh-subagent', sessionId };
         }
+        // 子代理的精确 runId 首次主动回报，足以确认宿主返回的启动请求已进入执行态。
+        if (run?.status === 'starting' && operation.source === 'agent' && operation.runId === run.id) run.status = 'running';
         const tool = operation.tool?.trim();
         if (tool && tool.length > 500) throw new Error('tool 不能超过 500 个字符');
         if (task.execution || task.attempt === undefined) {

@@ -13,7 +13,7 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 显式并行并等
   const flow = await loadFlow(root, 'front-end', {}, {
     output: {
       root: 'docs',
-      design: { dir: 'design', folder: '{date}-{slug}-design', entry: 'index.md', specDir: 'spec', evidence: 'evidence.md', results: 'results/{taskId}.md' },
+      design: { dir: 'design', folder: '{date}-{slug}-design', entry: 'index.md', evidence: 'evidence.md', results: 'results/{taskId}.md' },
       features: { dir: 'features', document: 'README.md', registry: { file: 'registry.md', entry: { title: '', path: '', description: '', design: '' } } },
     },
   })

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,6 +55,17 @@ async function workspace() {
 
 async function changeId(root) {
   return (await readdir(path.join(root, 'docs', 'design')))[0];
+}
+
+async function fakeCodeCommand(root) {
+  const windows = process.platform === 'win32';
+  const command = path.join(root, windows ? 'fake-code.cmd' : 'fake-code');
+  const script = windows
+    ? '@echo off\r\ncd > "%LM_SPEC_TEST_CWD_FILE%"\r\n> "%LM_SPEC_TEST_ARGS_FILE%" echo %*\r\nexit /b 0\r\n'
+    : '#!/bin/sh\npwd > "$LM_SPEC_TEST_CWD_FILE"\nprintf \'%s\\n\' "$@" > "$LM_SPEC_TEST_ARGS_FILE"\n';
+  await writeFile(command, script, 'utf8');
+  if (!windows) await chmod(command, 0o755);
+  return command;
 }
 
 test('门控阻止跳过前置：未调研不能建下游任务，也不能提前确认', async () => {
@@ -281,6 +292,13 @@ test('执行器缺失或无效时派发前拒绝，账本不生成运行记录',
 test('VS Code 中 agent:auto 使用项目默认 Copilot 执行器正常派发', async () => {
   const root = await workspace();
   try {
+    const targetRoot = path.join(root, 'target-repository');
+    await mkdir(path.join(targetRoot, 'src'), { recursive: true });
+    const gitInit = spawnSync('git', ['init', targetRoot], { encoding: 'utf8' });
+    assert.equal(gitInit.status, 0, gitInit.stderr);
+    const command = await fakeCodeCommand(root);
+    const cwdFile = path.join(root, 'copilot-cwd.txt');
+    const argsFile = path.join(root, 'copilot-args.txt');
     const config = (await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8')).replace(
       'agents:\n  default: copilot\n',
       `agents:\n  default: copilot\n  copilot:\n    command: ${JSON.stringify(process.execPath)}\n`,
@@ -288,11 +306,20 @@ test('VS Code 中 agent:auto 使用项目默认 Copilot 执行器正常派发', 
     await writeFile(path.join(root, '.spec', 'config.yaml'), config);
     cli(root, 'task', 'start', 'demo', '--title', '示例');
     const id = await changeId(root);
-    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--write-scope', targetRoot, '--change', id);
 
-    const dispatched = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '' }, 'task', 'dispatch', 'task-0001', '--change', id);
+    const dispatched = cliEnv(root, {
+      VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '',
+      LM_SPEC_CODE_CLI: command,
+      LM_SPEC_TEST_CWD_FILE: cwdFile,
+      LM_SPEC_TEST_ARGS_FILE: argsFile,
+    }, 'task', 'dispatch', 'task-0001', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
     assert.equal(dispatched.json.executor, 'copilot');
+    assert.equal((await readFile(cwdFile, 'utf8')).trim(), targetRoot);
+    const copilotArgs = await readFile(argsFile, 'utf8');
+    assert.ok(copilotArgs.includes(path.resolve(root, dispatched.json.briefFile)));
+    assert.ok(copilotArgs.includes('--cwd') && copilotArgs.includes(root) && copilotArgs.includes('task progress'));
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(ledger.tasks[0].status, 'running');
     assert.equal(ledger.tasks[0].runtimes[0].agent, 'copilot');

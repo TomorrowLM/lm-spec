@@ -37,7 +37,8 @@ import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, com
 import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskReset, commandTaskConfigure, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
 import { commandNodeComplete, commandNodePrompt } from './commands/node.js';
 import { commandUserConfig, commandUpdate, commandUpgrade } from './commands/user.js';
-import { commandFlowWait } from './commands/flow.js';
+import { commandFlowActiveTasks, commandFlowWait } from './commands/flow.js';
+import { syncCopilotStopHook } from '../resources/copilot-hooks.js';
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
   upgrade: commandUpgrade,
   init: commandInit,
@@ -113,7 +114,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
   setup: [
     'lm-spec setup [--preview]',
     '',
-    '同步 config 中的资源。缺失技能按 resources.skillInstall 安装，自动注入并更新公共 lm-spec 技能；',
+    '同步 config 中的资源。缺失技能按 resources.skillInstall 安装，自动注入并更新公共 lm-spec 技能；安装或更新用户级 Copilot agentStop hook；',
     'local 模式为可自动配置的缺失 MCP 写入 resources.mcpTargets，已有服务不覆盖；gateway 模式写入一条聚合 MCP。',
     '需凭据或不支持自动配置的 MCP 会提示处理方式；完成后重建缓存并返回资源状态。--preview 只展示拟执行动作。',
   ],
@@ -211,11 +212,17 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '',
     '一般由命令按需拉起，连续空闲后自退；移除工作区前建议先 stop。',
   ],
+  hooks: [
+    'lm-spec hooks install [--preview]',
+    '',
+    '安装用户级 Copilot agentStop hook；setup 也会自动同步。账本中仍有未审查或未解决的任务时，Copilot 会要求主 Agent 继续处理。',
+  ],
   flow: [
     'lm-spec flow wait [--design <标识>] [--interval-ms 1000] [--timeout-ms 30000]',
+    'lm-spec flow active-tasks            列出所有需求账本中尚未 reviewed 的任务（JSON）',
     '',
     '等待账本出现有意义的状态变化，再返回节点、任务状态及 nextActions。普通进度心跳不会重复唤醒。',
-    '默认等待 30 秒；超时返回当前快照，主 Agent 可继续处理其他工作后再次调用。存在可处理动作时立即返回。',
+    '默认等待 30 秒；超时返回当前快照。没有运行中任务时，存在可处理动作会立即返回；仍有并行任务运行时，即使流程整体 blocked 也继续等待状态变化。',
     'DSH 可由宿主插件在子代理结束时通知主会话；没有通知 API 的宿主使用此命令轮询。',
   ],
 };
@@ -230,8 +237,9 @@ export async function main(argv: string[]): Promise<void> {
     output([`lm-spec ${name}`, '', ...usage].join('\n'));
     return;
   }
-  const globalCommands = new Set(['login', 'credentials', 'catalog', 'agents', 'mcp', 'serve', 'runtime', 'skill']);
-  if (!globalCommands.has(name) && name !== 'init') await registerProject(root);
+  const globalCommands = new Set(['login', 'credentials', 'catalog', 'agents', 'mcp', 'serve', 'runtime', 'skill', 'hooks']);
+  const checkingActiveTasks = name === 'flow' && parsed.positional[0] === 'active-tasks';
+  if (!globalCommands.has(name) && name !== 'init' && !checkingActiveTasks) await registerProject(root);
   if (name === 'init') {
     await commandInit(root, parsed);
     await registerProject(root);
@@ -270,7 +278,15 @@ export async function main(argv: string[]): Promise<void> {
   if (name === 'flow') {
     const sub = parsed.positional.shift();
     if (sub === 'wait') await commandFlowWait(root, parsed);
-    else throw new Error('flow 需要 wait');
+    else if (sub === 'active-tasks') await commandFlowActiveTasks(root);
+    else throw new Error('flow 需要 wait|active-tasks');
+    return;
+  }
+  if (name === 'hooks') {
+    const sub = parsed.positional.shift();
+    if (sub !== 'install') throw new Error('hooks 需要 install');
+    const result = await syncCopilotStopHook(hasFlag(parsed.flags, 'preview'));
+    output({ ...result, message: result.warning ? 'Copilot Stop hook 未安装' : 'Copilot Stop hook 安装处理完成' });
     return;
   }
   if (name === 'runtime') {

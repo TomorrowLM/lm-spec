@@ -84,7 +84,6 @@ export async function loadProject(root: string): Promise<{ config: ProjectConfig
   features.document ??= raw.features.mode === 'page' ? features.page : features.module;
   design.folder ??= '{date}-{slug}-design';
   design.entry ??= 'index.md';
-  design.specDir ??= 'spec';
   design.tasksDir ??= 'tasks';
   design.ledger ??= 'tasks.json';
   design.results ??= 'results/{taskId}.md';

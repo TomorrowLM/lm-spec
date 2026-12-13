@@ -57,7 +57,12 @@ function inputArtifacts(context: DesignContext, ledger: Ledger, node: PlainObjec
 export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: PlainObject): string {
   const prereqs = node.prerequisites ?? {};
   const inputs = inputArtifacts(context, ledger, node);
-  const outputs = nodeOutputSpecs(context, node);
+  const tasks = ledger.tasks.filter(task => task.nodeId === node.id);
+  // taskExecution 节点的输出模板通常包含 taskId；节点输入卡没有单个任务上下文，
+  // 因此直接列出账本中每个任务的结果文件，具体模板仍由 task dispatch 简报展开。
+  const outputs: { file: string; template?: string }[] = node.taskExecution === true
+    ? tasks.map(task => ({ file: task.resultFile }))
+    : nodeOutputSpecs(context, node);
   const skills = (prereqs.skills ?? []).map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean);
   const mcpEntries = (prereqs.mcp ?? []).map((item: any) => typeof item === 'string'
     ? { server: item, required: false, tools: [], hostProvided: true }
@@ -92,7 +97,6 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
   const peers = group
     ? context.flow.nodes.filter(item => (item.execution as PlainObject | undefined)?.group === group && item.id !== node.id).map(item => `${item.name ?? item.id} (${item.id})`)
     : [];
-  const tasks = ledger.tasks.filter(task => task.nodeId === node.id);
   const lines = [
     `# 节点执行输入：${node.name ?? node.id} (${node.id})`,
     '',

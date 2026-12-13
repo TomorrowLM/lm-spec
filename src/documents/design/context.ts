@@ -159,7 +159,6 @@ export function nodeVariables(context: DesignContext, extra: PlainObject = {}): 
     designId: context.designId,
     changeId: context.designId,
     entryFile: designRelative(context, context.config.output.design.entry ?? 'index.md'),
-    specDir: designRelative(context, context.config.output.design.specDir ?? 'spec'),
     tasksDir: designRelative(context, context.config.output.design.tasksDir ?? 'tasks'),
     nodeEvidence: context.config.output.design.evidence ?? 'evidence/{nodeId}.md',
     ...extra,

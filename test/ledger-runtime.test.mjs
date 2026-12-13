@@ -99,7 +99,27 @@ test('task reset 只重置明确指定的非终态任务并保留运行历史', 
     assert.deepEqual(ledger.tasks.slice(1).map(task => task.runtimes), historiesBefore, '已有运行记录保持原样');
     assert.deepEqual(ledger.tasks.slice(1).map(task => task.resetHistory?.at(-1)?.from), ['blocked', 'running', 'pending']);
     assert.ok(ledger.tasks.slice(1).every(task => task.resetHistory?.at(-1)?.note === '用户请求初始化任务状态'));
+    assert.equal(ledgerModule.taskSession(ledger.tasks[2]), undefined, '重置后的 pending 任务不复用旧运行会话');
     await assert.rejects(() => apply(ledger, { type: 'resetTasks', taskIds: ['task-0001'], note: '不允许重置已审查任务' }), /pending、running 或 blocked/);
+
+    ledger = await apply(ledger, { type: 'dispatchIntent', taskId: 'task-0003', runId: 'run-4' });
+    assert.equal(ledgerModule.taskSession(ledger.tasks[2]), undefined, '新 run 启动前不暴露历史会话');
+    ledger = await apply(ledger, { type: 'markRunning', taskId: 'task-0003', runId: 'run-4', sessionRef: { kind: 'copilot-chat', launchedAt: '2026-01-02T00:00:00.000Z' } });
+    assert.equal(ledger.tasks[2].runtimes.at(-1).id, 'run-4');
+    assert.equal(ledger.tasks[2].runtimes.at(-1).status, 'running');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('starting 运行收到当前 Agent 进度后进入 running', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lm-spec-starting-progress-'));
+  try {
+    const apply = (ledger, operation) => ledgerModule.applyOperation(ledger, operation, root);
+    let ledger = ledgerModule.createLedger('design', 'standard', []);
+    ledger = await apply(ledger, { type: 'addTask', task: { id: 't', nodeId: 'implementation', title: 'Task', dependsOn: [], resultFile: 'results/t.md', execution: { mode: 'subagent', agent: 'copilot' } } });
+    ledger = await apply(ledger, { type: 'dispatchIntent', taskId: 't', runId: 'run-starting' });
+    ledger = await apply(ledger, { type: 'progress', taskId: 't', runId: 'run-starting', message: '开始执行', source: 'agent' });
+    assert.equal(ledger.tasks[0].runtimes[0].status, 'running');
+    assert.equal(ledger.tasks[0].runtimes[0].activity.message, '开始执行');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

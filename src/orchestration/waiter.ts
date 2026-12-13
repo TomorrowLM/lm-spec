@@ -1,7 +1,7 @@
 import { readLedger } from '../storage/ledger/index.js';
 import type { Ledger } from '../storage/ledger/types.js';
 import type { FlowDefinition } from '../project/config/index.js';
-import { flowStateSignature, hasActionableWork } from './coordinator.js';
+import { flowStateSignature, hasActionableWork, hasInFlightTasks } from './coordinator.js';
 import type { FlowWaitResult } from './types.js';
 
 /**
@@ -16,7 +16,11 @@ export async function waitForFlowChange(input: {
 }): Promise<FlowWaitResult> {
   const startedAt = Date.now();
   let current = await readLedger(input.ledgerFile);
-  if (hasActionableWork(current, input.flow)) return { reason: 'actionable', changed: false, waitedMs: 0, ledger: current };
+  // A blocked sibling can make the whole flow actionable while parallel tasks still run.
+  // In that case the caller must keep observing the ledger instead of returning immediately.
+  if (hasActionableWork(current, input.flow) && !hasInFlightTasks(current)) {
+    return { reason: 'actionable', changed: false, waitedMs: 0, ledger: current };
+  }
   const baseline = flowStateSignature(current, input.flow);
   const deadline = startedAt + input.timeoutMs;
 

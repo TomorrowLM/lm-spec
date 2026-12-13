@@ -1,15 +1,22 @@
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { ledgerPath } from '../../documents/design/context.js';
+import { ledgerPath, loadProjectContext } from '../../documents/design/context.js';
+import { projectPath } from '../../project/config/index.js';
 import { resolveDesign, output } from '../shared.js';
 import { flagValue, type ParsedArgs } from '../args.js';
 import { waitForFlowChange } from '../../orchestration/waiter.js';
 import { createFlowSnapshot } from '../../orchestration/coordinator.js';
+import { registerActiveTaskProject, unregisterActiveTaskProject } from '../../resources/active-task-projects.js';
 
 function boundedInteger(value: string | undefined, fallback: number, flag: string, min: number, max: number): number {
   if (value === undefined) return fallback;
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < min || parsed > max) throw new Error(`--${flag} 必须是 ${min} 到 ${max} 之间的整数`);
   return parsed;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Wait for one meaningful ledger transition, then return the current workflow snapshot. */
@@ -32,4 +39,69 @@ export async function commandFlowWait(root: string, parsed: ParsedArgs): Promise
     tasks: snapshot.tasks,
     nextActions: snapshot.nextActions,
   });
+}
+
+/** List every task that still needs execution, reconciliation, or main-agent review. */
+export async function commandFlowActiveTasks(root: string): Promise<void> {
+  const project = await loadProjectContext(root);
+  const designsRoot = await projectPath(root, project.designsDir);
+  const ledgerName = String(project.config.output.design.ledger ?? 'tasks.json');
+  let designEntries;
+  try {
+    designEntries = await readdir(designsRoot, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      await unregisterActiveTaskProject(root);
+      output({ activeTasks: [], checkedDesigns: 0 });
+      return;
+    }
+    throw error;
+  }
+
+  const activeTasks: {
+    designId: string;
+    taskId: string;
+    title: string;
+    status: string;
+    dispatch: string | null;
+    runId: string | null;
+  }[] = [];
+  let checkedDesigns = 0;
+  for (const entry of designEntries) {
+    if (!entry.isDirectory()) continue;
+    const ledgerRef = path.posix.join(project.designsDir, entry.name, ledgerName);
+    const ledgerFile = await projectPath(root, ledgerRef);
+    try {
+      await stat(ledgerFile);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    const document: unknown = JSON.parse(await readFile(ledgerFile, 'utf8'));
+    if (!isRecord(document) || !Array.isArray(document.tasks)) {
+      throw new Error(`需求账本结构无效：${ledgerFile}`);
+    }
+    checkedDesigns++;
+    const designId = typeof document.designId === 'string' ? document.designId : entry.name;
+    for (const rawTask of document.tasks) {
+      if (!isRecord(rawTask)) throw new Error(`需求账本任务结构无效：${ledgerFile}`);
+      const taskStatus = typeof rawTask.status === 'string' ? rawTask.status : 'unknown';
+      const dispatch = typeof rawTask.dispatch === 'string' ? rawTask.dispatch : null;
+      if (taskStatus === 'reviewed' && dispatch !== 'intent') continue;
+      const runtimes = Array.isArray(rawTask.runtimes) ? rawTask.runtimes : [];
+      const lastRuntime = runtimes[runtimes.length - 1];
+      activeTasks.push({
+        designId,
+        taskId: typeof rawTask.id === 'string' ? rawTask.id : 'unknown-task',
+        title: typeof rawTask.title === 'string' ? rawTask.title : '',
+        status: taskStatus,
+        dispatch,
+        runId: isRecord(lastRuntime) && typeof lastRuntime.id === 'string' ? lastRuntime.id : null,
+      });
+    }
+  }
+  activeTasks.sort((left, right) => left.designId.localeCompare(right.designId) || left.taskId.localeCompare(right.taskId));
+  if (activeTasks.length) await registerActiveTaskProject(root);
+  else await unregisterActiveTaskProject(root);
+  output({ activeTasks, checkedDesigns });
 }

@@ -29,6 +29,7 @@ import { WizardCancel, runSteps, type WizardIO, type WizardStep } from '../wizar
 import { createTextIO } from '../wizard/text.js';
 import { createTuiIO } from '../wizard/tui.js';
 import { applyClean, previewClean, type CleanPreview } from '../../project/clean/index.js';
+import { syncCopilotStopHook } from '../../resources/copilot-hooks.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from '../shared.js';
 export async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
@@ -317,6 +318,10 @@ export async function commandSetup(root: string, parsed: ParsedArgs, selection?:
     await writeFile(lmSpecSkillFile, lmSpecSkill, 'utf8');
     actions.push(`公共 lm-spec 技能已同步到 ${path.dirname(lmSpecSkillFile)}`);
   }
+
+  const stopHook = await syncCopilotStopHook(previewOnly);
+  if (stopHook.action) actions.push(stopHook.action);
+  if (stopHook.warning) warnings.push(stopHook.warning);
 
   // 1. 缺技能按合并配置的 resources.skillInstall 补装（config.yaml 团队默认，user.yaml 可覆盖）；未配置时默认公共目录。
   const configuredSkills = mergedSkills.filter(name => name !== 'lm-spec');

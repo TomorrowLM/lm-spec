@@ -506,7 +506,6 @@ output:
     dir: design # 相对于 output.root
     folder: "{date}-{slug}-design"
     entry: index.md
-    specDir: spec
     tasksDir: tasks
     ledger: tasks.json
     results: "results/{taskId}.md"
@@ -552,7 +551,7 @@ nodes:
     type: agent
     instructions: "为 {project.projectLabel} 编写方案。"
     outputs:
-      - file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.specDir}/{flow.planName}"
+      - file: "{output.root}/{output.design.dir}/{output.design.folder}/{flow.planName}"
 ```
 
 `{project.projectLabel}` 显式引用项目变量，`{flow.planName}` 显式引用当前流程变量；同名变量按前缀区分，不互相覆盖。`{docsRoot}` 引用统一文档根目录。项目及流程变量用于路径等单个值的引用；首版不设计通过公共变量复用技能或 MCP 列表。所引用的变量未定义时应提示名称并停止相关解析，不生成或同步错误结果。变量中不保存 MCP 密钥或令牌。
@@ -561,7 +560,7 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 流程模板里的文件地址统一放在 `outputs[].file`，路径由 `output` 配置字段组成，例如 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`。生成 `.spec/.cache/flow` 时，CLI 会把这些字段展开为当前项目的有效路径；`{date}`、`{slug}`、`{taskId}`、`{nodeId}` 等只有需求或任务确定后才能得出的值会保留到执行时展开。输出声明不得使用 `{designDir}`、`{featuresDir}` 等 CLI 运行期别名。`output.features.document` 默认由 `features.mode` 从 `output.features.page` 或 `output.features.module` 推导，项目可显式覆盖。
 
-运行期变量包括：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`。指令文本仍可使用 `{designDir}`、`{entryFile}`、`{specDir}`、`{tasksDir}`、`{nodeEvidence}` 等 CLI 运行期别名；它们由当前需求上下文生成，不用于 `outputs[].file`。输出文件名、目录和根路径均从 `output` 配置字段取得。未定义的运行期占位符会报错，不静默保留字面量。
+运行期变量包括：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`。指令文本可使用 `{designDir}`、`{entryFile}`、`{tasksDir}`、`{nodeEvidence}` 等 CLI 运行期变量；它们由当前需求上下文生成，不用于 `outputs[].file`。输出文件名、目录和根路径均从 `output` 配置字段取得。未定义的运行期占位符会报错，不静默保留字面量。
 
 需要贴近 OpenSpec 布局时，可将 `output.root` 设为 `openspec`、`changes.dir` 设为 `changes`、`folder` 设为 `{slug}` 并启用 `archive`；功能说明也会相对于同一根目录组织。
 
@@ -614,7 +613,7 @@ nodes:
       凡能从源码或既有文档确认的事实，不反问用户。
     outputs:
       - template: standard/design
-        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.specDir}/{seq}-design.md"
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{seq}-design.md"
 
   - id: design-approval
     name: 方案确认
@@ -778,7 +777,7 @@ MCP 的「声明」与「获取」分离：
 2. **中控写入**：`review --rework` 按当前流程生成返工文档，使用 `<flow>/rework` 模板。
 3. **按需取用**：证据、功能说明等模板不由命令自动生成，用完整 ID（如 `standard/evidence`、`front-end/feature`）运行 `lm-spec template <模板ID> [--var k=v,...] [--json]` 取得骨架后重定向到目标文件。
 
-渲染只替换已知变量（`title`、`designId`、`flow`、`nodeId`、`nodeName`、`taskId`、`taskTitle`、`attempt`、`resultFile`、`nextResultFile`、`reviewNote`、`specDir`、`designDir`、`date` 及项目变量），未知占位符原样保留并在输出中列出名称，避免静默留空。
+渲染只替换已知变量（`title`、`designId`、`flow`、`nodeId`、`nodeName`、`taskId`、`taskTitle`、`attempt`、`resultFile`、`nextResultFile`、`reviewNote`、`designDir`、`date` 及项目变量），未知占位符原样保留并在输出中列出名称，避免静默留空。
 
 ## 6. 需求研发流程
 
