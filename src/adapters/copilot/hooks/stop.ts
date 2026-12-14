@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { packageRoot } from '../../../project/config/common.js';
 
 const HOOK_CONFIG_NAME = 'lm-spec-agent-stop.json';
 const HOOK_SCRIPT_NAME = 'lm-spec-agent-stop.cjs';
@@ -19,8 +19,6 @@ function hooksDirectory(): string {
 }
 
 function packageAsset(...segments: string[]): string {
-  const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
-  const packageRoot = path.resolve(moduleDirectory, '../../');
   return path.join(packageRoot, ...segments);
 }
 

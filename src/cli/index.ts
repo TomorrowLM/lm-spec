@@ -38,7 +38,7 @@ import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, c
 import { commandNodeComplete, commandNodePrompt } from './commands/node.js';
 import { commandUserConfig, commandUpdate, commandUpgrade } from './commands/user.js';
 import { commandFlowActiveTasks, commandFlowWait } from './commands/flow.js';
-import { syncCopilotStopHook } from '../resources/copilot-hooks.js';
+import { syncCopilotStopHook } from '../adapters/copilot/hooks/stop.js';
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
   upgrade: commandUpgrade,
   init: commandInit,
@@ -106,7 +106,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '选择 GitNexus 后，初始化完成时单独询问是否解析；非交互使用 --gitnexus-index yes|no，默认不解析。',
     '默认只用本地已有版本；允许 npm 下载需另选 --gitnexus-download yes。解析使用 gitnexus@1.6.12 analyze --index-only。',
     '索引目录默认沿用 GitNexus 原生位置 <项目根>/.gitnexus，不额外注入变量；这样 clone 后无论跑 init 还是直接 gitnexus analyze 都落在同一目录，多人协作无需约定。',
-    '--gitnexus-storage <项目内相对路径> 可把索引改到别处（如 .spec/.gitnexus）；实现是给解析子进程注入 GITNEXUS_STORAGE_PATH，analyze 会把该路径写回全局注册表，之后 CLI 与 MCP 无需再设变量即可定位。',
+    '--gitnexus-storage <项目内相对路径> 可自定义索引位置；不要放在 .spec 下，因为 lm-spec clean 会删除整个 .spec。默认使用项目根目录 .gitnexus；自定义位置通过 GITNEXUS_STORAGE_PATH 写入 GitNexus 全局注册表，之后 CLI 与 MCP 无需再设变量即可定位。',
     '改过位置后项目根若残留旧 .gitnexus，init 只提示手动删除，不自动迁移；注册表在用户主目录，换机器需重新 init。',
     'GitNexus 项目解析期间可能自行联网获取数据库扩展，与 npm 下载选项分开。',
   ],

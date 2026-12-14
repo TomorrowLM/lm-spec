@@ -41,8 +41,8 @@ export async function readJsonFile(root: string, relative: string, label: string
   return JSON.parse(text) as PlainObject;
 }
 
-import { syncNodeStatuses } from '../application/flow-sync.js';
-export { syncNodeStatuses } from '../application/flow-sync.js';
+import { syncNodeStatuses } from '../orchestration/flow-sync.js';
+export { syncNodeStatuses } from '../orchestration/flow-sync.js';
 
 /** 优先读取 --design；--change 用于旧命令兼容。 */
 export async function resolveDesign(root: string, parsed: ParsedArgs, command: string, position = -1): Promise<DesignContext> {

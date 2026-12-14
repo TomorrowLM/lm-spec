@@ -4,7 +4,7 @@ import path from 'node:path';
 import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../../tasks/state.js';
 import { readLedger } from '../../storage/ledger/index.js';
 import type { FlowNode, Ledger, Verdict } from '../../storage/ledger/types.js';
-import { createAdapter, detectHost } from '../../adapters/index.js';
+import { adapterKinds, createAdapter, detectHost, hasAdapter } from '../../adapters/index.js';
 import { applyNodeResources, loadFlow, projectPath, readLayered, readYaml, validName, type PlainObject } from '../../project/config/index.js';
 import { hasFlag, flagValue, parseArgs, requireValue, workspaceRoot, type ParsedArgs } from '../args.js';
 import { deriveFlowView, mergePlan } from '../../controller/flow-state.js';
@@ -17,7 +17,7 @@ import { listTemplateNames, renderTemplate, resolveTemplate } from '../../docume
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../../project/init/index.js';
 import { syncBidirectional } from '../../project/sync/bidirectional.js';
 import { applyFeature, previewFeature, type FeaturePreview } from '../../documents/features/index.js';
-import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../../resources/skills/index.js';
+import { listSharedSkills } from '../../resources/skills/index.js';
 import { probeResources } from '../../resources/probe.js';
 import { type ResourceProbe } from '../../resources/types.js';
 import { previewSkillInstall, applySkillInstall, type SkillInstallApplyResult, type SkillInstallPreview, type SkillInstallTarget } from '../../resources/skills/install.js';
@@ -36,10 +36,11 @@ import { decideApproval } from '../../nodes/approval.js';
 import { advanceDocumentNodes } from '../../nodes/document.js';
 import { selectDispatchAgent, startAgentTask } from '../../nodes/agent.js';
 import { checkDeclaredOutputs } from '../../nodes/check.js';
-import { resolveReworkContext, resumeOriginalSession } from '../../tasks/rework.js';
+import { resolveReworkContext, resumeOriginalSession, reworkWorkspaceMismatch } from '../../tasks/rework.js';
 import { createTask, prepareTaskNode } from '../../tasks/create.js';
 import { taskWorkspaceRoot } from '../../tasks/workspace.js';
 import { taskStatusView } from '../../tasks/status.js';
+import { buildSubagentHandoffRequest } from '../../tasks/handoff.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from '../shared.js';
 import { mcpDeclarations } from '../../mcp/config/declarations.js';
@@ -228,20 +229,16 @@ export async function commandTaskShow(root: string, parsed: ParsedArgs): Promise
   output({ task, brief: content });
 }
 
-/** 适配器参数取项目配置 agents 段：dsh 的 profile/permissionMode、copilot 的 command。 */
+/** 将对应 Agent 的项目配置交给适配器，由宿主目录解析私有选项。 */
 export function adapterOptions(context: DesignContext, kind: string): PlainObject {
   const agents = (context.config.agents ?? {}) as PlainObject;
-  if (kind === 'dsh') {
-    const dsh = (agents.dsh ?? {}) as PlainObject;
-    return { profile: typeof dsh.profile === 'string' ? dsh.profile : undefined, permissionMode: typeof dsh.permissionMode === 'string' ? dsh.permissionMode : undefined };
-  }
-  const copilot = (agents.copilot ?? {}) as PlainObject;
-  return { command: typeof copilot.command === 'string' ? copilot.command : undefined };
+  const configured = agents[kind];
+  return configured && typeof configured === 'object' && !Array.isArray(configured) ? { ...configured } : {};
 }
 
-function requireDispatchAgent(kind: string | undefined): asserts kind is 'copilot' | 'dsh' {
-  if (!kind) throw new Error('无法确认当前 Agent，请配置流程 defaults.executor 或项目 agents.default，或使用 --agent 指定 copilot 或 dsh');
-  if (kind !== 'copilot' && kind !== 'dsh') throw new Error(`不支持的 Agent：${kind}；可选值为 copilot 或 dsh，请修正执行者配置或使用 --agent 指定`);
+function requireDispatchAgent(kind: string | undefined): asserts kind is string {
+  if (!kind) throw new Error(`无法确认当前 Agent，请配置流程 defaults.executor 或项目 agents.default，或使用 --agent 指定：${adapterKinds().join('、')}`);
+  if (!hasAdapter(kind)) throw new Error(`没有注册 Agent 适配器 ${kind}；可用适配器：${adapterKinds().join('、')}`);
 }
 
 export async function commandDispatch(root: string, parsed: ParsedArgs): Promise<void> {
@@ -285,33 +282,24 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
     return;
   }
   requireDispatchAgent(kind);
-  if (kind === 'dsh') {
-    const sections: string[] = [prompt, `\n工作区：${root}`, `任务简报：\n${await readFile(briefAbsolute, 'utf8')}`];
-    const includedSkills: string[] = [];
-    const missingSkills: string[] = [];
-    for (const resource of (task.resources ?? []) as string[]) {
-      const candidates = [path.isAbsolute(resource) ? resource : path.resolve(root, resource), path.resolve(root, context.designRef, resource)];
-      let content: string | undefined;
-      for (const candidate of candidates) { try { content = await readFile(candidate, 'utf8'); break; } catch { /* try next declared location */ } }
-      if (content !== undefined) sections.push(`\n附加资料 ${resource}：\n${content}`);
+  if (!runId) throw new Error(`任务 ${taskId} 缺少本次运行 ID，无法构造 Agent 交接`);
+  const selectedAdapter = createAdapter(kind, adapterOptions(context, kind));
+  const handoffRequest = task.execution?.mode === 'subagent'
+    ? await buildSubagentHandoffRequest({ root, context, task: task as unknown as PlainObject,
+      node: node as unknown as PlainObject, taskId, runId, prompt, label: task.title, briefFile: briefRelative })
+    : undefined;
+  if (selectedAdapter.prepareSubagentHandoff && handoffRequest) {
+    const handoff = await selectedAdapter.prepareSubagentHandoff(handoffRequest);
+    if (handoff) {
+      output({ message: `已准备原生子代理任务包：${taskId}`, executor: `${kind}-native-subagent`, runId,
+        tool: handoff.tool, arguments: handoff.arguments, briefFile: briefRelative, files, ...handoff.metadata, instructions: handoff.instructions });
+      return;
     }
-    const skillNames = (node.prerequisites as PlainObject | undefined)?.skills;
-    for (const skillName of Array.isArray(skillNames) ? skillNames : []) {
-      if (typeof skillName !== 'string') continue;
-      const skillPaths = [path.join(projectSkillsRoot(root), skillName, 'SKILL.md'), path.join(sharedSkillsRoot(), skillName, 'SKILL.md')];
-      for (const skillPath of skillPaths) {
-        try { sections.push(`\n技能 ${skillName}（${skillPath}）完整指令：\n${await readFile(skillPath, 'utf8')}`); includedSkills.push(skillName); break; } catch { /* try shared skills */ }
-      }
-      if (!includedSkills.includes(skillName)) missingSkills.push(skillName);
-    }
-    const nativePrompt = sections.join('\n');
-    output({ message: `已准备原生子代理任务包：${taskId}`, executor: 'dsh-native-subagent', runId, tool: 'lm_spec_start_subagent', arguments: { prompt: nativePrompt, label: task.title, taskId, designId: context.designId, runId }, briefFile: briefRelative, files, includedSkills, missingSkills,
-      instructions: `在当前 DSH 主会话调用 lm_spec_start_subagent，并将 arguments 原样传入。工具会立即返回 childId；随后用 lm-spec task progress ${taskId} --design ${context.designId} --run-id ${runId} --source host --session-id <childId> --host-status running --message "DSH 子代理已启动" 记录真实会话。执行期间定时调用 lm_spec_subagent_status 查询 childId，并将每次查询状态同步到账本：running 用 --host-status running，completed 用 --host-status completed，failed 用 --host-status failed，unknown 用 --host-status unknown；示例：lm-spec task progress ${taskId} --design ${context.designId} --run-id ${runId} --source host --session-id <childId> --host-status completed --message "DSH 子代理已完成"。宿主状态只更新 Agent 状态观察，不替代子代理执行 task submit。子会话也按简报回报进度并提交结果。收到完成结果后确认 task 已提交并执行 review；失败或受阻时回写 task block。缺失技能要先补齐或按 blocked 处理。` });
-    return;
   }
   const launch = await startAgentTask({ root, ledgerPath: relative, taskId, runId, kind,
     options: () => adapterOptions(context, kind),
-    request: { workspaceRoot: agentWorkspaceRoot, prompt, files, sessionId: taskSession(task)?.sessionId } });
+    request: { workspaceRoot: agentWorkspaceRoot, prompt, files: [...new Set([...files, ...(handoffRequest?.files ?? [])])],
+      sessionId: taskSession(task)?.sessionId, ...(handoffRequest ? { resourceContext: handoffRequest.resourceContext } : {}) } });
   if (launch.status === 'blocked') {
     output({ message: `任务未启动：${taskId}`, reason: launch.reason, briefFile: briefRelative,
       ...(launch.startError ? { note: '任务已记为 blocked；确认宿主可用后 lm-spec task resume 继续，或重新派发。' } : {}) });
@@ -395,12 +383,28 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
   await registerActiveTaskProject(root);
   if (task.status !== 'rework_requested') throw new Error(`任务 ${taskId} 当前为 ${task.status}，没有待执行的返工`);
   const { session, kind, reworkFile, maxAttempts } = resolveReworkContext(context, task);
+  // 上限必须在创建适配器或启动宿主进程前执行；中控仍负责最终账本校验。
+  if (taskAttempt(task) >= maxAttempts) {
+    const updated = await runOperation(root, relative, { type: 'reworkIntent', taskId, maxAttempts });
+    const current = updated.tasks.find(item => item.id === taskId)!;
+    output({ message: `返工已暂停：${taskId}`, status: current.status, reason: current.diagnostic, note: '已达到流程配置的最大迭代次数，未启动宿主进程。' });
+    process.exitCode = 1;
+    return;
+  }
   if (kind === 'manual') {
     const manualResult = flagValue(parsed.flags, 'result') ?? (task.execution ? task.resultFile : taskResultPath(context, taskId, taskAttempt(task) + 1));
-    const updated = await runOperation(root, relative, { type: 'rework', taskId, maxAttempts, resumeConfirmed: true, resultFile: manualResult });
+    if (task.attempt !== undefined) {
+      const updated = await runOperation(root, relative, { type: 'rework', taskId, maxAttempts, resumeConfirmed: true, resultFile: manualResult });
+      const current = updated.tasks.find(item => item.id === taskId)!;
+      if (current.status === 'blocked') { output({ message: `返工已暂停：${taskId}`, reason: current.diagnostic }); process.exitCode = 1; return; }
+      await runOperation(root, relative, { type: 'markRunning', taskId, sessionRef: taskSession(current)! });
+      output({ message: `返工已交主会话执行：${taskId}`, attempt: taskAttempt(current), resultFile: current.resultFile, reworkFile, note: `按返工要求修订后使用 --attempt ${taskAttempt(current)} 重新 submit。` });
+      return;
+    }
+    const runId = `run-${randomUUID()}`;
+    const updated = await runOperation(root, relative, { type: 'reworkIntent', taskId, runId, maxAttempts, resultFile: manualResult });
     const current = updated.tasks.find(item => item.id === taskId)!;
     if (current.status === 'blocked') { output({ message: `返工已暂停：${taskId}`, reason: current.diagnostic }); process.exitCode = 1; return; }
-    const runId = currentRun(current)?.id;
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: taskSession(current)! });
     output({ message: `返工已交主会话执行：${taskId}`, runId, resultFile: current.resultFile, reworkFile, note: `按返工要求修订后使用 --run-id ${runId ?? '<运行ID>'} 重新 submit。` });
     return;
@@ -411,10 +415,31 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
     process.exitCode = 1;
     return;
   }
-  if (!['copilot-chat', 'dsh-headless'].includes(session.kind) || !session.sessionId?.trim()) {
+  if (!['copilot-chat', 'dsh-headless', 'codex-exec'].includes(session.kind) || !session.sessionId?.trim()) {
     const reason = `原任务会话 ${session.kind || '未知'} 没有可核验的会话 ID，无法确认续接目标`;
     await runOperation(root, relative, { type: 'block', taskId, reason });
     output({ message: `返工已暂停：${taskId}`, reason, options: ['回到原宿主会话人工处理返工'], note: 'CLI 不会自动新建会话替代原任务。' });
+    process.exitCode = 1;
+    return;
+  }
+  if (typeof session.workspaceRoot !== 'string' || !session.workspaceRoot.trim()) {
+    const reason = `原任务会话 ${session.kind} 没有记录工作区，无法安全恢复`;
+    await runOperation(root, relative, { type: 'block', taskId, reason });
+    output({ message: `返工已暂停：${taskId}`, reason, options: ['回到原宿主会话人工处理返工'], note: 'CLI 不会自动新建会话替代原任务。' });
+    process.exitCode = 1;
+    return;
+  }
+  const workspaceMismatch = reworkWorkspaceMismatch(session.workspaceRoot, root);
+  if (workspaceMismatch) {
+    await runOperation(root, relative, { type: 'block', taskId, reason: workspaceMismatch });
+    output({ message: `返工已暂停：${taskId}`, reason: workspaceMismatch, options: ['切换到原项目工作区恢复会话', '确认原会话无法续接后人工处理'], note: 'CLI 不会在当前项目或其他目录启动新会话替代。' });
+    process.exitCode = 1;
+    return;
+  }
+  if (task.attempt !== undefined) {
+    const reason = '旧版外部任务账本没有可预留的 runId 记录；为避免恢复后结果无法对应账本，本次 CLI 不会启动宿主进程';
+    await runOperation(root, relative, { type: 'block', taskId, reason });
+    output({ message: `返工已暂停：${taskId}`, reason, options: ['在原宿主会话中人工完成返工'], note: 'CLI 不会自动新建会话替代原任务。' });
     process.exitCode = 1;
     return;
   }
@@ -426,20 +451,28 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
     process.exitCode = 1;
     return;
   }
-  const prompt = `请继续 lm-spec 任务 ${taskId}，返工要求见 ${path.resolve(root, reworkFile)}，修复后更新结果文件并执行 lm-spec task submit。`;
-  const resume = await resumeOriginalSession(adapter, root, prompt, session);
-  if (!resume.confirmed) {
-    const reason = resume.reason;
-    await runOperation(root, relative, { type: 'block', taskId, reason });
-    output({ message: `返工未启动：${taskId}`, reason, note: '未生成新的运行记录，CLI 不会自动新建会话替代原任务。' });
+  const resultFile = flagValue(parsed.flags, 'result') ?? (task.execution ? task.resultFile : taskResultPath(context, taskId, taskAttempt(task) + 1));
+  const runId = `run-${randomUUID()}`;
+  const submitCommand = `lm-spec --cwd "${root}" task submit ${taskId} --design ${context.designId} --run-id ${runId}`;
+  const prompt = `请继续 lm-spec 任务 ${taskId}，本次运行 ID 是 ${runId}。返工要求见 ${path.resolve(root, reworkFile)}；在原工作区 ${session.workspaceRoot} 修复并更新结果文件 ${resultFile}，完成后执行 ${submitCommand}，提交时按实际结果填写 --status 与 --summary。`;
+  const reserved = await runOperation(root, relative, { type: 'reworkIntent', taskId, runId, maxAttempts, resultFile });
+  const reservedTask = reserved.tasks.find(item => item.id === taskId)!;
+  if (reservedTask.status === 'blocked') {
+    output({ message: `返工未启动：${taskId}`, status: reservedTask.status, reason: reservedTask.diagnostic, note: '中控未登记有效运行，不会启动宿主进程。' });
     process.exitCode = 1;
     return;
   }
-  const resultFile = flagValue(parsed.flags, 'result') ?? (task.execution ? task.resultFile : taskResultPath(context, taskId, taskAttempt(task) + 1));
-  const updated = await runOperation(root, relative, { type: 'rework', taskId, maxAttempts, resumeConfirmed: true, resultFile });
-  const current = updated.tasks.find(item => item.id === taskId)!;
-  await runOperation(root, relative, { type: 'markRunning', taskId, sessionRef: taskSession(current)! });
-  output({ message: `返工已续接：${taskId}`, runId: currentRun(current)?.id, resultFile: current.resultFile, reworkFile });
+  const resume = await resumeOriginalSession(adapter, prompt, session, runId, root);
+  if (!resume.confirmed) {
+    const reason = resume.reason;
+    await runOperation(root, relative, { type: 'block', taskId, reason });
+    output({ message: `返工已暂停：${taskId}`, reason, runId, note: '该运行已记入账本并阻塞；原会话未确认，CLI 不会新建会话替代。' });
+    process.exitCode = 1;
+    return;
+  }
+  const current = reservedTask;
+  await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: taskSession(current)! });
+  output({ message: `返工已续接：${taskId}`, runId, resultFile: current.resultFile, reworkFile });
 }
 
 /** 阻塞任务在补齐条件后回到 running；不重发已执行过、可能带副作用的任务。 */

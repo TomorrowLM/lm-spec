@@ -224,15 +224,20 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         if (task.status === 'blocked' && task.reworks?.find(item => item.id === task.currentRework)?.status === 'requested') throw new Error('返工尚未启动，不能通过 resume 绕过返工限制');
         if (!operation.sessionRef || typeof operation.sessionRef.kind !== 'string') throw new Error('缺少会话标识');
         const lastRun = currentRun(task);
-        const expectedSession = lastRun?.status === 'starting' && operation.runId === lastRun.id ? lastRun.sessionRef : taskSession(task);
+        const expectedSession = lastRun?.status === 'starting' && operation.runId === lastRun.id && lastRun.sessionRef ? lastRun.sessionRef : taskSession(task);
         if (expectedSession && JSON.stringify(expectedSession) !== JSON.stringify(operation.sessionRef)) throw new Error('会话标识与账本记录不一致，无法确认是原会话');
         task.status = 'running'; if (!task.runtimes) task.sessionRef = operation.sessionRef; if (task.attempt !== undefined) task.dispatch = 'started'; delete task.diagnostic;
         if (task.execution && operation.sessionRef.kind === 'manual') task.execution.mode = 'inline';
         if (task.runtimes) {
           const kind = operation.sessionRef.kind;
-          const agent = kind === 'dsh-headless' || kind === 'dsh' ? 'dsh' : kind === 'copilot-chat' || kind === 'copilot' ? 'copilot' : undefined;
+          const agent = kind === 'dsh-headless' || kind === 'dsh' ? 'dsh'
+            : kind === 'copilot-chat' || kind === 'copilot' ? 'copilot'
+              : kind === 'codex-exec' || kind === 'codex' ? 'codex' : undefined;
           const last = currentRun(task);
-          if (task.attempt === undefined && last?.status === 'starting') {
+          const sameRunningRun = task.attempt === undefined && last !== undefined && last.id === operation.runId && last.status === 'running';
+          if (sameRunningRun) {
+            // 重复确认同一会话时保持幂等，不追加重复 runtime。
+          } else if (task.attempt === undefined && last?.status === 'starting') {
             if (operation.runId && operation.runId !== last.id) throw new Error('运行 ID 与当前启动记录不一致');
             Object.assign(last, { ...(agent ? { agent } : {}), sessionRef: operation.sessionRef, status: 'running' });
           } else task.runtimes.push({ ...(task.attempt === undefined ? { id: operation.runId ?? `run-${randomUUID()}` } : { iteration: task.attempt }), ...(agent ? { agent } : {}), sessionRef: operation.sessionRef, ...(task.currentRework ? { reworkId: task.currentRework } : {}), status: 'running', startedAt: new Date().toISOString() });
@@ -250,7 +255,8 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         // DSH 原生子代理启动后由宿主回报真实 childId；这条回报同时确认 starting 已进入运行态。
         if (run?.status === 'starting' && operation.source === 'host' && sessionId && operation.hostStatus !== 'unknown') {
           run.status = 'running';
-          run.sessionRef = { kind: run.sessionRef?.kind ?? run.agent ?? 'dsh-subagent', sessionId };
+          run.agent = 'dsh';
+          run.sessionRef = { kind: run.sessionRef?.kind ?? 'dsh-subagent', sessionId };
         }
         // 子代理的精确 runId 首次主动回报，足以确认宿主返回的启动请求已进入执行态。
         if (run?.status === 'starting' && operation.source === 'agent' && operation.runId === run.id) run.status = 'running';
@@ -334,16 +340,41 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         }
         break;
       }
+      case 'reworkIntent': {
+        if (task.status !== 'rework_requested') throw new Error(`任务当前为 ${task.status}，没有待执行的返工`);
+        if (taskAttempt(task) >= (operation.maxAttempts ?? task.maxAttempts ?? 3)) {
+          task.status = 'blocked'; task.diagnostic = '已达最大迭代次数，需由主 Agent 或用户决定后续处理'; break;
+        }
+        if (task.attempt !== undefined) throw new Error('旧版迭代任务不能安全预留 runId，请由主 Agent 在原会话中手动返工');
+        const session = taskSession(task);
+        const manual = session?.kind === 'manual';
+        const external = (session?.kind === 'copilot-chat' || session?.kind === 'dsh-headless' || session?.kind === 'codex-exec')
+          && Boolean(session.sessionId?.trim() && typeof session.workspaceRoot === 'string' && session.workspaceRoot.trim());
+        if (!manual && !external) { task.status = 'blocked'; task.diagnostic = '原会话缺少可核验的会话 ID 或工作区，不能预留返工运行'; break; }
+        assertString(operation.runId, 'runId');
+        if (task.runtimes?.some(runtime => runtime.id === operation.runId)) throw new Error(`运行 ID 已存在：${operation.runId}`);
+        assertString(operation.resultFile, '新的 resultFile');
+        const nextPath = assertInside(workspaceRoot, operation.resultFile);
+        if (task.execution && resolve(workspaceRoot, task.resultFile) === nextPath) {
+          try { task.previousResultHash = createHash('sha256').update(await readWorkspaceFile(workspaceRoot, task.resultFile)).digest('hex'); }
+          catch { delete task.previousResultHash; }
+        }
+        const rework = task.reworks?.find(item => item.id === task.currentRework);
+        if (rework) rework.status = 'running';
+        task.runtimes ??= [];
+        task.runtimes.push({ id: operation.runId, reworkId: task.currentRework, status: 'starting', startedAt: new Date().toISOString() });
+        task.resultFile = operation.resultFile;
+        task.status = 'running';
+        delete task.verdict; delete task.reviewNote; delete task.diagnostic;
+        break;
+      }
       case 'rework': {
         if (task.status !== 'rework_requested') throw new Error(`任务当前为 ${task.status}，没有待执行的返工`);
         if (taskAttempt(task) >= (operation.maxAttempts ?? task.maxAttempts ?? 3)) { task.status = 'blocked'; task.diagnostic = '已达最大迭代次数，需由主 Agent 或用户决定后续处理'; break; }
-        // 内联任务的「原会话」就是主 Agent 自身；外部任务必须记录可定位、可续接的会话。
+        // 旧操作仅保留给内联历史任务；外部 Agent 必须走 reworkIntent + 适配器握手。
         const session = taskSession(task);
         const manual = session?.kind === 'manual';
-        const external = (session?.kind === 'copilot-chat' || session?.kind === 'dsh-headless')
-          && Boolean(session.sessionId?.trim());
-        const continuable = manual || external;
-        if (!operation.resumeConfirmed || !continuable) { task.status = 'blocked'; task.diagnostic = '无法确认原会话，需人工处理；CLI 不自动新建会话'; break; }
+        if (!operation.resumeConfirmed || !manual) { task.status = 'blocked'; task.diagnostic = '外部 Agent 返工必须通过适配器核验原会话；CLI 不自动新建会话'; break; }
         assertString(operation.resultFile, '新的 resultFile');
         const nextPath = assertInside(workspaceRoot, operation.resultFile);
         if (!task.execution && task.iterations?.some(item => resolve(workspaceRoot, item.resultFile) === nextPath)) throw new Error('每次迭代必须使用不同的结果文件，避免覆盖历史记录');
@@ -356,7 +387,11 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         task.iterations?.push({ attempt: task.attempt, resultFile: task.resultFile }); break;
       }
       case 'block':
-        assertString(operation.reason, 'reason'); blockRun(task, operation.reason); if (task.currentRework) task.status = 'rework_requested'; break;
+        assertString(operation.reason, 'reason'); blockRun(task, operation.reason); if (task.currentRework) {
+          task.status = 'rework_requested';
+          const rework = task.reworks?.find(item => item.id === task.currentRework);
+          if (rework?.status === 'running') rework.status = 'requested';
+        } break;
     }
   }
   ledger.revision += 1;

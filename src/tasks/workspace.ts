@@ -3,12 +3,20 @@ import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 function resolveScopeWorkspace(root: string, scope: string): string {
-  const absoluteScope = path.resolve(root, scope);
-  let directory = absoluteScope;
-  try {
-    if (!statSync(absoluteScope).isDirectory()) directory = path.dirname(absoluteScope);
-  } catch {
-    // git 命令会报告无效范围；保留原路径以便后续给出清晰错误。
+  let directory = path.resolve(root, scope);
+  // writeScope 经常声明尚未创建的实现文件或目录；从目标向上找到最近
+  // 存在的目录，再由 Git 解析仓库根目录。
+  while (true) {
+    try {
+      const stat = statSync(directory);
+      if (!stat.isDirectory()) directory = path.dirname(directory);
+      break;
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') throw error;
+      const parent = path.dirname(directory);
+      if (parent === directory) throw new Error(`任务 writeScope 不存在或不可访问：${scope}`);
+      directory = parent;
+    }
   }
 
   try {

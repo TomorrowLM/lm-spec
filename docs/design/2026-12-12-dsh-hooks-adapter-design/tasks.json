@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 2,
+  "revision": 28,
+  "designId": "2026-12-12-dsh-hooks-adapter-design",
+  "flow": "standard",
+  "title": "DSH 生命周期钩子适配",
+  "level": "full",
+  "nodes": [
+    {
+      "id": "discovery",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [],
+      "status": "completed",
+      "completedOutputs": [
+        "docs/design/2026-12-12-dsh-hooks-adapter-design/index.md"
+      ],
+      "completedAt": "2026-12-13T07:54:47.422Z"
+    },
+    {
+      "id": "discovery-approval",
+      "type": "approval",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "discovery"
+      ],
+      "status": "confirmed",
+      "decisionNote": "用户确认 DSH hooks 放入 lm-spec/src/adapters/dsh/hooks/，并明确不修改 DSH 插件仓库；沿用现有 DSH 子代理通知协议。",
+      "decidedBy": "main",
+      "decidedAt": "2026-12-13T07:55:08.847Z"
+    },
+    {
+      "id": "design-and-plan",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "discovery-approval"
+      ],
+      "status": "completed",
+      "completedOutputs": [
+        "docs/design/2026-12-12-dsh-hooks-adapter-design/index.md"
+      ],
+      "completedAt": "2026-12-13T07:56:05.389Z"
+    },
+    {
+      "id": "plan-approval",
+      "type": "approval",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "design-and-plan"
+      ],
+      "status": "confirmed",
+      "decisionNote": "用户确认 DSH 子代理交接放在 src/adapters/dsh/hooks/，封装现有交接并复用插件通知，不修改 DSH 插件仓库。",
+      "decidedBy": "main",
+      "decidedAt": "2026-12-13T07:56:58.931Z"
+    },
+    {
+      "id": "implementation",
+      "type": "agent",
+      "taskSplit": true,
+      "taskExecution": false,
+      "dependsOn": [
+        "plan-approval"
+      ],
+      "status": "reviewed"
+    },
+    {
+      "id": "verification",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "implementation"
+      ],
+      "status": "completed",
+      "completedOutputs": [
+        "docs/design/2026-12-12-dsh-hooks-adapter-design/evidence/verification.md"
+      ],
+      "completedAt": "2026-12-13T08:07:33.411Z"
+    },
+    {
+      "id": "review",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "verification"
+      ],
+      "status": "completed",
+      "completedOutputs": [
+        "docs/design/2026-12-12-dsh-hooks-adapter-design/evidence/review.md"
+      ],
+      "completedAt": "2026-12-13T08:14:21.607Z"
+    },
+    {
+      "id": "feature-sync",
+      "type": "doc",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "review"
+      ],
+      "status": "reviewed",
+      "appliedTargets": [
+        "docs/features/adapters/README.md"
+      ]
+    },
+    {
+      "id": "delivery",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "feature-sync"
+      ],
+      "status": "completed",
+      "completedOutputs": [
+        "docs/design/2026-12-12-dsh-hooks-adapter-design/index.md"
+      ],
+      "completedAt": "2026-12-13T08:18:14.631Z"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-0001",
+      "nodeId": "implementation",
+      "title": "新增 DSH 钩子适配器并接入任务派发",
+      "dependsOn": [],
+      "resultFile": "docs/design/2026-12-12-dsh-hooks-adapter-design/results/task-0001.md",
+      "resources": [],
+      "writeScope": [],
+      "task": "docs/design/2026-12-12-dsh-hooks-adapter-design/tasks/task-0001.md",
+      "execution": {
+        "mode": "inline",
+        "agent": "auto",
+        "parallel": false
+      },
+      "status": "reviewed",
+      "reworks": [],
+      "runtimes": [
+        {
+          "id": "run-86d15d14-0eaf-4893-a357-2e1baf768ccb",
+          "status": "succeeded",
+          "startedAt": "2026-12-13T07:58:32.411Z",
+          "sessionRef": {
+            "kind": "manual",
+            "launchedAt": "2026-12-13T07:58:32.419Z",
+            "host": "unknown"
+          },
+          "activity": {
+            "state": "running",
+            "message": "npm run build 通过；检查交接模块、调用点和文档差异",
+            "source": "agent",
+            "updatedAt": "2026-12-13T08:03:33.146Z"
+          },
+          "completedAt": "2026-12-13T08:04:13.110Z"
+        }
+      ],
+      "verdict": {
+        "status": "succeeded",
+        "summary": "新增 DSH 子代理交接适配器，接入 task dispatch，更新架构说明；npm run build 通过。",
+        "reason": "",
+        "artifacts": []
+      },
+      "reviewNote": "复核 DSH 交接参数与 runId 校验、状态回写/submit/review 指引；外部插件未修改；npm run build 通过。"
+    }
+  ]
+}

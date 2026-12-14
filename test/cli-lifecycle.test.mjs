@@ -289,6 +289,135 @@ test('执行器缺失或无效时派发前拒绝，账本不生成运行记录',
   } finally { await rmAll(root); }
 });
 
+test('外部返工达到 maxAttempts 时先阻止，不会启动 DSH 进程', async () => {
+  const root = await workspace();
+  try {
+    const flowFile = path.join(root, '.spec', 'flows', 'standard.yaml');
+    const flowText = await readFile(flowFile, 'utf8');
+    await writeFile(flowFile, flowText.replace('    type: agent\n    taskSplit: true', '    type: agent\n    taskSplit: true\n    maxAttempts: 1'));
+    cli(root, 'task', 'start', 'rework-cap', '--title', '返工上限');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
+    const designRoot = path.join(root, 'docs', 'design', id);
+    await writeFile(path.join(designRoot, 'results', 'task-0001.md'), '# 调研结果\n');
+    await writeFile(path.join(designRoot, 'index.md'), '# 需求\n范围已确认\n');
+    assert.equal(cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '初次完成', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'review', 'task-0001', '--rework', '--note', '需要修正', '--change', id).status, 0);
+
+    const ledgerPath = path.join(designRoot, 'tasks.json');
+    const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    ledger.tasks[0].runtimes[0].sessionRef = { kind: 'dsh-headless', sessionId: 'session-existing', workspaceRoot: root };
+    await writeFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+
+    const command = path.join(root, process.platform === 'win32' ? 'fake-dsh.cmd' : 'fake-dsh');
+    const marker = path.join(root, 'dsh-was-launched.txt');
+    const script = process.platform === 'win32'
+      ? '@echo off\r\necho invoked > "%LM_SPEC_DSH_TEST_MARKER%"\r\nexit /b 0\r\n'
+      : '#!/bin/sh\nprintf invoked > "$LM_SPEC_DSH_TEST_MARKER"\nexit 0\n';
+    await writeFile(command, script, 'utf8');
+    if (process.platform !== 'win32') await chmod(command, 0o755);
+
+    const result = cliEnv(root, { CODEX_THREAD_ID: '', LM_SPEC_DSH_CLI: command, LM_SPEC_DSH_TEST_MARKER: marker }, 'task', 'rework', 'task-0001', '--change', id);
+    assert.equal(result.status, 1, result.text);
+    assert.match(result.text, /最大迭代次数|最大返工次数/);
+    await assert.rejects(readFile(marker, 'utf8'), { code: 'ENOENT' });
+    const after = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(after.tasks[0].status, 'blocked');
+    assert.equal(after.tasks[0].runtimes.length, 1);
+  } finally { await rmAll(root); }
+});
+
+test('DSH 返工握手回报原 session 与工作区后，账本和提示词共用本次 runId', async () => {
+  const root = await workspace();
+  try {
+    cli(root, 'task', 'start', 'rework-handshake', '--title', '续接握手');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
+    const designRoot = path.join(root, 'docs', 'design', id);
+    await writeFile(path.join(designRoot, 'results', 'task-0001.md'), '# 调研结果\n');
+    await writeFile(path.join(designRoot, 'index.md'), '# 需求\n范围已确认\n');
+    assert.equal(cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '初次完成', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'review', 'task-0001', '--rework', '--note', '补充结果', '--change', id).status, 0);
+
+    const ledgerPath = path.join(designRoot, 'tasks.json');
+    const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    ledger.tasks[0].runtimes[0].sessionRef = { kind: 'dsh-headless', sessionId: 'session-existing', workspaceRoot: root };
+    await writeFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+
+    const command = path.join(root, 'fake-dsh.cmd');
+    const promptFile = path.join(root, 'dsh-resume-prompt.txt');
+    const workspacePath = root.replace(/\\/g, '/');
+    await writeFile(command, [
+      '@echo off',
+      `echo {"type":"session","sessionId":"session-existing","cwd":"${workspacePath}"}`,
+      'set /p "LM_SPEC_TEST_PROMPT="',
+      '> "%LM_SPEC_DSH_TEST_PROMPT_FILE%" echo %LM_SPEC_TEST_PROMPT%',
+      'exit /b 0',
+      '',
+    ].join('\r\n'), 'utf8');
+
+    const result = cliEnv(root, {
+      CODEX_THREAD_ID: '',
+      LM_SPEC_DSH_CLI: command,
+      LM_SPEC_DSH_TEST_PROMPT_FILE: promptFile,
+    }, 'task', 'rework', 'task-0001', '--change', id);
+    assert.equal(result.status, 0, result.text);
+    const prompt = await readFile(promptFile, 'utf8');
+    assert.match(prompt, /本次运行 ID 是 run-/);
+    const runId = result.json.runId;
+    assert.ok(runId);
+    assert.ok(prompt.includes(`lm-spec --cwd "${root}" task submit task-0001 --design ${id} --run-id ${runId}`));
+    const after = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(after.tasks[0].runtimes.at(-1).id, runId);
+    assert.equal(after.tasks[0].runtimes.at(-1).sessionRef.sessionId, 'session-existing');
+    assert.equal(after.tasks[0].runtimes.at(-1).sessionRef.workspaceRoot, root);
+    assert.equal(after.tasks[0].runtimes.at(-1).status, 'running');
+  } finally { await rmAll(root); }
+});
+
+test('返工拒绝仍存在的旧项目工作区，不启动宿主也不预留新运行', async () => {
+  const root = await workspace();
+  const oldWorkspace = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-old-workspace-'));
+  try {
+    cli(root, 'task', 'start', 'rework-stale-workspace', '--title', '旧工作区保护');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
+    const designRoot = path.join(root, 'docs', 'design', id);
+    await writeFile(path.join(designRoot, 'results', 'task-0001.md'), '# 调研结果\n');
+    await writeFile(path.join(designRoot, 'index.md'), '# 需求\n范围已确认\n');
+    assert.equal(cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '初次完成', '--change', id).status, 0);
+    assert.equal(cli(root, 'task', 'review', 'task-0001', '--rework', '--note', '修正旧工作区结果', '--change', id).status, 0);
+
+    const ledgerPath = path.join(designRoot, 'tasks.json');
+    const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    ledger.tasks[0].runtimes[0].sessionRef = { kind: 'dsh-headless', sessionId: 'session-existing', workspaceRoot: oldWorkspace };
+    await writeFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+
+    const command = path.join(root, 'fake-dsh.cmd');
+    const marker = path.join(root, 'dsh-was-launched.txt');
+    await writeFile(command, '@echo off\r\necho invoked > "%LM_SPEC_DSH_TEST_MARKER%"\r\nexit /b 0\r\n', 'utf8');
+    const result = cliEnv(root, {
+      CODEX_THREAD_ID: '',
+      LM_SPEC_DSH_CLI: command,
+      LM_SPEC_DSH_TEST_MARKER: marker,
+    }, 'task', 'rework', 'task-0001', '--change', id);
+
+    assert.equal(result.status, 1, result.text);
+    assert.match(result.text, /工作区.*当前项目/);
+    await assert.rejects(readFile(marker, 'utf8'), { code: 'ENOENT' });
+    const after = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(after.tasks[0].status, 'rework_requested');
+    assert.match(after.tasks[0].diagnostic, /工作区/);
+    assert.equal(after.tasks[0].runtimes.length, 1, '工作区不匹配时不能创建返工运行');
+  } finally {
+    await rmAll(root);
+    await rmAll(oldWorkspace);
+  }
+});
+
 test('VS Code 中 agent:auto 使用项目默认 Copilot 执行器正常派发', async () => {
   const root = await workspace();
   try {

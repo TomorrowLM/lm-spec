@@ -52,3 +52,14 @@ test('任务 writeScope 跨多个仓库时拒绝静默选择错误工作区', as
     await rm(temporaryRoot, { recursive: true, force: true });
   }
 });
+
+test('任务 writeScope 指向尚未创建的文件时仍解析到所属 Git 仓库', async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-task-workspace-'));
+  try {
+    const projectRoot = await createRepository(temporaryRoot, 'portal');
+    const missingFile = path.join(projectRoot, 'src', 'new-page', 'index.tsx');
+    assert.equal(taskWorkspaceRoot(projectRoot, [missingFile]), projectRoot);
+  } finally {
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+});

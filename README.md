@@ -193,6 +193,22 @@ lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD
 
 Copilot 用户级 hook 安装在 `%USERPROFILE%\.copilot\hooks`（或 `COPILOT_HOME/hooks`），也可运行 `lm-spec hooks install [--preview]` 单独管理。hook 配置与脚本使用独立的 lm-spec 文件，不覆盖其他 hook。Copilot hook 受宿主策略和运行环境控制；Copilot hooks 文档为 CLI 记录了连续阻止 8 次的保护上限，VS Code 的具体行为以当前宿主版本为准。hook 用于阻止常规提前结束，不能替代主 Agent 持续处理并审查；只有所有相关任务均为 `reviewed` 时才允许正常结束。
 
+Codex 适配器通过 `codex exec --json` 派发任务，从 JSONL 事件记录 `thread_id`，返工时用 `codex exec resume` 续接该线程。Copilot、DSH 和 Codex 由独立适配器目录实现；`lm-spec doctor` 的 `adapters` 字段会列出已注册适配器能力。宿主环境不足以确认具体 Agent 时，需要由流程、项目配置或 `--agent` 明确选择。
+
+任务节点的 `subagent` 资源上下文由流程节点声明生成：技能文件和附加资料随任务交接，MCP 服务名、工具名与节点说明也会一并传入。MCP 工具能否调用仍取决于当前 Agent 宿主配置；工具不存在时应提交 blocked，不要假装已调用。
+
+程序可通过 npm 子路径订阅账本提交后的公共生命周期事件。订阅者必须与调用 `runOperation` 的代码运行在同一个 Node 进程中；单独启动 `lm-spec` CLI 不会把事件发送到父进程里注册的监听器。订阅函数返回取消订阅函数；hook 抛错只产生警告，不回滚已经写入的账本。
+
+```ts
+import { onLifecycle } from 'lm-spec/hooks';
+
+const unsubscribe = onLifecycle(async event => {
+  if (event.type === 'task.reviewed') {
+    console.log(event.taskId, event.decision);
+  }
+});
+```
+
 只有用户明确要求时，才使用 `lm-spec task reset <taskId[,taskId...]> --design <需求标识> --note "原因"` 将指定的 `pending`、`running` 或 `blocked` 任务状态重置为 `pending`。命令保留所有运行历史并记录重置前状态；它不会停止宿主中可能仍在运行的 Agent。已完成、已审查或失败的任务不能通过此命令重置。
 
 派发后记下输出的 `runId`，按任务说明完成要求，填写结果文件和节点声明的产出文件。`succeeded` 要求结果文件存在且非空，并满足节点的产出要求。下方 `RUN_ID` 替换为本次派发返回的值；返工或恢复后使用新返回的运行 ID。
@@ -209,7 +225,7 @@ lm-spec task status
 lm-spec task confirm discovery-approval --note "需求范围已确认"
 ```
 
-审查不通过时使用 `lm-spec task review <任务ID> --rework --note "原因"` 生成返工记录；再使用 `lm-spec task rework <任务ID>` 继续。CLI 只有在会话记录可核验且适配器明确确认续接原会话时才生成新运行记录；缺少会话 ID、只启动了适配器或无法确认原会话时都会暂停并提示，不会自动新建会话。`lm-spec task check` 检查当前需求的流程和产物；`lm-spec task archive` 目前只输出归档计划。
+审查不通过时使用 `lm-spec task review <任务ID> --rework --note "原因"` 生成返工记录；再使用 `lm-spec task rework <任务ID>` 继续。CLI 先检查返工上限，再把新 `runId` 以 `starting` 状态写入账本并交给原会话；适配器还必须回报相同会话 ID 与工作区，才会把该运行转为 `running`。缺少会话 ID、只启动了适配器或回执不匹配时，CLI 终止未确认进程、阻塞该运行并暂停提示，不会自动新建会话。`lm-spec task check` 检查当前需求的流程和产物；`lm-spec task archive` 目前只输出归档计划。
 
 任务目录默认由 `output.design.tasksDir: tasks` 配置；返工文件默认由 `output.design.reworks: 'reworks/{taskId}/iteration-{attempt}.md'` 配置。创建任务时生成任务说明，派发不会覆盖用户修改；账本记录依赖、执行设置、返工及运行记录，每次运行使用独立 ID，提交时检查是否为当前运行。新任务返工复用结果文件，必须更新内容后才可提交。旧账本保留原来的迭代路径规则。
 

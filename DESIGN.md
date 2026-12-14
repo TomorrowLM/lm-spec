@@ -61,7 +61,7 @@
 | 16 | 架构路线 | 独立 CLI + 通用核心 + 执行适配器 | 边界清晰，后续增加 DSH 界面或其他宿主时复用核心 |
 | 17 | 命名与位置 | `lm-spec`，`D:/LM/lm-spec` | 与既有工具仓库区隔，避免与 `agent-skills` 冲突 |
 | 18 | 结果回写 | 固定结论格式 + 结果文件非空 | 参考 `dsh-task-orchestrator` 的 `outputSchema`；自由文本报告无法可靠判定完成 |
-| 19 | 运行方式 | CLI 配合按需启动的独立运行进程 | 跟踪执行与回写，命令结束后可继续等待；中断后先核对状态 |
+| 19 | 运行方式 | CLI 配合按需启动的账本运行进程 | CLI 命令退出后 Agent 可继续执行；主 Agent 可再查询或有界等待账本状态，中断后先核对状态 |
 | 20 | 宿主信息 | 各执行宿主的 MCP 配置位置与写法记录在独立的 `assets/agents.yaml` | 写入与探测读同一份事实；新增宿主或位置变化改 YAML，不改代码 |
 | 20 | 返工迭代 | 沿用任务 ID，记录每次迭代，确认能恢复原会话才继续 | 无法确认时暂停并提示，不自动新建会话 |
 | 21 | 首版与初始化 | 首版包含 Copilot、DSH 执行及返工；已有项目文件直接使用，不覆盖 | 保留已有配置和内容 |
@@ -74,87 +74,109 @@
 
 ## 3. 技术架构
 
-采用「独立 CLI + 通用核心 + 执行适配器」架构。主 Agent 负责理解节点结果、确认和审查；编排层只汇总账本状态并等待变化，不替代 Agent 判断。宿主有会话通知 API 时由宿主插件推送唤醒；没有时由 `flow wait` 有界轮询同一份账本。
+采用「独立 CLI + 流程中控 + 执行适配器」架构。用户/主 Agent 发起命令并负责需求判断、确认和审查；流程中控根据流程定义和账本检查门禁、计算状态与下一步动作，再由主 Agent 决定下一条命令。DSH 子代理完成时可由 DSH 插件通知发起会话；没有可用通知时，主 Agent 用 `flow wait` 有界轮询账本。
 
 ```mermaid
 flowchart TB
-    User["用户 / 主 Agent"] --> CLI["lm-spec CLI"]
-
-    CLI -->|初始化项目| Init["项目初始化"]
-    CLI -->|启动或联系| Runner["运行进程<br/>承载流程中控"]
-    CLI -->|查询| Ledger[("tasks.json<br/>任务与流程状态")]
-    CLI -->|等待状态变化| Waiter["编排等待器<br/>flow wait 有界轮询"]
-    CLI --> Docs["文档管理"]
-    CLI -->|节点状态同步用例| FlowSync["application/flow-sync"]
-
-    Init -->|先选择模板，再选择资源| Builtins["内置模板与资源<br/>通用、页面流程、技能、文档模板"]
-    Init -->|核对服务名，写入本机可用清单| MCP["MCP 资源<br/>Agent 配置中的服务名"]
-    Hosts["宿主清单 agents.yaml<br/>各宿主 MCP 位置与写法"] -->|决定查哪些位置| MCP
-    Hosts -->|决定写哪个文件| MCPWrite["mcp config<br/>预览确认后写入宿主配置"]
-    Init -->|用户选择| AgentsFile["AGENTS.md<br/>注入或跳过"]
-    Init -->|建立缺失配置| Config["项目配置<br/>路径、流程选择与可选覆盖"]
-    Runner -->|读取| Config
-    Runner -->|选用流程等资源| Builtins
-    Runner -->|执行账本操作| Controller["controller/<br/>账本操作与流程状态规则"]
-    Controller -->|读写状态| Ledger
-    Waiter -->|读取同一份状态| Ledger
-    Waiter -->|返回当前状态与 nextActions| User
-
-    FlowSync -->|推导节点状态| Controller
-    FlowSync -->|读取与同步账本| Runner
-    Runner -->|调度| Executor["节点执行接口"]
-    Executor --> Local["内置节点<br/>确认、检查、文档"]
-    Executor --> Adapter["Agent 适配层"]
-    Local --> FlowSync
-    Local --> Docs
-    Builtins -->|同名覆盖解析文档模板| Templates["文档模板<br/>骨架写入简报与返工文档"]
-    Templates --> Docs
+    User["用户 / 主 Agent<br/>确认、审查与决定下一步"] <-->|命令 / 状态、nextActions| CLI["lm-spec CLI"]
+    CLI <-->|流程定义、账本快照 / 状态、nextActions| Controller["流程中控<br/>CLI 命令逻辑 + controller/orchestration"]
+    Controller -->|计算依赖与节点状态| FlowState["流程状态与门禁<br/>ready、waiting、blocked 等"]
+    Controller -->|汇总所属 task 与依赖| Tasks["任务管理<br/>派发、提交、审查、返工"]
+    Controller -.->|输出可执行动作<br/>由主 Agent 经 CLI 选择执行| Executor["节点执行器"]
+    CLI <-->|执行节点命令 / 执行结果| Executor
+    CLI <-->|task 命令 / 状态| Tasks
+    Executor --> Local["内置节点<br/>文档、确认、检查"]
+    Executor --> AgentNode["Agent 任务节点"]
+    AgentNode --> Adapter["Agent 适配层"]
     Adapter --> Copilot["Copilot 适配器"]
     Adapter --> DSH["DSH 适配器"]
+    Adapter --> Codex["Codex 适配器"]
     Copilot --> VSCode["VS Code / Copilot Chat"]
-    DSH --> Harness["DSH headless / SDK"]
-    DSHPlugin["DSH 宿主插件"] -->|SessionController 排队通知| User
-    Adapter -. 状态与结果 .-> Runner
+    DSH --> Harness["DSH headless / 原生子代理交接"]
+    Codex --> CodexCLI["Codex CLI exec --json / resume"]
+    VSCode -.->|进度与结论经 CLI 提交| Ledger
+    Harness -.->|进度与结论经 CLI 提交| Ledger
+    CodexCLI -.->|进度与结论经 CLI 提交| Ledger
+    DSHPlugin["DSH 插件（宿主侧，非 lm-spec）"] -.->|子代理完成时通知主会话| User
 
-    Docs --> Files["项目文档<br/>功能说明与需求过程"]
-    FutureUI["后续可视化界面"] -.-> Runner
+    CLI -->|加载| Config["项目配置与流程定义"]
+    CLI <-->|账本查询或操作 IPC / 返回快照| Runner["按需运行进程<br/>处理账本请求"]
+    Runner <-->|读取与写入| Ledger[("tasks.json<br/>nodes / tasks / runtimes")]
+    Controller -.->|经 CLI / IPC 获取和同步状态| Runner
+    CLI <-->|主 Agent 调用 flow wait / 返回状态和 nextActions| Waiter["编排等待器<br/>有界轮询 tasks.json"]
+    Waiter -->|读取状态| Ledger
+    CLI -->|成功提交账本操作后发布| CoreHooks["公共生命周期事件总线"]
+    CoreHooks --> Subscribers["显式注册的订阅者"]
+
+    CLI --> Init["项目初始化"]
+    Init -->|用户选择| Builtins["内置流程、技能与文档模板"]
+    Init -->|用户选择| AgentsFile["AGENTS.md 注入或跳过"]
+    Init -->|建立或更新| InitConfig["项目配置"]
+    Init --> MCPWrite["MCP 配置向导"]
+    Hosts["宿主清单 agents.yaml"] -->|定位宿主配置| MCPWrite
+    Local --> Docs["文档管理"]
+    Builtins --> Templates["流程与文档模板"]
+    Templates --> Docs
+    Docs --> Files["项目文档"]
+    FutureUI["后续可视化界面"] -.-> CLI
 ```
 
-图从上到下分为入口、初始化与调度、节点执行和产物。初始化时由用户选择并确认内置资源和 `AGENTS.md` 是否注入；内置资源包含 `front-end` 等流程模板，项目配置也可以引用同名项目覆盖。箭头表示职责关系，不代表执行结束即可通过审查。运行进程承载账本写入中控：CLI 按需启动它（Windows 命名管道、Unix domain socket，按工作区路径哈希定位端点，`.spec/runtime.lock` 抢占唯一所有权），账本变更在运行进程内串行执行；运行进程连续空闲后自行退出（见 §7.4）。`flow wait` 由 CLI 有界读取账本并生成状态快照，不要求运行进程常驻；DSH 插件可用宿主 API 把子代理终态排队发送给发起它的会话。
+图从上到下按「用户/主 Agent → CLI → 流程中控」排列，双向箭头表示命令和结果经同一条关系往返。一般命令通过 IPC 向运行进程查询或提交账本操作；运行进程返回 `tasks.json` 快照给 CLI，再由 CLI 把流程定义和快照交给中控。账本包含节点、task 与 runtime 状态。中控按 task 状态聚合所属节点，结合依赖关系计算节点状态和 `nextActions`；CLI 将结果返回同一个主 Agent，由主 Agent 决定下一条命令。因此 IPC 与中控有关联，但它只连接 CLI 和账本运行进程，不是中控本身。`flow wait` 是另一条路径：主 Agent 发起 CLI 命令，等待器有界轮询账本，CLI 再将等待结果、状态快照和 `nextActions` 返回同一个主 Agent；等待器不会自行推送消息或决定下一步。中控由 CLI 命令处理和 `controller/`、`orchestration/` 模块共同实现，不是自动派发任务的常驻进程；运行进程只处理账本请求，连续空闲后自行退出（见 §7.4）。图中的「DSH 插件（宿主侧，非 lm-spec）」负责启动 DSH 原生子代理，并在完成时把通知排回发起会话；通知只唤醒主 Agent。之后仍由主 Agent 查询账本、提交结果并审查；lm-spec 不直接调用宿主的 `SessionController`。
 
 ### 3.1 分层职责
 
 | 层次 | 职责 |
 | --- | --- |
 | CLI 入口 | 提供初始化、需求、流程、任务、确认、检查命令；人和 Agent 使用同一套命令 |
-| 应用用例 | 编排跨模块动作，例如读取账本、推导节点状态，再通过运行进程提交同步操作 |
-| 运行进程 | 按需启动，接收命令请求并推进流程；CLI 命令结束后可继续运行。端点按工作区派生，lock 文件记录 pid 与 token，重复启动会被拒绝 |
+| 运行进程 | 按需启动，通过 IPC 接收 CLI 的账本查询和变更请求，串行校验并返回状态或持久化变更；不自动派发节点。端点按工作区派生，lock 文件记录 pid 与 token，重复启动会被拒绝 |
 | 项目初始化 | 展示内置资源并由用户选择确认；按用户选择接入或跳过 `AGENTS.md` 管理段，为缺失的项目配置建立骨架 |
 | 配置解析 | 合并内置默认与项目覆盖，解析输出路径、命名格式与适配器参数 |
 | 编排协调 | 从账本与流程定义生成节点/任务快照；确定性地判断是否有可继续动作，不替主 Agent 做需求判断 |
-| 编排等待器 | 无宿主通知 API 时用 `flow wait` 有界轮询账本；忽略只改变进度文字和时间戳的心跳 |
+| 编排等待器 | 主 Agent 通过 CLI 调用 `flow wait`；等待器在命令期间有界轮询账本，忽略只改变进度文字和时间戳的心跳；CLI 将等待原因、状态快照和 `nextActions` 返回给主 Agent，不主动推送或决定下一步 |
+| 公共生命周期事件 | `hooks/` 定义事件类型、订阅与分发；账本持久化成功后发布节点、任务和流程事件，订阅失败不回滚账本 |
 | 文档管理 | 创建需求目录、维护功能说明、记录验收证据、提供文档定位与互链 |
-| 流程中控 | 判断依赖是否满足、派发节点、收集结果、检查完成条件、推进或挂起流程 |
+| 流程中控 | 由 CLI 命令逻辑与 `controller/`、`orchestration/` 协作，判断依赖、汇总状态并返回 `nextActions`；主 Agent 决定下一条命令，不自动派发 |
 | 任务管理 | 创建任务、维护状态、关联任务规格与结果文件、记录审查与返工 |
 | 节点执行器 | 执行文档处理、人工确认、检查、Agent 任务等具体工作，只返回结果 |
 | Agent 适配器 | 把统一的任务请求映射到具体宿主能力，并声明实际支持范围 |
+| 宿主钩子适配 | `adapters/<agent>/hooks/` 安装或转换特定宿主钩子；它与公共生命周期事件订阅分开，按各宿主实际能力实现 |
 | 存储层 | 账本与文档文件；提供跨进程安全写入与工作区路径校验 |
 
-运行进程与流程中控的关系如下。图中只将已明确由运行进程承载的流程中控画在进程边界内，任务管理、适配器及存储作为协作模块展示。
+下面按实际执行顺序自上而下展示。主 Agent 位于最上方，中控位于主 Agent 与具体节点执行之间；中控读取流程定义和任务账本来计算状态及下一步动作。运行进程单独作为账本写入服务，不承担自动调度职责。
 
-源码按上述职责拆分：`cli/` 提供命令入口，`application/` 编排跨模块用例，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态并实现等待器，`tasks/` 包含任务创建、标识、状态查询和续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查；配置和项目初始化、资源发现、MCP、文档及账本代码分别位于 `project/`、`resources/`、`mcp/`、`documents/` 和 `storage/`。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。宿主通知能力属于宿主插件，不把 DSH API 硬编码进跨宿主 CLI 核心。
+源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。DSH 的 `SessionController` 通知仍由 DSH 插件宿主执行，lm-spec 只构造交接协议。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
 
 当前源码目录如下。npm 命令只从 `bin/lm-spec.js` 进入，再调用 `src/cli/index.ts` 的构建产物；模块搬迁后不保留旧路径的转发文件。构建先清理 `dist/`，避免旧编译入口混入安装包。
 
 ```text
 src/
-├── adapters/                 # Copilot、DSH 与宿主适配
+├── adapters/                 # 多 Agent 公共契约与注册表
+│   ├── contract.ts           # 适配器、会话与任务交接契约
+│   ├── registry.ts           # 按 Agent 名称注册与创建适配器
+│   ├── host.ts               # 宿主环境识别
+│   ├── shared/process.ts     # 公共子进程与路径工具
+│   ├── copilot/              # VS Code Copilot 适配器
+│   │   ├── adapter.ts
+│   │   ├── launcher.ts
+│   │   └── hooks/stop.ts     # Copilot agentStop 安装器
+│   ├── dsh/                  # DSH 适配器
+│   │   ├── adapter.ts
+│   │   ├── launcher.ts
+│   │   └── hooks/subagent-handoff.ts
+│   └── codex/                # Codex CLI 适配器
+│       ├── adapter.ts
+│       ├── launcher.ts
+│       └── hooks/jsonl.ts    # JSONL 事件与 thread_id 识别
 ├── cli/
 │   ├── commands/             # 命令处理
 │   └── wizard/               # 初始化和资源配置向导
-├── application/              # 编排跨模块用例（例如按 flow 同步节点状态）
 ├── controller/               # 流程状态和账本操作规则
+├── hooks/                    # 宿主无关的公共生命周期钩子
+│   ├── lifecycle.ts          # 节点、任务与流程事件类型
+│   ├── registry.ts           # 订阅和分发
+│   └── index.ts              # npm 公共入口
 ├── orchestration/
+│   ├── flow-sync.ts          # 从流程和任务状态同步节点状态
 │   ├── coordinator.ts        # 汇总节点、任务状态与下一步动作
 │   ├── types.ts              # 编排快照与等待结果类型
 │   └── waiter.ts             # 无通知 API 时有界轮询账本
@@ -171,6 +193,9 @@ src/
 ├── project/
 │   ├── clean/                # 项目初始化内容清理
 │   ├── config/               # 项目配置与合并缓存
+│   │   ├── cache.ts          # 合并后配置与流程缓存
+│   │   ├── flow-resources.ts # 流程资源过滤与字段顺序
+│   │   └── types.ts          # 配置与流程定义类型
 │   ├── init/                 # 项目初始化
 │   └── sync/                 # 团队配置与流程同步
 ├── resources/
@@ -186,38 +211,63 @@ src/
 
 ```mermaid
 flowchart TB
-    User["用户 / 主 Agent"] -->|命令、确认、提交结果| CLI["lm-spec CLI"]
-    CLI -->|启动或联系| Runner
-    CLI -->|查询| Ledger[("tasks.json 任务账本")]
-    CLI -->|调用 flow wait| Orchestrator["编排协调层与等待器"]
-    Orchestrator -->|读取并返回快照| Ledger
-    Orchestrator -->|状态与 nextActions| User
-    DSHPlugin["DSH 宿主插件"] -->|会话通知 API| User
+    MainAgent["用户 / 主 Agent<br/>确认、审查与决定下一步"] <-->|命令 / 状态、nextActions| CLI["lm-spec CLI"]
+    CLI <-->|流程定义、账本快照 / 状态、nextActions| FlowControl["流程中控<br/>CLI 命令 + controller/orchestration"]
+    FlowControl -->|根据流程与账本计算| State["节点状态、依赖、门禁<br/>以及可执行的下一步"]
+    State -->|节点就绪：由主 Agent 经 CLI 执行| Phase["阶段节点<br/>调研、方案、检查"]
+    State -->|等待确认：由用户确认| Approval["确认节点<br/>确认或拒绝"]
+    State -->|编码节点：按已登记 task 执行| Tasks["任务管理<br/>依赖、并行范围与运行记录"]
+    State -->|执行中或未确认：观察状态| Observe["等待与状态查询"]
+    State -->|文档节点就绪| DocNode["功能说明<br/>preview / 确认 / apply"]
 
-    subgraph Runner["按需启动的运行进程"]
-        Controller["流程中控：判断依赖、调度、暂停与推进"]
-    end
+    Phase --> PhaseMode{"阶段执行方式"}
+    PhaseMode -->|inline| PhaseInline["主 Agent 执行阶段"]
+    PhaseMode -->|subagent| PhaseChild["按节点声明交给子代理"]
+    PhaseInline -->|写入阶段产物| Complete["node complete<br/>校验 outputs 并记录"]
+    PhaseChild -->|主 Agent 检查产物| Complete
+    Approval -->|通过 CLI 记录确认结论| Runner
+    DocNode -.->|确认后经 CLI 记录| Runner
+    Tasks -->|主 Agent 调用 dispatch| Mode{"task 执行方式"}
+    Mode -->|inline| Inline["当前主 Agent 执行"]
+    Mode -->|subagent| Adapter["Agent 适配器<br/>Copilot / DSH / Codex"]
+    Adapter --> Host["宿主子会话执行"]
+    Inline --> Submit["task submit<br/>提交结论、结果文件和 runId"]
+    Host --> Submit
+    Submit --> Review{"主 Agent review"}
+    Review -->|通过| Reviewed["reviewed<br/>依赖任务可继续"]
+    Review -->|需返工| Rework["记录返工要求并关联原 task"]
+    Rework --> Resume{"能确认续接原会话？"}
+    Resume -->|能| Continue["续接原会话执行返工"]
+    Resume -->|不能| Pause["暂停并提示主 Agent"]
+    Continue --> Submit
 
-    Controller -->|管理任务及返工| Tasks["任务管理"]
-    Controller -->|派发节点| Executor["节点执行接口"]
-    Executor -->|Agent 任务| Adapter["Agent 适配层"]
-    Adapter --> Copilot["Copilot 适配器"]
-    Adapter --> DSH["DSH 适配器"]
-    Adapter -. "状态与结果" .-> Controller
-    Controller -->|判断与记录状态| Ledger
-    Tasks -->|记录及关联| Ledger
-    Tasks -->|关联| Files["需求、结果、返工与验收文档"]
+    CLI -->|加载| FlowDef["流程定义<br/>节点、依赖、执行规则"]
+    CLI <-->|账本查询或操作 IPC / 返回快照| Runner["按需运行进程<br/>串行校验和写入"]
+    FlowControl -.->|经 CLI / IPC 获取和同步状态| Runner
+    Runner <-->|读取与写入| Ledger[("tasks.json<br/>nodes / tasks / runtimes")]
+    Complete -.->|经 CLI 和 IPC 写入| Runner
+    Submit -.->|经 CLI 和 IPC 写入| Runner
+    Reviewed -.->|经 CLI 和 IPC 写入| Runner
+    Rework -.->|经 CLI 和 IPC 写入| Runner
+    Observe -->|主 Agent 调用 flow wait| Waiter["编排等待器<br/>有界轮询账本"]
+    Waiter -->|读取状态| Ledger
+    CLI <-->|flow wait 请求 / 状态快照与 nextActions| Waiter
+    DSHPlugin["DSH 插件（宿主侧，非 lm-spec）"] -.->|子代理完成时通知主会话| MainAgent
+    Phase --> Files["需求、方案、结果、返工与验收文档"]
+    Rework --> Files
+    CLI -->|操作提交后发布| Lifecycle["公共生命周期事件总线"]
+    Lifecycle --> Subscribers["显式注册的订阅者"]
 ```
 
-执行者的结果提交经校验后记录为任务结果；主 Agent 审查通过才可标记 `reviewed`。确认、检查与文档节点由中控通过相应节点执行能力处理，不要求经过 Agent 适配器。进程通信、账本串行写入与中断恢复见 §7.4，已实现并有测试覆盖。
+图中的阶段执行、确认、任务、等待和返工是中控计算出的不同处理场景；具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 `tasks.json`；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 `nextActions`。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。节点结果由 CLI 通过运行进程校验并写入账本；主 Agent 审查通过才可标记 `reviewed`。确认、检查与文档节点由 CLI 调用相应内置节点能力处理，不要求经过 Agent 适配器。`flow wait` 则由主 Agent 通过 CLI 主动调用等待器；等待器直接有界轮询账本，并把等待原因和状态快照交回 CLI，再返回主 Agent。它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
 
 ### 3.2 架构要点
 
-1. **中控不是独立 Agent**：它是工具核心的调度逻辑，由运行进程承载，负责状态与依赖；人工确认、文档生成、规则检查不必经过 Agent。
-2. **节点只报告结果，不决定走向**：节点插件回答「这个工作怎么做」，中控决定「什么时候做、做完算不算通过、下一步做谁」。
+1. **中控不是独立 Agent 或后台调度器**：它由 CLI 命令逻辑与 `controller/`、`orchestration/` 模块实现；按需运行进程只处理账本操作，不自动派发节点。
+2. **节点只报告结果，不决定走向**：节点回答「这个工作怎么做」，中控计算「依赖是否满足、当前可做什么」，主 Agent 决定下一条命令并审查结果。
 3. **账本是唯一权威来源**：节点状态与任务状态写在同一份 `tasks.json`，避免两份记录互相矛盾。
 4. **三类事实严格区分**：启动命令成功、执行者自报完成、审查通过。只有第三类允许解锁下游任务。
-5. **按宿主选择唤醒方式**：支持会话通知 API 时由宿主插件推送终态；否则 `flow wait` 有界轮询账本。两者都只唤醒主 Agent，不替它判断结果。
+5. **按宿主选择唤醒方式**：DSH 宿主侧插件可把子代理完成通知排回发起会话；没有可用通知时由 `flow wait` 有界轮询账本。两者都只唤醒主 Agent，不替它判断结果。
 6. **适配器声明能力**：支持哪些操作要明确列出；未知能力不得默认支持，缺失时给出可操作的提示。
 6. **首版节点内置，插件化留白**：保留节点接口边界，但不做插件安装与热卸载。
 
@@ -254,7 +304,7 @@ flowchart TB
 
 **索引目录**：GitNexus 的默认目录名 `.gitnexus` 是写死常量，CLI 没有 `--storage-path` 参数，`.gitnexusrc` 也不含存储路径键；但它的 `resolveStoragePath` 会优先采纳 `GITNEXUS_STORAGE_PATH`，并在 `analyze` 结束时把解析到的路径写回全局注册表 `~/.gitnexus/registry.json`。
 
-默认不注入该变量，索引落在 GitNexus 原生位置 `<项目根>/.gitnexus`。这样 clone 后无论执行 `lm-spec init` 还是直接 `gitnexus analyze` 都指向同一目录，多人协作不需要"所有人都必须走 init"的隐性约定。`--gitnexus-storage <项目内相对路径>`（如 `.spec/.gitnexus`）才注入变量改到别处；路径必须落在工作区内，超出的输入直接报错而不静默改写；传 `.gitnexus` 等同省略该参数。
+默认不注入该变量，索引落在 GitNexus 原生位置 `<项目根>/.gitnexus`。这样 clone 后无论执行 `lm-spec init` 还是直接 `gitnexus analyze` 都指向同一目录，多人协作不需要"所有人都必须走 init"的隐性约定。`--gitnexus-storage <项目内相对路径>` 才注入变量改到别处；路径必须落在工作区内，超出的输入直接报错而不静默改写；传 `.gitnexus` 等同省略该参数。不要把索引放在 `.spec` 下，因为 `lm-spec clean` 会删除整个 `.spec` 目录。
 
 指定自定义位置后，因为路径记在按仓库生效的注册表里，之后单独运行 `gitnexus analyze`、`status`、`clean` 以及 MCP 工具都会沿用同一目录，不需要再设环境变量；变量只影响本次子进程，不污染调用方 shell，也不波及其它仓库。代价是注册表位于用户主目录、不进 Git，换机器或重装后需重新 init；索引本体同样不进 Git（含本机绝对路径且体积大），每人 clone 后都要自建索引。项目根若残留旧 `.gitnexus`，init 只在 warnings 中提示手动删除，不自动迁移也不自动清理：`gitnexus clean` 只会删除注册表指向的索引。
 
@@ -967,7 +1017,7 @@ completed →(审查不通过) rework_requested → running（新的运行 ID）
 
 返工视为原任务的一次迭代。流程默认 `maxAttempts: 3` 包含首次执行，允许两次返工；每次返工时读取当前流程 YAML。达到上限后暂停，由主 Agent 或用户决定后续处理。
 
-审查不通过时默认生成 `reworks/{taskId}/iteration-{attempt}.md`，关联原任务和上次结果，写明问题、证据、修改范围及验收要求；账本关联该文档。适配器只有返回可核验的原会话标识并明确确认续接成功时才提交返工要求；仅启动适配器、缺少会话 ID 或无法确认原会话时暂停并提示，不生成新运行记录，也不自动创建新会话。缺权限或资料导致的阻塞先处理阻塞，不自动反复返工。
+审查不通过时默认生成 `reworks/{taskId}/iteration-{attempt}.md`，关联原任务和上次结果，写明问题、证据、修改范围及验收要求；账本关联该文档。CLI 先检查返工上限，再以 `reworkIntent` 写入新的 `starting` 运行记录，并把相同 `runId` 交给原会话。适配器必须回报匹配的会话 ID 和工作区，CLI 才把运行改为 `running`；仅启动适配器、缺少会话 ID 或回执不匹配时，未确认进程会被终止，运行记录转为 `blocked` 并暂停提示，不自动创建新会话。缺权限或资料导致的阻塞先处理阻塞，不自动反复返工。
 
 修复后，受影响的测试、验收和审查结论标记为待重新验证；重新提交并通过验证后，主 Agent 再次审查。每次迭代记录问题、证据、修改内容、验证结果与审查结论；新任务更新原结果文件，账本通过 `reworks` 和 `runtimes` 记录返工及运行历史，提交时检查结果内容已变化；旧账本继续沿用按迭代保存结果文件的规则。影响范围判定仍待设计。
 
@@ -1179,9 +1229,10 @@ code chat --mode agent --reuse-window --add-file <任务规格> --add-file <参�
 ```
 
 - 创建任务时写入 `tasks/<taskId>.md`，派发通过 `--add-file` 引用原任务文件，不覆盖用户编辑。已有旧账本仍支持旧简报路径。
+- `subagent` 任务会附加技能文件、相关资料和 MCP 说明文件。MCP 配置本身不随单个任务重新写入；工具是否可调用由当前 Copilot 会话提供，缺失时必须回报 blocked。
 - 子 Agent 完成后调用 `lm-spec task submit` 回写结果，取代原来的 MCP 完成协议。未回写时任务保持「已启动，等待结果」；结果文件存在只辅助判定，不替代审查。
 - `code chat` 返回成功只说明命令已送达 VS Code 主进程，不能作为任务完成证据；参考实现也没有会话 ID 回传，因此 `start` 不记录可用会话标识，只保留 `kind`。
-- 现有 `code chat --reuse-window` 没有稳定的按 ID 续聊能力，因此 `resume` 一律返回 `blocked` 并提示人工处理，绝不自动新建聊天；能力声明 `resume: false`。后续若实测支持，构造适配器时显式传 `supportsResume: true` 才会放行。
+- 现有 `code chat --reuse-window` 没有稳定的按 ID 续聊能力，因此 `resume` 一律返回 `blocked` 并提示人工处理，绝不自动新建聊天；能力声明 `resume: false`。
 - Windows 上 `code` 解析到 `.cmd` 垫片，Node 自 CVE-2024-27980 起不允许无 shell 启动 `.cmd`，适配器改为经 `cmd.exe` 手工加引号执行；cmd.exe 会重新解释换行与 `& | < > ^`，这类简报会被明确判为 `failed` 并提示改用 `--add-file` 或把 `LM_SPEC_CODE_CLI` 指向真实 `.exe`。
 
 ### 9.2 DSH 适配器与主会话通知
@@ -1197,14 +1248,27 @@ dsh --profile headless --json --session-id <id> -   # 续接已记录的 headles
 - CLI 的 headless 适配器仍负责独立 DSH 进程启动、结果读取与受限的会话恢复；它与 DSH 桌面插件中的原生子代理不是同一执行通道。
 - DSH 插件的 `lm_spec_start_subagent` 支持关联一个 `taskId` 或 `nodeId`。activation 结束后，插件把终态消息通过 `SessionController.prompt({ sessionId, mode: 'queue' })` 排入发起它的主会话；主 Agent 再查询 `lm_spec_subagent_status` 并执行账本提交、输出检查和审查。插件通知不会直接改写 lm-spec 账本，也不会自动把 task 标记为 `reviewed`。
 - 其他宿主若没有等效的会话通知 API，由主 Agent 调用 `lm-spec flow wait` 轮询账本；CLI 只观察账本并返回下一步动作，不控制模型思考或对话生命周期。
-- 续接条件按序校验：`sessionRef.kind === 'dsh-headless'` → 存在会话 ID → 工作目录与账本记录一致（Windows 下忽略大小写），任一不满足即 `blocked`，不调用宿主。原生 DSH 子代理（`dsh-subagent`）不能由 headless 接管，直接 `blocked`。
-- `--session-id` 的续接语义已用真实 `dsh --profile headless --help` 核对参数存在（并确认「unknown id is an error」），但尚未跑通一次真实 headless 任务，事件流中如何取回新会话 ID 仍属待实测。
+- 续接条件按序校验：`sessionRef.kind === 'dsh-headless'` → 存在会话 ID 和原工作区 → JSONL `session` 事件回报的会话 ID 与工作区均匹配（Windows 下忽略大小写），任一不满足即终止未确认进程并阻塞。原生 DSH 子代理（`dsh-subagent`）不能由 headless 接管，直接 `blocked`。
+- 本机 `dsh 0.2.2-rc.3` 的 headless JSONL 协议会在任务开始前输出 `{ type: 'session', sessionId, cwd }`，`--session-id` 对未知会话报错；适配器据此完成恢复握手。聚焦测试覆盖事件解析、错误 ID、错误工作区和账本 `runId` 对齐；尚未执行真实 DSH 模型任务端到端验证。
 
-### 9.3 后续可视化界面
+DSH 原生子代理交接由 `adapters/dsh/hooks/subagent-handoff.ts` 生成，与 headless 进程启动分开。交接提示会携带技能正文、任务资料、MCP 服务名/工具名/节点说明及任务运行 ID；MCP 工具实际是否继承给子代理由 DSH 宿主决定，lm-spec 不会假定已经注入。缺失技能或工具时按阻塞结果报告。
+
+### 9.3 Codex CLI 适配器
+
+Codex 通过 `codex exec --json` 启动非交互任务，把完整指令从 stdin 传入，避免将多行技能与任务上下文拼入命令行。适配器读取 JSONL 的 `thread.started.thread_id` 并记入运行会话；返工使用该 ID 调用 `codex exec resume`，只有回报相同 `thread_id` 且账本工作区与恢复进程工作目录匹配后才继续。未取得相同 ID 时终止未确认进程并暂停。
+
+```bash
+codex exec --json --cd <workspace> -
+codex exec resume --json <thread_id> -
+```
+
+`subagent` 任务的技能正文、附加资料和 MCP 声明会随指令从 stdin 发送。MCP 服务并非由每次任务派发临时配置；工具仍须在 Codex 宿主配置中可用。没有取得 `thread_id` 时仍可记录启动结果，但后续返工会暂停，不自动创建替代会话。当前适配器支持启动和按 thread ID 续接，状态查询、读取结果与取消仍不支持。
+
+### 9.4 后续可视化界面
 
 DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档，而不是另建一套任务体系。接入时沿用「中控统一维护运行状态，界面只做展示与操作入口」的原则。
 
-### 9.4 能力声明与降级
+### 9.5 能力声明与降级
 
 每个适配器显式声明支持范围：
 
@@ -1217,19 +1281,19 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 首版实际声明（`lm-spec doctor` 的 `adapters` 字段可直接查看）：
 
-| 能力 | Copilot | DSH |
-| --- | --- | --- |
-| `start` 启动任务 | 支持 | 支持 |
-| `queryStatus` 查询状态 | 不支持 | 支持（依据进程退出码与 `--json` 事件） |
-| `readResult` 读取结果 | 不支持 | 支持 |
-| `cancel` 取消 | 不支持 | 不支持（无可靠中止手段） |
-| `resume` 续接原会话 | 默认不支持，实测确认后才可显式启用 | 支持（校验会话类型、ID 与工作区一致） |
+| 能力 | Copilot | DSH | Codex |
+| --- | --- | --- | --- |
+| `start` 启动任务 | 支持 | 支持 | 支持 |
+| `queryStatus` 查询状态 | 不支持 | 支持（依据宿主状态或进程事件） | 不支持 |
+| `readResult` 读取结果 | 不支持 | 支持 | 不支持 |
+| `cancel` 取消 | 不支持 | 不支持（无可靠中止手段） | 不支持 |
+| `resume` 续接原会话 | 不支持（没有稳定会话 ID API） | 仅有可核验 headless 会话 ID 时支持 | 支持（Codex thread ID 与工作区匹配） |
 
 `guard` 对未声明的能力返回可直接展示的 `blocked` 结论，不会静默当作成功；返工因此不会被悄悄改成新建会话。
 
 不支持的操作直接提示不可用；不得因为流程 YAML 写了某个要求，就假设宿主已经具备该能力。
 
-宿主识别由适配层负责：明确指定或启动时记录的宿主优先，环境标识仅作辅助；无法确认返回 `unknown`。DSH 受管 Shell 可提供会话标识，VS Code Agent 环境标识不能单独证明为 Copilot 或提供聊天 ID。当前调用者与原任务执行者可能不同；返工始终使用账本中原任务的宿主与会话标识，并由适配器确认续接能力。
+宿主识别由适配层负责：DSH 和 Codex 使用各自的环境标识及会话 ID；VS Code 环境标识只能说明运行在 VS Code，不能独自证明执行者是 Copilot。因此 Copilot 仍可由流程、项目或命令显式指定。当前调用者与原任务执行者可能不同；返工始终使用账本中原任务的宿主与会话标识，并由适配器确认续接能力。
 
 ## 10. 门禁校验
 
@@ -1261,8 +1325,8 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 | 版本 | 范围 |
 | --- | --- |
-| 首版 | 已实现：`init` / `setup` / `update` / `doctor` / `sync` / `skill` / `catalog` / `agents` / `mcp config` / `template`、配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、流程状态快照与有界等待、任务派发与结构化回写、返工迭代历史、功能说明定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。`flow wait` 与 DSH 会话通知通过自动化测试验证；真实 DSH 桌面会话通知及 Copilot 的实时行为仍需宿主实测。 |
-| v1.x+ | 内置 `lm-spec` 技能（按页面/模块定位文档，需先取得无技能基线证据）；DSH 可视化界面接入；更多适配器（Codex CLI、Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；`inputs` 产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
+| 首版 | 已实现：`init` / `setup` / `update` / `doctor` / `sync` / `skill` / `catalog` / `agents` / `mcp config` / `template`、配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、流程状态快照与有界等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、功能说明定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。类型检查在本次改动后通过；真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
+| v1.x+ | DSH 可视化界面接入；更多适配器（Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；`inputs` 产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
 
 ## 12. 待核实事项
 

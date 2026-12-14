@@ -3,7 +3,7 @@ import path from 'node:path';
 import { projectPath, validName, type PlainObject } from '../project/config/index.js';
 import { ledgerPath, taskResultPath, type DesignContext } from '../documents/design/context.js';
 import { deriveFlowView } from '../controller/flow-state.js';
-import { syncNodeStatuses } from '../application/flow-sync.js';
+import { syncNodeStatuses } from '../orchestration/flow-sync.js';
 import { readLedger } from '../storage/ledger/index.js';
 import type { Ledger } from '../storage/ledger/types.js';
 import { runOperation } from '../runtime/client.js';

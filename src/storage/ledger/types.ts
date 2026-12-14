@@ -64,6 +64,7 @@ export type Operation =
   | { type: 'progress'; taskId: string; runId?: string; attempt?: number; message: string; source: 'agent' | 'host'; hostStatus?: 'running' | 'completed' | 'failed' | 'unknown'; tool?: string; sessionId?: string }
   | { type: 'submit'; taskId: string; runId?: string; attempt?: number; verdict: Verdict; expectedOutputs?: string[] }
   | { type: 'review'; taskId: string; passed: boolean; actor: string; note: string; reworkFile?: string; reworkContent?: string }
+  | { type: 'reworkIntent'; taskId: string; runId?: string; maxAttempts?: number; resultFile?: string }
   | { type: 'rework'; taskId: string; runId?: string; maxAttempts?: number; resumeConfirmed: boolean; resultFile?: string }
   | { type: 'block'; taskId: string; reason: string }
   | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }

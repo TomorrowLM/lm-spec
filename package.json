@@ -21,6 +21,7 @@
   "files": [
     "bin/",
     "dist/**/*.js",
+    "dist/**/*.d.ts",
     "assets/",
     "README.md",
     "LICENSE"
@@ -31,6 +32,21 @@
   "type": "module",
   "bin": {
     "lm-spec": "bin/lm-spec.js"
+  },
+  "exports": {
+    "./hooks": {
+      "types": "./dist/hooks/index.d.ts",
+      "import": "./dist/hooks/index.js"
+    },
+    "./adapters": {
+      "types": "./dist/adapters/index.d.ts",
+      "import": "./dist/adapters/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime/client.d.ts",
+      "import": "./dist/runtime/client.js"
+    },
+    "./package.json": "./package.json"
   },
   "engines": {
     "node": ">=24.9.0"

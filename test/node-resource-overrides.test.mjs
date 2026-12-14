@@ -4,7 +4,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { parse } from 'yaml';
-import { loadProject, refreshCache } from '../dist/project/config/index.js';
+import { loadProject } from '../dist/project/config/index.js';
+import { refreshCache } from '../dist/project/config/cache.js';
 import { collectFlowResources, previewSync } from '../dist/project/sync/index.js';
 import { previewInit } from '../dist/project/init/index.js';
 

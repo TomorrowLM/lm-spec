@@ -4,7 +4,7 @@ import path from 'node:path';
 import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../../tasks/state.js';
 import { readLedger } from '../../storage/ledger/index.js';
 import type { FlowNode, Ledger, Verdict } from '../../storage/ledger/types.js';
-import { createAdapter, detectHost } from '../../adapters/index.js';
+import { adapterKinds, createAdapter, detectHost } from '../../adapters/index.js';
 import { applyNodeResources, loadFlow, projectPath, readLayered, readYaml, validName, type PlainObject } from '../../project/config/index.js';
 import { hasFlag, flagValue, parseArgs, requireValue, workspaceRoot, type ParsedArgs } from '../args.js';
 import { deriveFlowView, mergePlan } from '../../controller/flow-state.js';
@@ -29,7 +29,7 @@ import { WizardCancel, runSteps, type WizardIO, type WizardStep } from '../wizar
 import { createTextIO } from '../wizard/text.js';
 import { createTuiIO } from '../wizard/tui.js';
 import { applyClean, previewClean, type CleanPreview } from '../../project/clean/index.js';
-import { syncCopilotStopHook } from '../../resources/copilot-hooks.js';
+import { syncCopilotStopHook } from '../../adapters/copilot/hooks/stop.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from '../shared.js';
 export async function commandInit(root: string, parsed: ParsedArgs): Promise<void> {
@@ -613,7 +613,7 @@ export async function commandDoctor(root: string, parsed: ParsedArgs = { positio
     const registered: unknown[] = context.config.flowResources?.[item.flow]?.nodes?.[item.node]?.[item.kind === 'skill' ? 'skills' : 'mcp'] ?? [];
     if (!registered.some(entry => entry === item.name || (entry && typeof entry === 'object' && (entry as PlainObject)[item.kind === 'skill' ? 'name' : 'server'] === item.name))) issues.push({ level: 'warn', code: 'L06', message: `流程 ${item.flow} 节点 ${item.node} 声明的${item.kind === 'skill' ? '技能' : '必需 MCP'} ${item.name} 已存在，但 config.yaml 的 flowResources 未登记，建议 lm-spec update template --flow ${item.flow}` });
   }
-  const adapters = { copilot: createAdapterSafe('copilot'), dsh: createAdapterSafe('dsh') };
+  const adapters = Object.fromEntries(adapterKinds().map(kind => [kind, createAdapterSafe(kind)]));
   const report = {
     healthy: !issues.some(issue => issue.level === 'error'),
     workspace: root,
@@ -648,7 +648,7 @@ async function askDoctorWorkbench(): Promise<boolean> {
   } finally { terminal.close(); }
 }
 
-export function createAdapterSafe(kind: 'copilot' | 'dsh'): PlainObject {
+export function createAdapterSafe(kind: string): PlainObject {
   try { const adapter = createAdapter(kind); return { kind, capabilities: adapter.capabilities }; }
   catch (error: any) { return { kind, capabilities: null, error: error.message }; }
 }

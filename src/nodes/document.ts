@@ -1,6 +1,6 @@
 import type { DesignContext } from '../documents/design/context.js';
 import { ledgerPath } from '../documents/design/context.js';
-import { syncNodeStatuses } from '../application/flow-sync.js';
+import { syncNodeStatuses } from '../orchestration/flow-sync.js';
 import { runOperation } from '../runtime/client.js';
 
 /** Record an applied document against each ready document node. */

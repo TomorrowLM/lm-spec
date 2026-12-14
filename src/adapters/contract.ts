@@ -1,0 +1,122 @@
+export type AdapterKind = string;
+export type HostKind = 'dsh' | 'vscode-agent' | 'codex' | 'unknown';
+
+export interface AdapterCapabilities {
+  start: boolean;
+  queryStatus: boolean;
+  readResult: boolean;
+  cancel: boolean;
+  resume: boolean;
+}
+export type AdapterOperation = keyof AdapterCapabilities;
+export type AdapterOptions = Record<string, unknown>;
+
+export interface AgentSession {
+  kind: string;
+  id?: string;
+  workspaceRoot?: string;
+}
+
+export interface AgentResourceContext {
+  mcpMode: 'local' | 'gateway';
+  resources: { path: string; content?: string }[];
+  skills: { name: string; path: string; content?: string }[];
+  mcps: { server: string; tools?: string[]; instructions?: string; required?: boolean }[];
+  missingSkills: string[];
+}
+
+export interface DispatchRequest {
+  workspaceRoot: string;
+  prompt: string;
+  files?: string[];
+  /** 当前宿主会话标识只作为来源信息；不得用于新建会话。 */
+  sessionId?: string;
+  resourceContext?: AgentResourceContext;
+}
+
+export interface ResumeRequest extends DispatchRequest {
+  session?: AgentSession;
+  /** 本次返工的账本运行 ID，必须一并提供给恢复的原会话用于 submit。 */
+  runId?: string;
+}
+
+export interface ProcessOutcome {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface LaunchHandle {
+  pid?: number;
+  finished?: Promise<ProcessOutcome> | ProcessOutcome;
+  /** Optional host session id extracted from the launcher's event stream. */
+  sessionId?: Promise<string | undefined>;
+  /** 可选的宿主工作区回显，用于确认恢复没有切换项目目录。 */
+  sessionWorkspaceRoot?: Promise<string | undefined>;
+  /** 无法完成握手时终止尚未确认的外部进程。 */
+  terminate?: () => void;
+}
+
+export interface StartOutcome {
+  status: 'started';
+  adapter: AdapterKind;
+  command: string;
+  args: string[];
+  input?: string;
+  session: AgentSession | null;
+  /** 仅 resume 成功时写入，表示适配器核验了恢复目标会话。 */
+  resumeVerified?: boolean;
+  pid?: number;
+  finished?: Promise<ProcessOutcome> | ProcessOutcome;
+  note?: string;
+}
+
+export interface BlockedOutcome {
+  status: 'blocked';
+  adapter: AdapterKind;
+  reason: string;
+  session?: AgentSession;
+}
+
+export interface FailedOutcome {
+  status: 'failed';
+  adapter: AdapterKind;
+  reason: string;
+  command?: string;
+  args?: string[];
+}
+
+export type AdapterOutcome = StartOutcome | BlockedOutcome | FailedOutcome;
+
+/** 所有原生子代理适配器共用的输入；宿主私有格式由各自适配器构造。 */
+export interface SubagentHandoffRequest extends DispatchRequest {
+  taskId: string;
+  designId: string;
+  runId: string;
+  label: string;
+  brief: string;
+  resourceContext: AgentResourceContext;
+}
+
+export interface SubagentHandoffResult {
+  status: 'handoff';
+  adapter: AdapterKind;
+  tool: string;
+  arguments: Record<string, unknown>;
+  instructions: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentAdapter {
+  kind: AdapterKind;
+  capabilities: AdapterCapabilities;
+  supports(operation: AdapterOperation): boolean;
+  /** 支持时返回 null；不支持时返回可展示的阻塞原因。 */
+  guard(operation: AdapterOperation): BlockedOutcome | null;
+  start(request: DispatchRequest): Promise<AdapterOutcome>;
+  resume(request: ResumeRequest): Promise<AdapterOutcome>;
+  /** 原生子代理宿主可实现；返回 null 表示改用 start() 启动独立 Agent 进程。 */
+  prepareSubagentHandoff?(request: SubagentHandoffRequest): Promise<SubagentHandoffResult | null>;
+}
+
+export type AdapterFactory = (options?: AdapterOptions) => AgentAdapter;

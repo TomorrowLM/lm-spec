@@ -2,19 +2,10 @@ import { readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { filterFlow, resourceSet } from './cache.js';
-
-export * from './cache.js';
-
-export type PlainObject = Record<string, any>;
-export type FeatureMode = 'page' | 'module';
-export interface ProjectConfig extends PlainObject {
-  flows: { enabled: string[]; default: string };
-  features?: { mode: FeatureMode; [key: string]: any };
-  output: { root: string; features: { dir: string; [key: string]: any }; design: { dir: string; [key: string]: any }; [key: string]: any };
-}
-export interface UserConfig extends PlainObject { features?: { mode: FeatureMode }; resources?: PlainObject; flowResources?: PlainObject }
-export interface FlowDefinition extends PlainObject { name: string; nodes: PlainObject[] }
+import { filterFlow, resourceSet } from './flow-resources.js';
+import type { FeatureMode, FlowDefinition, PlainObject, ProjectConfig, UserConfig } from './types.js';
+export type { FeatureMode, FlowDefinition, PlainObject, ProjectConfig, UserConfig } from './types.js';
+export { filterFlow, orderFlowNodeFields, resourceSet } from './flow-resources.js';
 
 import { deepMerge, isPlain } from './merge.js';
 export { deepMerge } from './merge.js';

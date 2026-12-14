@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { projectPath, refreshCache } from '../config/index.js';
+import { projectPath } from '../config/index.js';
+import { refreshCache } from '../config/cache.js';
 import { isRecord } from './selection.js';
 import { exists, previewHash } from './preview-utils.js';
 import type { InitPreview, InitPreviewInput, InitApplyResult } from './index.js';
