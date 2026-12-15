@@ -54,8 +54,8 @@ lm-spec init
 ├── .agents/skills/             # 选择项目级安装时的技能目录
 ├── .spec/
 │   ├── config.yaml             # 团队配置，通常提交 Git
+│   ├── project.yaml            # 项目输出路径和公共变量，通常提交 Git
 │   ├── user.yaml               # 个人覆盖，不提交 Git
-│   ├── sync-baseline.json      # 团队节点资源同步基线，通常提交 Git
 │   ├── flows/                  # 项目流程模板
 │   ├── templates/              # 项目可定制的文档模板
 │   └── .cache/                 # CLI 生成的本机缓存，不提交 Git
@@ -66,9 +66,10 @@ lm-spec init
     └── design/                 # 默认单次需求文档目录，可配置
 ```
 
-`output` 决定文档根目录、功能说明和需求文档的实际路径。流程和文档模板的项目副本可按项目需要调整。
+`.spec/project.yaml` 的 `output` 决定文档根目录、功能说明和需求文档的实际路径；`templates.dir` 决定项目文档模板目录。流程和文档模板的项目副本可按项目需要调整。
+旧项目从 `.spec/variables.yaml` 迁移时，在项目根目录运行 `lm-spec upgrade`；CLI 会把旧配置合并去重写入 `.spec/project.yaml`，成功后删除旧文件并重建缓存。
 
-流程节点在每个 `outputs[]` 中显式填写完整模板 ID。所有内置模板都按流程命名空间存放，例如 `standard/requirements`、`standard/evidence` 和 `front-end/feature-design`；内置文件放在 `assets/templates/<流程>/<模板名>.md`，项目定制副本默认从 `.spec/templates/<流程>/<模板名>.md` 读取，也可由 `config.yaml` 的 `templates.dir` 改写。项目文件只覆盖同 ID 模板，不跨流程回退。初始化时只复制所选流程引用的模板；可用 `lm-spec template front-end/feature-design` 查看指定骨架。
+流程节点在每个 `outputs[]` 中显式填写完整模板 ID。所有内置模板都按流程命名空间存放，例如 `standard/requirements`、`standard/evidence` 和 `front-end/feature-design`；内置文件放在 `assets/templates/<流程>/<模板名>.md`，项目定制副本默认从 `.spec/templates/<流程>/<模板名>.md` 读取，也可由 `.spec/project.yaml` 的 `templates.dir` 改写。项目文件只覆盖同 ID 模板，不跨流程回退。初始化时只复制所选流程引用的模板；可用 `lm-spec template front-end/feature-design` 查看指定骨架。
 
 某些节点只会按任务需要使用部分技能或 MCP 时，可在流程节点设置 `resourceSelection: true`。节点输入卡会要求 Agent 在聊天窗展示“全部”、各项资源和“都不选”，等用户选择后再执行；未设置该字段时沿用默认行为，读取全部已声明资源。资源选项来自该节点的 `prerequisites`，不会更改项目安装清单。
 
@@ -86,17 +87,27 @@ lm-spec init
 
 ## 团队配置与个人配置
 
-`.spec/config.yaml` 保存团队默认流程、文档路径、推荐资源和各节点资源。`.spec/user.yaml` 保存个人覆盖及本机实际可用的技能、MCP；同名对象递归合并，列表整体替换，未填写的配置沿用团队值。
+项目配置分成三份，团队共享内容与本机状态各有明确位置：
+
+| 文件 | 用途 | 是否提交 |
+| --- | --- | --- |
+| `.spec/config.yaml` | 团队启用的默认流程、功能说明模式、流程资源要求与节点资源覆盖 | 是 |
+| `.spec/project.yaml` | 项目文档根目录、features/design 输出路径、命名格式、模板目录和公共变量 | 是 |
+| `.spec/user.yaml` | 本机选用的 Agent、个人启用流程、MCP 配置目标，以及本机实际可用的技能和 MCP | 否 |
+
+`user.yaml` 同名对象覆盖团队配置，对象递归合并，数组整体替换。换电脑后先执行 `lm-spec setup`；可以在向导里重新选 Agent，CLI 会按团队配置同步技能、MCP 和缓存。
 
 ```powershell
-lm-spec config user   # 交互设置个人资源选择和写入位置
-lm-spec view config   # 查看合并后的生效配置
-lm-spec doctor        # 检查配置、技能、MCP 和执行环境；TTY 下可选择打开工作台
-lm-spec doctor --web  # 直接启动本机 Design / 节点 / Task 工作台
-lm-spec doctor --json # 输出诊断 JSON（适用于脚本）
+lm-spec setup             # 首次接入本机；也可用于切换 Agent
+lm-spec change user       # 交互切换本机使用的流程和 Agent
+lm-spec change global     # 交互切换团队默认流程与推荐 Agent
+lm-spec view config       # 查看合并后的生效配置
+lm-spec doctor            # 检查配置、技能、MCP 和执行环境；TTY 下可选择打开工作台
+lm-spec doctor --web      # 直接启动本机 Design / 节点 / Task 工作台
+lm-spec doctor --json     # 输出诊断 JSON（适用于脚本）
 ```
 
-已初始化的项目缺少 `user.yaml` 时，`config user` 在用户确认保存后创建它。`doctor` 会列出资源状态和检查过的位置；它对本地 MCP 的检测主要依据配置文件中的服务名。工作台按任务账本里的 Agent 对项目分类，显示 Design、节点和 Task 状态，并每两秒刷新；项目索引保存在用户目录 `~/.lm-spec/cache/projects.json`。服务只监听本机回环地址，关闭 CLI 即停止。
+`setup` 会从远程清单获取缺失技能并安装到本机选择的位置；MCP 会先检查本机 Agent 配置，目标缺少服务时尝试迁移已有服务配置或按清单生成。目标里已有同名 MCP 时保留原配置。最终能在所选 Agent 配置中找到的 MCP 和本机存在的技能写入 `user.yaml`，供缓存过滤流程资源。`doctor` 主要按 Agent 配置中的 MCP 服务名检查，不会连接服务验证工具调用。工作台按任务账本里的 Agent 对项目分类，显示 Design、节点和 Task 状态，并每两秒刷新；项目索引保存在用户目录 `~/.lm-spec/cache/projects.json`。服务只监听本机回环地址，关闭 CLI 即停止。
 
 例如，个人只调整 `standard` 流程调研节点的技能：
 
@@ -112,31 +123,23 @@ flowResources:
 
 这里的技能列表完整替换该节点的团队技能列表；不填写的节点和字段沿用团队配置。`skills: []` 表示该节点不使用技能。生效资源还受 `resources.skills/mcps` 限制：未在资源清单中的技能或 MCP 不进入缓存执行流程，其专属指令也会被过滤。
 
-## 同步配置与流程
+## 本机与团队配置切换
 
-| 修改内容或用途 | 命令 | 作用 |
+| 场景 | 命令 | 作用 |
 | --- | --- | --- |
-| 修改团队 `config.yaml` 中的节点资源 | `lm-spec update config` | 同步到项目流程模板并重建缓存 |
-| 修改 `.spec/flows/*.yaml` 中的节点资源 | `lm-spec update template` | 同步到团队 `config.yaml` 并重建缓存 |
-| 修改个人 `user.yaml` 或准备本机资源 | `lm-spec update user` | 按团队资源清单补齐本机资源，将实际可用项写入 `user.yaml` 并重建缓存 |
-| 将项目中的内置配置、流程和模板升级到当前 CLI 版本 | `lm-spec upgrade` | 覆盖 CLI 管理的默认流程和模板，补齐配置默认项，并重建缓存；`--preview` 可先查看改动 |
-| 编辑配置或流程后执行完整同步 | `lm-spec update` | 先以流程模板为来源同步团队节点资源，再按合并配置同步本机资源并重建缓存 |
-| 首次在本机接入已有项目 | `lm-spec setup` | 与完整 `update` 执行同一流程：先以流程模板为来源同步团队节点资源，再同步本机资源和缓存 |
-| 查看完整更新计划 | `lm-spec view update` | 预览更新，不写入配置或安装资源 |
+| 首次在新电脑接入项目，或切换本机 Agent | `lm-spec setup` | 按共享配置和当前流程准备技能、MCP、本机 user.yaml 与缓存 |
+| 本机需要使用不同流程或 Agent | `lm-spec change user` | 更新本机 `.spec/user.yaml`，再按个人选择准备本机资源与缓存，不改团队配置 |
+| 团队需要调整默认流程、资源或推荐 Agent | `lm-spec change global` | 更新共享 `.spec/config.yaml`；实际 Agent 和明确的本机流程覆盖仍由各自 `user.yaml` 决定 |
+| 把项目中的内置流程、模板升级到当前 CLI 版本 | `lm-spec upgrade [--preview]` | 更新团队启用流程的随包资源、迁移旧版本机设置并重建缓存 |
+| 查看生效配置 | `lm-spec view config` | 只读查看 config、variables 与 user 合并结果 |
 
-`update` 适合日常修改后的完整同步；如果直接修改的是团队 `config.yaml` 中的节点资源，应先运行 `lm-spec update config`，再按需运行 `lm-spec update`。修改个人 `user.yaml` 后可使用 `lm-spec update user`。
+`change global` 的流程和资源需求写入团队配置并随项目提交；它只更新推荐 Agent，不会覆盖成员已保存的实际 Agent。成员若在 `user.yaml` 明确设置了流程，也继续沿用个人流程；没有个人覆盖的成员则继承新的团队默认。`change user` 只更新本机选择。`setup` 负责准备本机技能、MCP 与缓存，不把本机选择写回团队文件。`upgrade` 负责更新 CLI 随包资源，不负责切换流程或 Agent。
 
-`upgrade` 用于同步新版 CLI 随包提供的资源。它只替换项目中已存在、且属于启用流程的内置流程和模板；不会新增缺失文件，也不会删除其他流程或模板。配置只补齐缺少的默认项并保留现有值，升级后重建缓存。项目另建的自定义流程和模板会保留；要定制时请使用自己的名称，并在项目配置或流程中引用。
-
-双向同步只处理节点技能、MCP 和资源专属指令；节点的通用任务说明、依赖关系和产出路径由流程模板管理。`update template` 不会自动把新增依赖加入 `resources.skills/mcps`；需要使用的资源应同时出现在生效资源清单中。
-
-`.spec/sync-baseline.json` 记录团队配置与流程节点上次同步的状态，应随团队配置和流程模板一起提交。初始化时，双方一致则自动创建基线。如果同一节点两边都有冲突性修改，或者目标一侧有尚未同步的修改，CLI 会停止并提示核对。已有项目首次同步时若没有基线且两边不一致，先人工核对并对齐，再执行同步。
-
-缓存由 CLI 生成，不要手工编辑。修改 `config.yaml` 或 `user.yaml` 后需要运行相应更新命令，才能刷新 `.spec/.cache/config.yaml` 和 `.spec/.cache/flow/`。
+缓存由 CLI 生成，不要手工编辑。`setup`、`change user`、`change global`、`upgrade` 会重建 `.spec/.cache/config.yaml` 和启用流程缓存；手工改完共享配置后运行 `lm-spec setup` 刷新本机缓存。
 
 ## 多人协作
 
-项目负责人 A 执行 `lm-spec init` 后，将团队配置、流程、文档模板和同步基线提交到项目仓库。个人 `user.yaml`、缓存和凭据不提交。
+项目负责人 A 执行 `lm-spec init` 后，将团队配置、项目变量、流程和文档模板提交到项目仓库。个人 `user.yaml`、缓存和凭据不提交。
 
 成员 B 拉取已有项目并安装 CLI 后，在项目根目录执行：
 
@@ -145,9 +148,9 @@ lm-spec setup
 lm-spec doctor
 ```
 
-`setup` 会按团队资源清单补齐本机技能和可自动配置的 MCP；技能安装成功、且 MCP 在已选 Agent 配置目标中存在服务名的资源才写入个人 `user.yaml` 的 `resources.skills/mcps`。团队 `config.yaml` 和流程节点定义保留不变；缓存按个人资源清单过滤不可用项。已有同名 MCP 配置保留；无法配置的资源会从个人可用清单中省略并给出提示。
+`setup` 先让 B 选择本机 Agent（可多选），再选择技能安装位置、MCP 接入模式和配置位置；不必修改 A 提交的 `.spec/config.yaml`。技能按清单远程获取，MCP 从本机已有 Agent 配置匹配，缺少时尝试迁移已存在的配置或按清单补齐。目标里已有同名 MCP 时保留。成功可用的资源写入 B 自己的 `.spec/user.yaml`，缓存也只在 B 的电脑生成。
 
-B 需要使用不同安装位置或 MCP 配置目标时，执行 `lm-spec config user` 保存个人偏好；选择自定义资源时，该命令会尝试接入资源，并只把接入成功的项目写入个人可用清单。个人覆盖不会反向写入团队配置和流程模板。
+B 如果要在本机使用不同流程，运行 `lm-spec change user`。该选择只写入本机 `.spec/user.yaml`，不影响团队默认流程；命令随后按个人选择重建资源清单与缓存。团队要更换默认流程或推荐 Agent，则由负责人运行 `lm-spec change global` 并提交 `.spec/config.yaml`。`agents.recommended` 是 setup 的默认建议；成员在 `user.yaml` 中的 Agent 选择优先。
 
 ## 开发一个需求
 
@@ -189,7 +192,7 @@ lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD
 
 `--host-status` 支持 `running`、`completed`、`failed` 和 `unknown`。它只更新 Agent 状态观察，不代替子代理执行 `task submit`；账本任务状态仍由 `submit`、`review` 等 CLI 命令管理。节点子代理的通知也不代表节点已完成，主 Agent 检查输出后再运行 `lm-spec node complete`。
 
-没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。命令默认最多等待 30 秒，返回节点/任务状态和下一步动作；普通进度心跳不会唤醒它。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。超时后可处理其他任务，再次调用。Copilot 等没有宿主查询接口的环境仍以任务提交、节点完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
+没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。默认持续等待有效状态变化并返回节点/任务状态和下一步动作；普通进度心跳不会唤醒它。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。可显式使用 `--timeout-ms <毫秒>` 设置单次等待上限（`0` 表示立即返回），或按 Ctrl+C 中断。Copilot 等没有宿主查询接口的环境仍以任务提交、节点完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
 
 Copilot 用户级 hook 安装在 `%USERPROFILE%\.copilot\hooks`（或 `COPILOT_HOME/hooks`），也可运行 `lm-spec hooks install [--preview]` 单独管理。hook 配置与脚本使用独立的 lm-spec 文件，不覆盖其他 hook。Copilot hook 受宿主策略和运行环境控制；Copilot hooks 文档为 CLI 记录了连续阻止 8 次的保护上限，VS Code 的具体行为以当前宿主版本为准。hook 用于阻止常规提前结束，不能替代主 Agent 持续处理并审查；只有所有相关任务均为 `reviewed` 时才允许正常结束。
 
@@ -260,15 +263,11 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | 命令 | 作用 |
 | --- | --- |
 | `lm-spec init` | 初始化项目 |
-| `lm-spec config user` | 交互设置个人资源和写入位置 |
-| `lm-spec setup` | 首次接入已有项目；与完整 `update` 执行同一流程，并安装用户级 Copilot Stop hook |
-| `lm-spec update` | 编辑配置或流程后执行完整同步；先以流程模板同步团队节点资源，再同步本机资源和缓存 |
-| `lm-spec update config` | 将团队节点资源配置同步到流程模板 |
-| `lm-spec update template` | 将流程模板中的节点资源同步到团队配置 |
-| `lm-spec update user` | 按生效配置同步本机资源和缓存 |
-| `lm-spec upgrade [--preview]` | 同步当前 CLI 的内置配置默认项、默认流程和模板，并重建缓存 |
+| `lm-spec setup [--agents ...] [--preview]` | 初始化或切换本机 Agent，补齐技能与 MCP 并重建缓存 |
+| `lm-spec change user [--flows ...] [--agents ...]` | 切换本机流程和 Agent，只更新 user.yaml 并刷新本机资源与缓存 |
+| `lm-spec change global [--flows ...] [--agent ...]` | 切换团队流程与推荐 Agent，更新共享 config.yaml 并刷新本机资源与缓存 |
+| `lm-spec upgrade [--preview]` | 同步当前 CLI 的内置流程和文档模板，并重建缓存 |
 | `lm-spec view config` | 查看合并后的生效配置 |
-| `lm-spec view update` | 预览完整更新 |
 | `lm-spec view catalog` | 查看技能和 MCP 来源清单 |
 | `lm-spec view agents` | 查看 Agent 和配置位置 |
 | `lm-spec view credentials` | 查看凭据状态，不显示凭据值 |

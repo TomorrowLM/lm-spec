@@ -61,20 +61,20 @@
 | 16 | 架构路线 | 独立 CLI + 通用核心 + 执行适配器 | 边界清晰，后续增加 DSH 界面或其他宿主时复用核心 |
 | 17 | 命名与位置 | `lm-spec`，`D:/LM/lm-spec` | 与既有工具仓库区隔，避免与 `agent-skills` 冲突 |
 | 18 | 结果回写 | 固定结论格式 + 结果文件非空 | 参考 `dsh-task-orchestrator` 的 `outputSchema`；自由文本报告无法可靠判定完成 |
-| 19 | 运行方式 | CLI 配合按需启动的账本运行进程 | CLI 命令退出后 Agent 可继续执行；主 Agent 可再查询或有界等待账本状态，中断后先核对状态 |
+| 19 | 运行方式 | CLI 配合按需启动的账本运行进程 | CLI 命令退出后 Agent 可继续执行；主 Agent 可再查询或持续等待账本状态（超时可选），中断后先核对状态 |
 | 20 | 宿主信息 | 各执行宿主的 MCP 配置位置与写法记录在独立的 `assets/agents.yaml` | 写入与探测读同一份事实；新增宿主或位置变化改 YAML，不改代码 |
 | 20 | 返工迭代 | 沿用任务 ID，记录每次迭代，确认能恢复原会话才继续 | 无法确认时暂停并提示，不自动新建会话 |
 | 21 | 首版与初始化 | 首版包含 Copilot、DSH 执行及返工；已有项目文件直接使用，不覆盖 | 保留已有配置和内容 |
 | 22 | 初始化资源选择 | 用户选择并确认流程、技能、文档放置与 MCP；实验期 `AGENTS.md` 只选「注入（不存在时创建）」或「不注入」 | 保留特殊项目的可控性；注入项目仍可读取 lm-spec 指引 |
-| 23 | 流程资源同步 | 用户手动编辑可定制的流程 YAML，主动执行同步命令，将文件中的技能和 MCP 声明同步到 `config.yaml` 的 `flowResources` | 以实际流程文件为准，不通过新增依赖命令改写模板 |
-| 24 | 初始化与资源记录 | `.spec/config.yaml` 保存团队推荐资源与流程声明（进 Git），`.spec/user.yaml` 保存本机可用资源和个人覆盖（不进 Git） | setup 只更新 user 的 `resources.skills/mcps`；缺失资源不进入执行缓存，但团队流程模板保留声明；不保存个人身份信息或 MCP 凭据 |
+| 23 | 流程资源维护 | 团队直接维护 `.spec/flows/*.yaml` 与 `.spec/config.yaml` 的 `flowResources` 节点映射；不再提供两边互相同步的命令 | setup 只准备本机状态和缓存，不覆盖团队模板或配置 |
+| 24 | 初始化与资源记录 | `.spec/config.yaml` 保存团队默认流程与资源要求，`.spec/project.yaml` 保存项目输出约定，`.spec/user.yaml` 保存本机选择和真实可用资源 | user 不进 Git；缺失资源不进入执行缓存，但团队流程模板保留声明；不保存个人身份信息或 MCP 凭据 |
 | 25 | 公共变量 | 支持项目级及流程级变量，使用不同前缀引用 | 在多个流程或同一流程中复用配置，避免同名歧义 |
 | 26 | 文档根目录 | 初始化时配置项目生成文档的统一根目录 | 需求、功能说明及验收等文档按该目录组织 |
 | 27 | 功能说明组织模式 | 初始化时由用户选择按页面或按模块组织，团队默认写入 `config.yaml`，个人可在 `user.yaml` 覆盖 | 适应页面项目和后端、插件、桌面工具等不同项目 |
 
 ## 3. 技术架构
 
-采用「独立 CLI + 流程中控 + 执行适配器」架构。用户/主 Agent 发起命令并负责需求判断、确认和审查；流程中控根据流程定义和账本检查门禁、计算状态与下一步动作，再由主 Agent 决定下一条命令。DSH 子代理完成时可由 DSH 插件通知发起会话；没有可用通知时，主 Agent 用 `flow wait` 有界轮询账本。
+采用「独立 CLI + 流程中控 + 执行适配器」架构。用户/主 Agent 发起命令并负责需求判断、确认和审查；流程中控根据流程定义和账本检查门禁、计算状态与下一步动作，再由主 Agent 决定下一条命令。DSH 子代理完成时可由 DSH 插件通知发起会话；没有可用通知时，主 Agent 用 `flow wait` 持续轮询账本，超时为可选项。
 
 ```mermaid
 flowchart TB
@@ -103,7 +103,7 @@ flowchart TB
     CLI <-->|账本查询或操作 IPC / 返回快照| Runner["按需运行进程<br/>处理账本请求"]
     Runner <-->|读取与写入| Ledger[("tasks.json<br/>nodes / tasks / runtimes")]
     Controller -.->|经 CLI / IPC 获取和同步状态| Runner
-    CLI <-->|主 Agent 调用 flow wait / 返回状态和 nextActions| Waiter["编排等待器<br/>有界轮询 tasks.json"]
+    CLI <-->|主 Agent 调用 flow wait / 返回状态和 nextActions| Waiter["编排等待器<br/>持续轮询 tasks.json"]
     Waiter -->|读取状态| Ledger
     CLI -->|成功提交账本操作后发布| CoreHooks["公共生命周期事件总线"]
     CoreHooks --> Subscribers["显式注册的订阅者"]
@@ -121,7 +121,7 @@ flowchart TB
     FutureUI["后续可视化界面"] -.-> CLI
 ```
 
-图从上到下按「用户/主 Agent → CLI → 流程中控」排列，双向箭头表示命令和结果经同一条关系往返。一般命令通过 IPC 向运行进程查询或提交账本操作；运行进程返回 `tasks.json` 快照给 CLI，再由 CLI 把流程定义和快照交给中控。账本包含节点、task 与 runtime 状态。中控按 task 状态聚合所属节点，结合依赖关系计算节点状态和 `nextActions`；CLI 将结果返回同一个主 Agent，由主 Agent 决定下一条命令。因此 IPC 与中控有关联，但它只连接 CLI 和账本运行进程，不是中控本身。`flow wait` 是另一条路径：主 Agent 发起 CLI 命令，等待器有界轮询账本，CLI 再将等待结果、状态快照和 `nextActions` 返回同一个主 Agent；等待器不会自行推送消息或决定下一步。中控由 CLI 命令处理和 `controller/`、`orchestration/` 模块共同实现，不是自动派发任务的常驻进程；运行进程只处理账本请求，连续空闲后自行退出（见 §7.4）。图中的「DSH 插件（宿主侧，非 lm-spec）」负责启动 DSH 原生子代理，并在完成时把通知排回发起会话；通知只唤醒主 Agent。之后仍由主 Agent 查询账本、提交结果并审查；lm-spec 不直接调用宿主的 `SessionController`。
+图从上到下按「用户/主 Agent → CLI → 流程中控」排列，双向箭头表示命令和结果经同一条关系往返。一般命令通过 IPC 向运行进程查询或提交账本操作；运行进程返回 `tasks.json` 快照给 CLI，再由 CLI 把流程定义和快照交给中控。账本包含节点、task 与 runtime 状态。中控按 task 状态聚合所属节点，结合依赖关系计算节点状态和 `nextActions`；CLI 将结果返回同一个主 Agent，由主 Agent 决定下一条命令。因此 IPC 与中控有关联，但它只连接 CLI 和账本运行进程，不是中控本身。`flow wait` 是另一条路径：主 Agent 发起 CLI 命令，等待器持续轮询账本，只有显式指定 `--timeout-ms` 才在时限到达后返回；CLI 再将等待结果、状态快照和 `nextActions` 返回同一个主 Agent；等待器不会自行推送消息或决定下一步。中控由 CLI 命令处理和 `controller/`、`orchestration/` 模块共同实现，不是自动派发任务的常驻进程；运行进程只处理账本请求，连续空闲后自行退出（见 §7.4）。图中的「DSH 插件（宿主侧，非 lm-spec）」负责启动 DSH 原生子代理，并在完成时把通知排回发起会话；通知只唤醒主 Agent。之后仍由主 Agent 查询账本、提交结果并审查；lm-spec 不直接调用宿主的 `SessionController`。
 
 ### 3.1 分层职责
 
@@ -132,7 +132,7 @@ flowchart TB
 | 项目初始化 | 展示内置资源并由用户选择确认；按用户选择接入或跳过 `AGENTS.md` 管理段，为缺失的项目配置建立骨架 |
 | 配置解析 | 合并内置默认与项目覆盖，解析输出路径、命名格式与适配器参数 |
 | 编排协调 | 从账本与流程定义生成节点/任务快照；确定性地判断是否有可继续动作，不替主 Agent 做需求判断 |
-| 编排等待器 | 主 Agent 通过 CLI 调用 `flow wait`；等待器在命令期间有界轮询账本，忽略只改变进度文字和时间戳的心跳；CLI 将等待原因、状态快照和 `nextActions` 返回给主 Agent，不主动推送或决定下一步 |
+| 编排等待器 | 主 Agent 通过 CLI 调用 `flow wait`；等待器持续轮询账本，忽略只改变进度文字和时间戳的心跳；默认不超时，可显式设置等待上限；CLI 将等待原因、状态快照和 `nextActions` 返回给主 Agent，不主动推送或决定下一步 |
 | 公共生命周期事件 | `hooks/` 定义事件类型、订阅与分发；账本持久化成功后发布节点、任务和流程事件，订阅失败不回滚账本 |
 | 文档管理 | 创建需求目录、维护功能说明、记录验收证据、提供文档定位与互链 |
 | 流程中控 | 由 CLI 命令逻辑与 `controller/`、`orchestration/` 协作，判断依赖、汇总状态并返回 `nextActions`；主 Agent 决定下一条命令，不自动派发 |
@@ -179,7 +179,7 @@ src/
 │   ├── flow-sync.ts          # 从流程和任务状态同步节点状态
 │   ├── coordinator.ts        # 汇总节点、任务状态与下一步动作
 │   ├── types.ts              # 编排快照与等待结果类型
-│   └── waiter.ts             # 无通知 API 时有界轮询账本
+│   └── waiter.ts             # 无通知 API 时持续轮询账本；超时可选
 ├── documents/
 │   ├── design/               # 需求上下文与文档路径
 │   ├── features/             # 长期功能说明
@@ -197,7 +197,7 @@ src/
 │   │   ├── flow-resources.ts # 流程资源过滤与字段顺序
 │   │   └── types.ts          # 配置与流程定义类型
 │   ├── init/                 # 项目初始化
-│   └── sync/                 # 团队配置与流程同步
+│   └── sync/                 # 初始化时采集流程节点资源声明
 ├── resources/
 │   ├── agents/               # Agent 清单与宿主配置位置
 │   ├── catalog/              # 技能和 MCP 来源清单
@@ -249,7 +249,7 @@ flowchart TB
     Submit -.->|经 CLI 和 IPC 写入| Runner
     Reviewed -.->|经 CLI 和 IPC 写入| Runner
     Rework -.->|经 CLI 和 IPC 写入| Runner
-    Observe -->|主 Agent 调用 flow wait| Waiter["编排等待器<br/>有界轮询账本"]
+    Observe -->|主 Agent 调用 flow wait| Waiter["编排等待器<br/>持续轮询账本"]
     Waiter -->|读取状态| Ledger
     CLI <-->|flow wait 请求 / 状态快照与 nextActions| Waiter
     DSHPlugin["DSH 插件（宿主侧，非 lm-spec）"] -.->|子代理完成时通知主会话| MainAgent
@@ -259,7 +259,7 @@ flowchart TB
     Lifecycle --> Subscribers["显式注册的订阅者"]
 ```
 
-图中的阶段执行、确认、任务、等待和返工是中控计算出的不同处理场景；具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 `tasks.json`；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 `nextActions`。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。节点结果由 CLI 通过运行进程校验并写入账本；主 Agent 审查通过才可标记 `reviewed`。确认、检查与文档节点由 CLI 调用相应内置节点能力处理，不要求经过 Agent 适配器。`flow wait` 则由主 Agent 通过 CLI 主动调用等待器；等待器直接有界轮询账本，并把等待原因和状态快照交回 CLI，再返回主 Agent。它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
+图中的阶段执行、确认、任务、等待和返工是中控计算出的不同处理场景；具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 `tasks.json`；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 `nextActions`。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。节点结果由 CLI 通过运行进程校验并写入账本；主 Agent 审查通过才可标记 `reviewed`。确认、检查与文档节点由 CLI 调用相应内置节点能力处理，不要求经过 Agent 适配器。`flow wait` 则由主 Agent 通过 CLI 主动调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent。它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
 
 ### 3.2 架构要点
 
@@ -267,7 +267,7 @@ flowchart TB
 2. **节点只报告结果，不决定走向**：节点回答「这个工作怎么做」，中控计算「依赖是否满足、当前可做什么」，主 Agent 决定下一条命令并审查结果。
 3. **账本是唯一权威来源**：节点状态与任务状态写在同一份 `tasks.json`，避免两份记录互相矛盾。
 4. **三类事实严格区分**：启动命令成功、执行者自报完成、审查通过。只有第三类允许解锁下游任务。
-5. **按宿主选择唤醒方式**：DSH 宿主侧插件可把子代理完成通知排回发起会话；没有可用通知时由 `flow wait` 有界轮询账本。两者都只唤醒主 Agent，不替它判断结果。
+5. **按宿主选择唤醒方式**：DSH 宿主侧插件可把子代理完成通知排回发起会话；没有可用通知时由 `flow wait` 持续轮询账本（可显式设置超时）。两者都只唤醒主 Agent，不替它判断结果。
 6. **适配器声明能力**：支持哪些操作要明确列出；未知能力不得默认支持，缺失时给出可操作的提示。
 6. **首版节点内置，插件化留白**：保留节点接口边界，但不做插件安装与热卸载。
 
@@ -348,31 +348,27 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 `codex` 与 `dsh` 在清单中没有 `project` 位置，`--scope project` 直接报错并提示改用 `shared` 或换宿主。DSH 的 MCP 是 profile 内的插件实例而非独立服务表，用 `--profile` 指定 profile（默认取清单的 `defaultProfile`，即 `headless`）；`stdio` 服务写 `transport: stdio` 加 `command`/`args`，`http` 服务写 `transport: streamable-http` 加 `url`，与 DSH MCP 客户端文档一致。探测按清单的 `probeGlob` 扫描各 profile 的 `cordis.patch.yml`，按 `config.serverName` 判定是否已配置。`cursor` 的位置按通用 `mcpServers` 约定登记，未在本机实测。
 
-初始化需要配置 MCP 时，交互向导先让用户多选 Agent 工具（默认来自宿主清单），再为每个所选工具选择项目级或用户级位置；Copilot 选择用户级时自动展开到当前电脑的默认 profile 和所有已存在 profile，不询问、也不记录本机 profile ID。DSH 用户级配置仍询问 DSH profile。同一缺失 MCP 会按这些目标逐个生成预览并确认写入；没有选择 Agent 工具时跳过配置写入。通用只读探测覆盖宿主清单中的项目与用户级配置；`setup` 同步本机可用清单时按保存的 `resources.mcpTargets` 定点检查，Copilot 用户级按展开后的全部 profiles 检查。只有检测到服务名，并不代表已经连接或可以调用工具。需要凭据或来源待核实的 MCP 仍需按提示自行配置。
+初始化或本机 `setup` 需要配置 MCP 时，交互向导先让用户多选 Agent 工具（默认来自宿主清单），再为每个所选工具选择项目级或用户级位置；Copilot 选择用户级时自动展开到当前电脑的默认 profile 和所有已存在 profile，不询问、也不记录本机 profile ID。DSH 用户级配置仍询问 DSH profile。同一缺失 MCP 会按这些目标逐个生成预览并确认写入；没有选择 Agent 工具时跳过配置写入。通用只读探测覆盖宿主清单中的项目与用户级配置；`setup` 按 `.spec/user.yaml` 保存的 `resources.mcpTargets` 定点检查，Copilot 用户级按展开后的全部 profiles 检查。只有检测到服务名，并不代表已经连接或可以调用工具。需要凭据或来源待核实的 MCP 仍需按提示自行配置。
 
-默认直接落盘，加 `--preview` 只预览目标文件与拟写入内容；已配置的服务不重复写入，原文件其余内容（含注释与格式）逐字保留，预览之后文件被改动则拒绝写入。需要凭据、由外部工具接入或来源待核实的服务只输出人工步骤，不生成配置。配置写好后重新 `init`，该声明即被保留。
+默认直接落盘，加 `--preview` 只预览目标文件与拟写入内容；已配置的服务不重复写入，原文件其余内容（含注释与格式）逐字保留，预览之后文件被改动则拒绝写入。需要凭据、由外部工具接入或来源待核实的服务只输出人工步骤，不生成配置。手工配置 MCP 后运行 `lm-spec setup`，让本机可用清单和执行缓存重新探测。
 
 `skill install` 的来源按顺序确定：给了 `--from` 就只读该本地目录（可指向单个技能目录或技能库根目录），全程不联网；未指定时先按清单 `path` 在 `LM_SPEC_SKILL_SOURCE_DIR` 指向的本地技能库中查找，再浅克隆清单登记的远程来源到系统临时目录取用，用完即删。克隆先试 `url`，不可达时回退 `sshUrl`（部分网络下 HTTPS 不通而 SSH 可用），两者都失败才报错并给出改用 `--from` 的提示。清单未收录该技能时，退回按名字在 `LM_SPEC_SKILL_SOURCE` 与默认来源 `TomorrowLM/lm-skill` 中查找；`bundledSkills` 中的技能直接说明由哪个应用提供，不尝试联网。安装只写目标技能目录，已存在的同名文件一律跳过，默认直接落盘，`--preview` 只预览目标绝对路径、命中来源与文件清单；`--to shared` 的目标在项目工作区之外，预览会明确提示。`lm-spec skill list` 列出两处目录下含 `SKILL.md` 的技能。
 
 探测位置可用环境变量覆盖，便于多机与测试隔离：`LM_SPEC_SHARED_SKILLS` 指定公共技能目录，`LM_SPEC_MCP_CONFIG` 追加一个 MCP 配置文件，`LM_SPEC_AGENTS` 指定另一份宿主清单。
 
-本机资源过滤只发生在 `.spec/.cache/flow/<name>.yaml`：源流程文件保留团队节点定义，`config.yaml` 的 `flowResources` 同步登记模板声明，不代表每台电脑都已安装。`user.yaml` 中的个人可用清单作为缓存过滤依据；资源缺失时 `doctor` 提示运行 `setup` 补齐本机资源。
+本机资源过滤只发生在 `.spec/.cache/flow/<name>.yaml`：源流程文件保留团队节点定义，`.spec/config.yaml` 的 `flowResources` 记录团队节点资源要求，不代表每台电脑都已安装。`.spec/user.yaml` 中的个人可用清单作为缓存过滤依据；资源缺失时 `doctor` 提示运行 `setup` 补齐本机资源。
 
-初始化时，已有技能、模板与项目流程副本不覆盖、不追加修改；`config.yaml` 作为团队默认配置按本次选择重写（保留 `variables`）。新格式 `user.yaml` 保留个人覆盖，只更新 `resources.skills/mcps` 为本机探测可用集合。选择注入时，`AGENTS.md` 的用户内容保留，lm-spec 管理段按幂等规则维护；选择不注入时完全不改该文件。用户后续可主动同步流程资源声明到 `config.yaml` 的 `flowResources`，不因此改写流程文件。`doctor` 检查配置有效性、`features.mode`、页面源码根目录、团队与个人清单、流程声明的资源及两个适配器的能力声明，并在 `resources` 字段给出实际查过的位置；本机缺少资源报告 error 级 L06，提示运行 `setup`；`--fix` 未实现。
+`init` 根据本次向导选择生成或更新团队 `.spec/config.yaml`、项目 `.spec/project.yaml`，并把所选流程复制到 `.spec/flows/`；已有同名流程副本、文档模板与公共技能不覆盖。个人 Agent、MCP 目标、安装位置、个人流程选择和本机可用资源写入 `.spec/user.yaml`，个人已有设置保留。选择注入时，`AGENTS.md` 的用户内容保留，lm-spec 管理段按幂等规则维护；选择不注入时完全不改该文件。后续直接编辑团队配置与流程模板；不再提供 `update template/config` 或 `sync-baseline` 双向同步机制。`setup` 只更新本机设置、资源状态和缓存，不回写团队配置。`doctor` 检查配置有效性、`features.mode`、页面源码根目录、团队与个人清单、流程声明的资源及适配器能力，并在 `resources` 字段给出实际查过的位置；本机缺少资源报告 error 级 L06，提示运行 `setup`；`--fix` 未实现。
 
 如果项目已有配置，初始化保留原内容，不静默改动默认流程或资源选择；用户的新选择与已有配置冲突时，报告未应用的内容。非交互场景应由调用方明确提供选择和确认，无法确定时暂停并提示，不把预选项当作已确认。
 
-内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent 工具、流程、功能说明模式与文档目录、`AGENTS.md` 是否注入、技能放置与技能、MCP 放置与 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`init` 会把所选内置流程 YAML 复制到 `.spec/flows/`；同名项目流程保留。`AGENTS.md` 只提供注入与不注入两项；模板默认复制供项目定制，也可选择跳过。资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 记录在项目选择中，不自动分配到流程节点；可编辑流程后执行 `sync`。非交互参数方式见 §8；内置模板升级差异提示仍待设计。
+内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent、流程、功能说明模式与文档目录、`AGENTS.md` 是否注入、技能和 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`init` 会把所选内置流程 YAML 复制到 `.spec/flows/`；同名项目流程保留。`AGENTS.md` 只提供注入与不注入两项；资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 写入本机 `user.yaml`；节点级依赖仍以 `.spec/config.yaml` 的 `flowResources` 和流程节点声明为准。非交互参数方式见 §8。
 
 流程 YAML 的占位符直接引用**合并配置树**：整个 YAML 就是变量空间，`{output.root}`、`{output.features.dir}`、`{agents.default}` 等带点路径按层取值，无需预注册变量；用户改配置后自动跟随。`{project.*}` 读项目 `variables`，`{flow.*}` 读本流程 `variables`（其值先按配置树解析）。例如 front-end 的页面注册表默认 `pageRegistry: "{output.root}/{output.features.dir}/pages.yaml"`——`features.dir` 改成 `pages` 后自动指向 `docs/pages/pages.yaml`，不写死路径。dispatch 简报的 instructions 同样展开这些路径占位符。
 
 向导采用「有序步骤 + 游标 + 答案缓存」的导航模型，支持撤回到任意已答步骤并改答案。真实终端（stdin 与 stdout 均为 TTY）下自绘单屏界面：顶部常驻「步骤 N/总数 · 标题」进度，屏上只画当前步、不再堆叠历史步骤；`←` 回上一步、`→` 或 Enter 确认前进、`↑↓` 选择、空格切换多选、Esc 取消整个向导。非 TTY（管道、CI、测试）下退回文本行输入，在任意提问处输入 `back` 回上一步、`goto N` 跳到第 N 步、`steps` 查看步骤进度，其余回答方式与文本模式一致。回退会把目标步及其之后的答案级联作废并重问，条件步骤（如仅在「两种流程都要」时出现的默认流程）依当前答案重新判定是否激活。一旦执行到写盘步骤（安装技能、写入 MCP 配置），即置为提交点，此后禁止回退到该步之前并给出提示，已写入的不会自动回滚；最后的初始化预览与确认仍在提交点之后。导航引擎（游标、级联失效、提交闸门、进度渲染）与终端 IO 解耦，按键解析和帧渲染为纯函数，均可脱离终端单测。
 
-用户需要新增或修改节点依赖时，直接编辑项目中可定制的流程 YAML；不提供新增依赖或新增场景模板的命令。之后用户主动执行同步命令，CLI 读取项目实际生效的流程文件（包括项目同名覆盖），提取节点声明的技能和 MCP，预览对 `config.yaml` 的 `flowResources` 的变更，经确认后更新记录。
-
-同步命令默认扫描项目当前启用的所有流程；指定 `--flow` 时只同步对应的已启用流程，其余流程的记录保持不变。指定未启用流程时提示并停止，不更新记录。同步先读取并校验本次范围内所有文件，再预览差异；确认后一次更新扫描范围对应的声明，保留初始化选择等无关信息。流程文件解析失败或用户取消时，保留原记录。
-
-团队节点资源支持双向同步：`lm-spec update template` 从流程写入 `config.yaml`，`lm-spec update config` 从团队配置写入项目流程副本。两者只同步节点资源、MCP 元数据及资源专属指令，不改通用任务说明或个人 `user.yaml`。`.spec/sync-baseline.json` 保存上次同步的双方节点状态，应随项目配置提交；同一节点双方都发生冲突性变更，或初次没有基线且两边不一致时，命令停止并提示人工核对。同步后重建缓存；资源是否可用由 `doctor` 检查。
+团队需要新增或修改节点依赖时，直接编辑项目 `.spec/flows/<flow>.yaml` 的节点声明，并同步编辑 `.spec/config.yaml` 中对应的 `flowResources.<flow>.nodes.<node>` 团队资源映射。`flowResources` 保存团队默认资源要求；流程 YAML 保留节点运行指令和声明。修改完成后运行 `lm-spec setup` 重建本机缓存；该命令不在两份团队文件间自动覆盖或同步内容，也不创建 `.spec/sync-baseline.json`。
 
 ### 4.2 执行宿主清单（`agents.yaml`）
 
@@ -467,101 +463,124 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 ### 5.1 配置分层与覆盖优先级
 
-配置分两层，同名键由个人层覆盖公共层（对象递归合并，数组与标量整体替换，个人层显式 `null` 删除该键）：
+配置拆成团队默认、项目公共变量和本机状态三份。`.spec/config.yaml` 与 `.spec/project.yaml` 提交到仓库；`.spec/user.yaml` 由每台电脑分别维护并加入 `.gitignore`。
 
-```text
-内置默认（工具自带）
-  → 项目 .spec/config.yaml（团队公共：流程、路径、命名、默认 features.mode、执行宿主）  进 Git
-    → 项目 .spec/user.yaml（个人覆盖：本机相关与写入位置，可覆盖任意同名键）  不进 Git
-      → 项目 flows/<name>.yaml（同名覆盖内置流程）
-        → 项目 .spec/templates/<templateId>.md（同 ID 覆盖内置模板；templateId 可含 flow/name）
-```
+| 文件 | 记录内容 |
+| --- | --- |
+| `.spec/config.yaml` | 团队默认启用流程、默认流程、推荐 Agent、功能说明模式、项目资源要求、节点资源映射 |
+| `.spec/project.yaml` | 项目输出根目录、features/design 路径与命名、文档模板目录、公共变量 |
+| `.spec/user.yaml` | 本机 Agent 及其偏好、个人启用流程、技能安装位置、MCP 接入模式和目标、本机实际可用资源 |
 
-`config.yaml` 是团队共享基线，被视为 init 生成的默认配置：重跑 `lm-spec init` 会按本次选择直接重写它（`variables` 原样保留，避免流程里的 `{project.x}` 失效），再由团队编辑并提交。`user.yaml` 是本机状态与个人定制层：新分层格式保留个人覆盖，只由 init/setup 更新 `resources.skills/mcps`；旧版 `initialization` 与 `flowResources` 迁移时移除，其他个人偏好保留；无法解析时保留原文件不动。init 同时把 `.spec/user.yaml` 追加到项目 `.gitignore`（已有则不重复）。个人可在 `user.yaml` 写任意同名键覆盖公共值，例如 `features: { mode: module }` 只改自己的功能说明组织方式，或 `flows: { default: front-end }` 改个人默认流程；未写的键沿用团队配置。
+有效配置按 `.spec/config.yaml` → `.spec/project.yaml` → `.spec/user.yaml` 合并；对象递归合并，数组与标量整体替换。升级时，旧 `config.yaml` 的输出配置、旧 `.spec/variables.yaml` 和当前 `.spec/project.yaml` 按此顺序合并，当前项目文件优先；成功写入规范化的 `project.yaml` 后删除旧文件。原始 `.spec/flows/<name>.yaml` 按项目版本优先于包内同名流程；文档模板按项目同 ID 文件优先于包内版本。
 
-团队配置与本机状态分层保存：`config.yaml` 的 `resources.skills/mcps` 是项目推荐清单，`resources.skillInstall`（技能补装位置）与 `resources.mcpTargets`（MCP 写入宿主目标）是团队默认——都随 Git 分发，换机器 clone 后 `setup` 按这些声明准备本机环境。`flowResources` 由 `init` 生成、`sync` 维护，记录节点需求而非本机状态。`.spec/user.yaml` 的 `resources.skills/mcps` 是当前电脑实际可用的资源清单，由 init/setup 探测后写入；缓存只保留这份清单中的节点依赖。`resources.skillInstall`、`resources.mcpTargets`、`resources.mcpMode` 仅在个人确实需要覆盖团队写入偏好时写入 user.yaml，`lm-spec config user` 负责更新。Copilot 用户级 MCP 目标不保存 profile ID，运行时写入当前电脑所有 VS Code profiles。读取优先级统一为：显式命令行参数 > user.yaml 个人层 > config.yaml 团队默认 > 出厂默认。团队同步只修改对应节点资源、专属指令与同步基线，不触碰个人层，不保存姓名等个人身份信息或 MCP 密钥。实际结构如下：
+`lm-spec setup` 只准备本机环境，不写团队配置。它允许用户重新选择多个 Agent、技能安装位置、MCP 接入方式与目标，然后按团队配置和本机启用流程的节点依赖安装、迁移或检查资源。`user.yaml` 记录这台电脑实际存在的技能和 MCP，因此每个人的缓存可以不同。目标 Agent 已有同名 MCP 时保留；本机其他 Agent 有同名配置时，CLI 尝试安全迁移并保留源文件；迁移格式不支持时提示处理，不将其标为本机可用。Copilot 用户级目标会展开到本机已存在的 VS Code profiles。
+
+`lm-spec change user` 更新本机 `user.yaml` 的流程和 Agent 选择，不改团队 `config.yaml`，随后按个人流程重建资源清单与缓存。`lm-spec change global` 更新团队 `config.yaml` 的默认流程、资源需求与推荐 Agent；对内置流程会复制模板到 `.spec/flows/` 供团队定制，已存在的项目模板不会覆盖。团队切换完成后，当前机器按本机有效配置执行 setup。已有 `user.yaml` 中明确设置的 Agent 和流程覆盖会保留；没有本机 Agent 选择的新成员运行 `setup` 时，先用 `agents.recommended` 作为默认选择，仍可在本机覆盖。`agents.recommended` 只表示团队建议，不是强制启用的宿主。
 
 ```yaml
-# .spec/config.yaml（团队公共，进 Git）
+# .spec/config.yaml（团队共享）
 version: 2
 flows: { enabled: [standard, front-end], default: standard }
-features: { mode: page }        # 团队默认，个人可在 user.yaml 覆盖
+agents: { recommended: copilot }
+features: { mode: page }
 resources:
-  skills: [brainstorming, api-contract]   # 团队推荐给项目使用的资源
+  skills: [brainstorming]
   mcps: [lm-swagger]
-  skillInstall: shared                    # init 确认的技能补装位置，团队默认随 Git 分发
-  mcpTargets:                             # init 确认的 MCP 写入目标，换机器仍生效
-    - { agent: codex, scope: shared }
 flowResources:
   front-end:
     nodes:
       p2-document:
         skills: [api-contract]
         mcp: [lm-swagger]
-output: { ... }
 
-# .spec/user.yaml（个人配置与本机状态，不进 Git）
+# .spec/project.yaml（项目共享）
+version: 1
+variables: { projectLabel: sample }
+output:
+  root: docs
+  features: { dir: features, pageSourceRoot: src/pages }
+  design: { dir: design, folder: "{date}-{slug}-design" }
+templates: { dir: .spec/templates }
+
+# .spec/user.yaml（个人本机）
 version: 2
+agents:
+  enabled: [copilot, codex]
+  default: copilot
+flows: { enabled: [standard], default: standard }
 resources:
-  skills: [brainstorming]          # 本机确实存在的技能
-  mcps: [lm-swagger]               # Agent 配置中存在服务名的 MCP
-# 个人偏好可选覆盖团队的资源安装位置和 MCP 目标：
-#   skillInstall: shared
-#   mcpMode: local
-#   mcpTargets: [{ agent: codex, scope: shared }]
-# 个人还可加任意覆盖，例如：
-# features: { mode: module }
+  skills: [brainstorming]
+  mcps: [lm-swagger]
+  skillInstall: shared
+  mcpMode: local
+  mcpTargets: [{ agent: copilot, scope: shared }]
 ```
-
-旧单层格式（`config.yaml` 无 `version: 2` 或 `user.yaml` 含 `initialization`）仍可读：`loadProject` 自动识别并把 `user.initialization`/`features`/`flowResources` 映射为生效视图，`doctor` 给出 warn 提示运行 `lm-spec init` 迁移。重跑 `lm-spec init` 即完成迁移：`config.yaml` 重写为 version 2 分层格式并承载本次推荐资源集，旧 `user.yaml` 重置为新版个人配置并记录本机已探测可用资源。
 
 ### 5.1.1 合并缓存 `.spec/.cache`
 
 Agent 不自己合并两层配置，也不按原始流程推断可用资源；CLI 负责生成合并结果缓存：
 
-- `.spec/.cache/config.yaml`：`config.yaml` 被 `user.yaml` 覆盖后的完整生效配置。
-- `.spec/.cache/flow/<name>.yaml`：每个启用流程的执行模板，按合并配置中的 `resources.skills/mcps` 过滤节点 `prerequisites`。setup 将本机实际可用清单写进 user 层，因此本机缺失的技能或 MCP 不会进入该电脑的执行模板；团队源流程与 `config.yaml` 声明不变。停用流程的缓存文件会被清理。
+- `.spec/.cache/config.yaml`：合并 `config.yaml`、`project.yaml` 和 `user.yaml` 后的完整生效配置。
+- `.spec/.cache/flow/<name>.yaml`：每个本机启用流程的执行模板，按个人 `resources.skills/mcps` 过滤节点 `prerequisites`。setup 将本机实际可用清单写进 user 层，因此缺失资源不会进入该电脑的执行模板；团队源流程与共享配置不变。停用流程的缓存文件会被清理。
 
 缓存生成时会将 `outputs[].file` 中的配置引用展开为当前项目的有效路径。例如源模板写 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`，配置为 `docs`、`design`、`{date}-{slug}-design` 和 `index.md`，缓存流程会得到 `docs/design/{date}-{slug}-design/index.md`。只有日期、需求标识、任务编号等运行期值会保留到需求或任务创建后展开；输出声明不使用 `{designDir}` 这类 CLI 运行期别名。
 
-缓存在 `init`、`config`、`config user` 成功后重建；缓存缺失时运行 `lm-spec config` 即可补建。缓存由 CLI 覆盖生成，不手工编辑、不进 Git；lm-spec 技能指导 Agent 优先读这两个缓存文件。
+缓存在 `init`、`setup`、`change user`、`change global` 和 `upgrade` 成功后重建。缓存由 CLI 覆盖生成，不手工编辑、不进 Git；lm-spec 技能指导 Agent 优先读这两个缓存文件。
 
-例如：项目启用 `standard` 或 `front-end` 时，分别使用 [standard.yaml](./assets/flows/standard.yaml) 或 [front-end.yaml](./assets/flows/front-end.yaml) 作为内置模板；如果项目存在同名 `.spec/flows/*.yaml`，则选用项目版本。`init`、`sync` 与配置解析已实现：优先读项目 `.spec/flows/`，缺失时回退包内同名模板。
+例如：项目启用 `standard` 或 `front-end` 时，分别使用 [standard.yaml](./assets/flows/standard.yaml) 或 [front-end.yaml](./assets/flows/front-end.yaml) 作为内置模板；如果项目存在同名 `.spec/flows/*.yaml`，则选用项目版本。配置解析优先读项目 `.spec/flows/`，缺失时回退包内同名模板；`change global` 选择内置流程时会复制一份到项目目录，便于团队定制；`change user` 只更改个人启用清单。
 
 ### 5.2 `config.yaml`
 
-项目级配置负责「输出到哪里、叫什么名字、用什么执行」，不负责描述流程步骤。以下为团队公共层，个人可在 `.spec/user.yaml` 用同名键覆盖。
+团队公共配置描述默认启用的流程、推荐 Agent、功能说明模式和资源要求，不保存个人实际选择或文档输出位置。
 
 ```yaml
 version: 2
 flows:
   enabled: [standard]
-  default: standard # 必须包含在 enabled 中；也可以改为启用 front-end
+  default: standard # 必须包含在 enabled 中
 features:
-  mode: module # 团队默认功能说明模式，个人可在 user.yaml 覆盖
+  mode: module
+resources:
+  skills: [brainstorming, api-contract]
+  mcps: [lm-swagger]
+flowResources:
+  front-end:
+    nodes:
+      p2-document:
+        skills: [api-contract]
+        mcp: [lm-swagger]
+```
 
+实际 Agent 选择和宿主参数从 `.spec/user.yaml` 的 `agents` 读取；团队推荐值来自 `.spec/config.yaml` 的 `agents.recommended`，仅在本机尚未选择时作为 setup 默认项。`assets/agents.yaml` 负责宿主 MCP 配置文件格式和位置。派发执行者优先级为 `--agent` 显式指定 > 当前宿主探测 > 任务 `execution.agent` > user.yaml 默认 Agent。Copilot 与 DSH 的运行参数只保存在本机，不随团队配置提交。
+
+### 5.2.1 `project.yaml`
+
+项目共享变量和文件路径配置单独保存在 `.spec/project.yaml`，用于决定文档根目录、功能说明位置、需求目录命名及项目模板目录。该文件进 Git，所有成员按相同路径约定工作；流程切换不会改写它。
+
+`variables` 只放项目自定义变量；`output` 与 `templates` 是同级顶层字段，不要把整份项目配置再次放进 `variables`。`upgrade` 会把旧文件中的重复层压平，删除已废弃的 `output.design.specDir`，写入 `.spec/project.yaml` 后移除 `.spec/variables.yaml`。
+
+```yaml
+version: 1
+variables:
+  projectLabel: example-project
 output:
-  root: docs # 项目生成文档的统一根目录，可由用户配置
+  root: docs
   features:
-    dir: features # 相对于 output.root
+    dir: features
     overview: README.md
-    pageSourceRoot: src/pages # page 模式示例，按项目实际目录配置
-    page: "{pagePath}/index.md" # page 模式
+    pageSourceRoot: src/pages
+    page: "{pagePath}/index.md"
     module: "{module}/README.md"
-    feature: "{module}/{feature}.md" # module 模式
-    document: "{pagePath}/index.md" # 缓存由 CLI 按 features.mode 从 page/module 派生，允许项目覆盖
-    registry: # 页面注册表：路由与设计文档索引（front-end 流程使用）
-      file: pages.yaml # 相对 featuresDir
-      entry: # 条目骨架即格式约定，key 为页面标识（如 login、town-home）
+    feature: "{module}/{feature}.md"
+    registry:
+      file: pages.yaml
+      entry:
         title: "{pageTitle}"
         path: "{routePath}"
-        description: "{description}" # 可选
-        design: # 关联需求目录，可多条；无则省略
-          - title: "{designTitle}"
-            path: "{designDir}"
-        # children: 子页面，与 entry 同结构递归；无则省略
+        description: "{description}"
+        design: [{ title: "{designTitle}", path: "{designDir}" }]
   design:
-    dir: design # 相对于 output.root
+    dir: design
     folder: "{date}-{slug}-design"
     entry: index.md
     tasksDir: tasks
@@ -569,32 +588,18 @@ output:
     results: "results/{taskId}.md"
     reworks: "reworks/{taskId}/iteration-{attempt}.md"
     evidence: "evidence/{nodeId}.md"
-  archive:
-    enabled: false
-    dir: "{designsDir}/archive/{date}-{slug}"
-
 templates:
   dir: .spec/templates
-
-agents:
-  default: copilot
-  copilot:
-    command: code
-  dsh:
-    mode: headless
-    profile: headless
-    # permissionMode: workspace-write   # 可选；经 DSH_PERMISSION_MODE 传给 headless 沙箱，未写沿用 DSH 默认
 ```
 
-派发执行者的选择优先级：`--agent` 显式指定 > **当前宿主**（detectHost 判定在 DSH 内则用 DSH 适配器、在 VS Code/Copilot 环境则用 Copilot 适配器）> 任务登记的 executor（节点声明 → 流程 defaults → `agents.default`）。宿主判定依据环境变量（DSH_SHELL/DSH_AGENT、VSCODE_IPC_HOOK_CLI 等），Codex 等其他环境无宿主线索时回落任务登记值。适配器参数从 `agents` 段读取：dsh 的 `profile` 与 `permissionMode`（映射 DSH_PERMISSION_MODE，可设 danger-full-access 跳过 ACL 沙箱）、copilot 的 `command`；dispatch 与 rework 续接共用同一份参数。
-`output.root` 是生成项目文档的统一根目录，由用户在初始化时确定；示例为项目内的 `docs`。`features.dir` 和 `design.dir` 相对于该根目录，分别得到 `docs/features` 和 `docs/design`。需求过程中的方案、任务结果、返工和验收证据继续相对于各需求目录解析。项目级 `AGENTS.md` 和 `.spec/` 配置遵循各自的位置约定。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.design.folder` 必须是单个目录名。旧键 `output.changes` 已更名 `output.design`：读取时就地迁移，旧配置无需手工改。
+`output.root` 是生成项目文档的统一根目录；`features.dir` 和 `design.dir` 相对该根目录。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.design.folder` 必须是单个目录名。旧 `config.yaml` 中的 `output`、`variables` 和 `templates`，以及旧 `.spec/variables.yaml`，会在 `lm-spec upgrade` 时去重迁移到 `.spec/project.yaml`；成功后移除旧文件。
 
-生效配置的 `features.mode`（config 默认被 user 覆盖后的值）决定功能说明的归属方式，不自动决定使用哪种研发流程。选择 `page` 时由用户在项目配置中指定页面源码根目录并依据项目实际页面路径定位；选择 `module` 时按确认后的模块和功能名称定位。用户确认的模式缺失或无法读取时应提示确认，不得猜测。两个取值已实现；非标准项目需按实际目录覆盖 `output.features` 的命名模板。
+生效配置的 `features.mode` 决定功能说明的归属方式，不自动决定使用哪种研发流程。选择 `page` 时依据 `project.yaml` 中的页面源码根目录和项目实际页面路径定位；选择 `module` 时按确认后的模块和功能名称定位。缺少有效模式时应提示确认，不得猜测。两个取值已实现；非标准项目可按实际目录覆盖 `output.features` 的命名模板。
 
 支持在项目配置和流程文件中定义公共变量，`{project.x}` 与 `{flow.x}` 的解析已实现（加载流程时替换，未定义变量直接报错，不支持嵌套引用）：
 
 ```yaml
-# .spec/config.yaml：供项目中多个流程使用
+# .spec/project.yaml：供项目中多个流程使用
 variables:
   projectLabel: example-project
 ```
@@ -612,7 +617,7 @@ nodes:
       - file: "{output.root}/{output.design.dir}/{output.design.folder}/{flow.planName}"
 ```
 
-`{project.projectLabel}` 显式引用项目变量，`{flow.planName}` 显式引用当前流程变量；同名变量按前缀区分，不互相覆盖。`{docsRoot}` 引用统一文档根目录。项目及流程变量用于路径等单个值的引用；首版不设计通过公共变量复用技能或 MCP 列表。所引用的变量未定义时应提示名称并停止相关解析，不生成或同步错误结果。变量中不保存 MCP 密钥或令牌。
+`{project.projectLabel}` 显式引用项目变量，`{flow.planName}` 显式引用当前流程变量；同名变量按前缀区分，不互相覆盖。`{output.root}` 引用统一文档根目录。项目及流程变量用于路径等单个值的引用；首版不设计通过公共变量复用技能或 MCP 列表。所引用的变量未定义时应提示名称并停止相关解析，不生成或同步错误结果。变量中不保存 MCP 密钥或令牌。
 
 YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的跨配置变量替换由 `lm-spec` 实现，并非 YAML 自带功能。支持的数据类型、嵌套引用和循环依赖的处理仍待详细设计。
 
@@ -620,7 +625,7 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 运行期变量包括：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`。指令文本可使用 `{designDir}`、`{entryFile}`、`{tasksDir}`、`{nodeEvidence}` 等 CLI 运行期变量；它们由当前需求上下文生成，不用于 `outputs[].file`。输出文件名、目录和根路径均从 `output` 配置字段取得。未定义的运行期占位符会报错，不静默保留字面量。
 
-需要贴近 OpenSpec 布局时，可将 `output.root` 设为 `openspec`、`changes.dir` 设为 `changes`、`folder` 设为 `{slug}` 并启用 `archive`；功能说明也会相对于同一根目录组织。
+需要贴近 OpenSpec 布局时，可将 `output.root` 设为 `openspec`、`output.design.dir` 设为 `changes`、`output.design.folder` 设为 `{slug}` 并启用归档配置；功能说明也会相对于同一根目录组织。
 
 ### 5.3 流程 YAML
 
@@ -888,7 +893,7 @@ flowchart TB
     Apply --> Delivery["交付与收尾<br/>归档按项目配置"]
 ```
 
-`tasks.json` 持续记录阶段节点、编码 task、返工与运行状态；阶段产物、任务说明、结果和验收证据保存在配置指定的路径。普通阶段通过 `node complete` 写入完成状态；编码节点按其 task 状态聚合。新账本的派发及续接返回运行 ID，提交时必须携带该 ID；旧账本按原协议处理。DSH 子代理完成后由插件排队通知发起它的主会话；没有通知 API 时，主 Agent 用 `lm-spec flow wait` 有界轮询，超时可继续处理其他动作后再次调用。通知或轮询只提供状态，不代替主 Agent 审查，也不自动派发下一步。图中的回环表示需要处理后重新判断，不表示 CLI 自动派发或自动回退：`reject` 目前只提示回退意图，不自动改写上游状态。轻量路径可以依照流程配置合并确认；Copilot 和 DSH 的原会话自动续接在无法确认时暂停。
+`tasks.json` 持续记录阶段节点、编码 task、返工与运行状态；阶段产物、任务说明、结果和验收证据保存在配置指定的路径。普通阶段通过 `node complete` 写入完成状态；编码节点按其 task 状态聚合。新账本的派发及续接返回运行 ID，提交时必须携带该 ID；旧账本按原协议处理。DSH 子代理完成后由插件排队通知发起它的主会话；没有通知 API 时，主 Agent 用 `lm-spec flow wait` 持续轮询，默认不超时，可显式设置时限或手动中断。通知或轮询只提供状态，不代替主 Agent 审查，也不自动派发下一步。图中的回环表示需要处理后重新判断，不表示 CLI 自动派发或自动回退：`reject` 目前只提示回退意图，不自动改写上游状态。轻量路径可以依照流程配置合并确认；Copilot 和 DSH 的原会话自动续接在无法确认时暂停。
 
 ### 6.2 分级路径
 
@@ -1105,15 +1110,15 @@ lm-spec init --flows a,b --default-flow a --features-mode page|module \
              --docs-root docs [--page-source-root src/pages] [--skills x,y] [--mcps a,b] \
              [--skill-install project|shared|skip] \
              [--templates copy|skip] \
-             [--gitnexus-index yes|no] [--gitnexus-download yes|no] \
-             [--gitnexus-storage <项目内相对路径>] [--preview]  # 默认直接写入，--preview 只预览；config.yaml 作为默认配置会被重写，新格式 user.yaml 保留个人定制；索引目录默认 GitNexus 原生 .gitnexus
+             [--agents copilot,dsh] [--gitnexus-index yes|no] [--gitnexus-download yes|no] \
+             [--gitnexus-storage <项目内相对路径>] [--preview]  # config/variables 是团队文件；Agent 与本机状态写入 user.yaml
 lm-spec clean [--preview] [--keep-shared]                      # 清除 init 生成的 .spec、AGENTS.md 标记段与公共技能；默认直接删除
-lm-spec config [--json]                                       # 输出合并后的生效配置，并重建 .spec/.cache/config.yaml 与 .cache/flow/<name>.yaml（见 §5.1.1）
+lm-spec setup [--agents copilot,dsh] [--preview]                # 初始化或切换本机 Agent；补齐资源并重建缓存
+lm-spec change user [--flows a,b] [--default-flow a] [--agents copilot,codex] [--preview] # 切换本机流程和 Agent
+lm-spec change global [--flows a,b] [--default-flow a] [--agent copilot] [--preview] # 切换团队默认流程和推荐 Agent
+lm-spec config [--json]                                        # 查看 config、variables、user 的合并配置
 lm-spec doctor                                                # 配置、模式、资源存在性（L06）、适配器与宿主检查
-lm-spec update template [--flow <name>] [--preview]           # 流程 YAML → 团队配置
-lm-spec update config [--flow <name>] [--preview]             # 团队配置 → 项目流程 YAML
-lm-spec config user                                           # 交互保存技能安装位置与 MCP 写入目标到 user.yaml；先问是否沿用当前合并 config，不沿用则继续 init 的技能/MCP 选择并整体替换个人清单；成功后重建缓存
-lm-spec setup [--preview]                                     # 按 config 同步技能/MCP，自动更新公共 lm-spec 技能；local 写入可自动配置的缺项，已有 MCP 不覆盖；重建缓存并返回状态
+lm-spec upgrade [--preview]                                   # 更新团队启用流程的随包资源，迁移旧本机设置并重建缓存
 lm-spec credentials login <服务名>                            # 引导获取 PAT → 粘贴（不回显）→ 真实校验 → 写入 ~/.lm-spec/credentials.yaml；全局命令，不依赖项目
 lm-spec credentials list                                      # 只列键名与来源（file/env/missing），绝不回显值
 lm-spec skill install <name> [--to project|shared] [--from <本地技能目录>] [--preview]  # 补装缺失技能，已有文件不覆盖
@@ -1134,7 +1139,8 @@ lm-spec runtime stop                                         # 停止本工作�
 lm-spec task start <slug> --title "..." [--flow <name>] [--level full|lightweight] [--date YYYY-MM-DD]
 lm-spec task status                                          # 节点状态、依据、下一步动作
 lm-spec task next [--limit <n>]                              # 当前 ready / waiting 节点
-lm-spec flow wait [--design <slug>] [--interval-ms 1000] [--timeout-ms 30000] # 有界等待账本变化
+lm-spec flow wait [--design <slug>] [--interval-ms 1000] [--timeout-ms <毫秒>] # 默认持续等待有效状态变化
+lm-spec flow active-tasks                                     # 列出所有账本中尚未 reviewed 的任务
 lm-spec node complete <node> [--design <slug>]               # 校验阶段 outputs 并登记完成
 lm-spec task confirm <node>[,<node>...] --note "..."         # 合并确认点可一次传多个
 lm-spec task reject <node> --reason "..."                    # 回退意图取节点 onReject
@@ -1197,7 +1203,7 @@ lm-spec task archive                                         # 输出归档目�
 
 ### 8.3 MCP 接入模式与聚合网关
 
-MCP 有两种接入模式，由合并配置的 `resources.mcpMode` 决定，init 向导与 `config user` 都可选择，默认 `local`：
+MCP 有两种接入模式，由 `.spec/user.yaml` 的 `resources.mcpMode` 记录，`setup` 向导可选择，默认 `local`：
 
 | 模式 | 宿主配置 | 工具名 | 凭据 | 可用性判定 |
 |---|---|---|---|---|
@@ -1325,7 +1331,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 | 版本 | 范围 |
 | --- | --- |
-| 首版 | 已实现：`init` / `setup` / `update` / `doctor` / `sync` / `skill` / `catalog` / `agents` / `mcp config` / `template`、配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、流程状态快照与有界等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、功能说明定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。类型检查在本次改动后通过；真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
+| 首版 | 已实现：`init` / `setup` / `change user` / `change global` / `upgrade` / `doctor` / `skill` / `catalog` / `agents` / `mcp config` / `template`、三层配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、流程状态快照与可选超时的持续等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、功能说明定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
 | v1.x+ | DSH 可视化界面接入；更多适配器（Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；`inputs` 产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
 
 ## 12. 待核实事项

@@ -5,14 +5,14 @@ import { flowStateSignature, hasActionableWork, hasInFlightTasks } from './coord
 import type { FlowWaitResult } from './types.js';
 
 /**
- * Poll the single project ledger until the workflow changes meaningfully or the
- * bounded wait expires. The caller can invoke it again after a timeout.
+ * Poll the single project ledger until the workflow changes meaningfully.
+ * A timeout is optional for callers that need a bounded wait.
  */
 export async function waitForFlowChange(input: {
   ledgerFile: string;
   flow: FlowDefinition;
   intervalMs: number;
-  timeoutMs: number;
+  timeoutMs?: number;
 }): Promise<FlowWaitResult> {
   const startedAt = Date.now();
   let current = await readLedger(input.ledgerFile);
@@ -22,7 +22,7 @@ export async function waitForFlowChange(input: {
     return { reason: 'actionable', changed: false, waitedMs: 0, ledger: current };
   }
   const baseline = flowStateSignature(current, input.flow);
-  const deadline = startedAt + input.timeoutMs;
+  const deadline = input.timeoutMs === undefined ? Number.POSITIVE_INFINITY : startedAt + input.timeoutMs;
 
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, Math.min(input.intervalMs, Math.max(1, deadline - Date.now()))));

@@ -1,12 +1,14 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
-import { configDocument } from './init/config-document.js';
-import { loadProject, packageRoot, projectPath, readYaml, resolveVariables, type PlainObject } from './config/index.js';
-import { deepMerge } from './config/merge.js';
+import { configDocument, projectDocument } from './init/config-document.js';
+import { loadFlow, loadProjectConfig, packageRoot, projectPath, readYaml, resolveVariables, type PlainObject } from './config/index.js';
+import { deepMerge, isPlain } from './config/merge.js';
+import { LEGACY_PROJECT_SETTINGS_PATH, PROJECT_SETTINGS_PATH, mergeProjectSettings } from './config/project-settings.js';
 import { refreshCache } from './config/cache.js';
+import { previewUserSettings } from './config/user-resources.js';
 
-type UpgradeFile = { relative: string; absolute: string; before: string | null; content: string };
+type UpgradeFile = { relative: string; absolute: string; before: string | null; content: string | null };
 
 async function filesUnder(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -26,9 +28,33 @@ async function readOptional(file: string): Promise<string | null> {
 
 /** 更新 CLI 管理的内置流程、模板与配置默认项；项目新增的自定义文件不会被删除。 */
 export async function upgradeProject(root: string, preview = false): Promise<PlainObject> {
-  const project = await loadProject(root);
+  // 升级会用包内版本替换启用的内置流程副本，先只校验项目配置，避免旧流程字段阻止迁移。
+  const project = await loadProjectConfig(root);
   const rawConfig = await readYaml(await projectPath(root, '.spec/config.yaml'));
-  const flowNames = project.config.flows.enabled;
+  const legacySettingsPath = await projectPath(root, LEGACY_PROJECT_SETTINGS_PATH);
+  const rawLegacySettingsText = await readOptional(legacySettingsPath);
+  const rawLegacySettings = rawLegacySettingsText === null ? {} : await readYaml(legacySettingsPath);
+  const projectSettingsPath = await projectPath(root, PROJECT_SETTINGS_PATH);
+  const rawProjectSettingsText = await readOptional(projectSettingsPath);
+  const rawProjectSettings = rawProjectSettingsText === null ? {} : await readYaml(projectSettingsPath);
+  const bundledProjectSettings = await readYaml(path.join(packageRoot, 'assets', 'project.yaml'));
+  // Personal flow and output overrides must not leak back into shared project files.
+  const flowNames = Array.isArray(rawConfig.flows?.enabled)
+    ? rawConfig.flows.enabled.filter((name: unknown): name is string => typeof name === 'string')
+    : project.config.flows.enabled;
+  const legacyVariables = {
+    ...(rawConfig.variables ? { variables: rawConfig.variables } : {}),
+    ...(rawConfig.output ? { output: rawConfig.output } : {}),
+    ...(rawConfig.templates ? { templates: rawConfig.templates } : {}),
+  };
+  const teamProjectSettings = mergeProjectSettings(bundledProjectSettings, legacyVariables, rawLegacySettings, rawProjectSettings);
+  const teamOutput = isPlain(teamProjectSettings.output) ? teamProjectSettings.output : {};
+  const teamFeatureOutput = isPlain(teamOutput.features) ? teamOutput.features : {};
+  const oldTeamResources = isPlain(rawConfig.resources) ? rawConfig.resources : {};
+  const teamResources = { ...oldTeamResources };
+  delete teamResources.skillInstall;
+  delete teamResources.mcpMode;
+  delete teamResources.mcpTargets;
   const bundledFlowDir = path.join(packageRoot, 'assets', 'flows');
   const files: UpgradeFile[] = [];
   const templateNames = new Set<string>();
@@ -44,12 +70,12 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
       // 流程副本不存在时，项目直接使用包内默认；upgrade 只更新已有副本，不主动注入流程。
       if (before !== null) files.push({ relative, absolute, before, content: bundledContent });
       const rawFlow = await readYaml(source);
-      const projectVariables = project.config.variables ?? {};
+      const projectVariables = teamProjectSettings.variables ?? {};
       const flowVariables = resolveVariables(rawFlow.variables ?? {}, projectVariables, {}, project.config);
       flow = resolveVariables(rawFlow, projectVariables, flowVariables, project.config);
     } else {
       // 自定义流程由项目维护；只读取其模板引用，不覆盖流程文件。
-      flow = project.flows[name];
+      flow = await loadFlow(root, name, project.config.variables ?? {}, project.config);
     }
     for (const node of flow.nodes ?? []) {
       for (const output of node.outputs ?? []) {
@@ -59,7 +85,8 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
   }
 
   const templateRoot = path.join(packageRoot, 'assets', 'templates');
-  const templateDir = typeof project.config.templates?.dir === 'string' ? project.config.templates.dir : '.spec/templates';
+  const teamTemplates = isPlain(teamProjectSettings.templates) ? teamProjectSettings.templates : {};
+  const templateDir = typeof teamTemplates.dir === 'string' ? teamTemplates.dir : '.spec/templates';
   const bundledTemplates = new Map<string, string>();
   for (const source of await filesUnder(templateRoot)) {
     const name = path.relative(templateRoot, source).replaceAll('\\', '/').replace(/\.md$/i, '');
@@ -80,20 +107,79 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
   }
 
   const selection = {
-    flows: project.config.flows.enabled,
-    defaultFlow: typeof rawConfig.flows?.default === 'string' ? rawConfig.flows.default : project.config.flows.default,
+    flows: flowNames,
+    defaultFlow: typeof rawConfig.flows?.default === 'string' ? rawConfig.flows.default : flowNames[0],
     featuresMode: rawConfig.features?.mode === 'page' ? 'page' as const : 'module' as const,
-    docsRoot: typeof rawConfig.output?.root === 'string' ? rawConfig.output.root : 'docs',
-    pageSourceRoot: rawConfig.output?.features?.pageSourceRoot,
+    docsRoot: typeof teamOutput.root === 'string' ? teamOutput.root : 'docs',
+    pageSourceRoot: typeof teamFeatureOutput.pageSourceRoot === 'string' ? teamFeatureOutput.pageSourceRoot : undefined,
   } as Parameters<typeof configDocument>[0];
-  const defaults = configDocument(selection, rawConfig.variables ?? {}, rawConfig.resources ?? { skills: [], mcps: [] }, rawConfig.flowResources ?? {});
-  const mergedConfig = deepMerge(defaults, rawConfig);
+  const defaults = configDocument(selection, {}, teamResources, rawConfig.flowResources ?? {});
+  const cleanConfig = { ...rawConfig };
+  const teamAgentRecommendation = isPlain(rawConfig.agents) && typeof rawConfig.agents.recommended === 'string'
+    ? { recommended: rawConfig.agents.recommended }
+    : undefined;
+  delete cleanConfig.output;
+  delete cleanConfig.variables;
+  delete cleanConfig.templates;
+  delete cleanConfig.agents;
+  if (teamAgentRecommendation) cleanConfig.agents = teamAgentRecommendation;
+  cleanConfig.resources = teamResources;
+  const mergedConfig = deepMerge(defaults, cleanConfig);
   const configPath = await projectPath(root, '.spec/config.yaml');
   const currentConfig = await readFile(configPath, 'utf8');
   const nextConfig = stringify(mergedConfig, { lineWidth: 0, indent: 2 });
   if (nextConfig !== currentConfig) files.push({ relative: '.spec/config.yaml', absolute: configPath, before: currentConfig, content: nextConfig });
 
-  const changes = files.filter(file => file.before !== file.content).map(file => ({ file: file.relative, action: file.before === null ? 'create' : 'overwrite' }));
+  const nextProjectSettings = stringify(projectDocument(selection, teamProjectSettings, bundledProjectSettings), { lineWidth: 0, indent: 2 });
+  if (nextProjectSettings !== rawProjectSettingsText) {
+    files.push({ relative: PROJECT_SETTINGS_PATH, absolute: projectSettingsPath, before: rawProjectSettingsText, content: nextProjectSettings });
+  }
+  // 迁移先写好规范化的 project.yaml，再删除旧文件；并发检查在所有写入前统一完成。
+  if (rawLegacySettingsText !== null) {
+    files.push({ relative: LEGACY_PROJECT_SETTINGS_PATH, absolute: legacySettingsPath, before: rawLegacySettingsText, content: null });
+  }
+
+  // Move machine-specific settings from older config.yaml files into user.yaml.
+  const user = project.user as PlainObject;
+  const userResources = isPlain(user.resources) ? user.resources : {};
+  const migration: {
+    agents?: string[];
+    skillInstall?: 'project' | 'shared';
+    mcpMode?: 'gateway' | 'local';
+    mcpTargets?: { agent: string; scope: 'project' | 'shared'; profile?: string }[];
+  } = {};
+  if (user.agents === undefined && isPlain(rawConfig.agents)) {
+    const enabled = Array.isArray(rawConfig.agents.enabled)
+      ? rawConfig.agents.enabled.filter((name: unknown): name is string => typeof name === 'string')
+      : [];
+    const preferred = typeof rawConfig.agents.default === 'string' ? rawConfig.agents.default : undefined;
+    if (preferred || enabled.length) migration.agents = [...new Set([...(preferred ? [preferred] : []), ...enabled])];
+  }
+  if (userResources.skillInstall === undefined && (oldTeamResources.skillInstall === 'project' || oldTeamResources.skillInstall === 'shared')) {
+    migration.skillInstall = oldTeamResources.skillInstall;
+  }
+  if (userResources.mcpMode === undefined && (oldTeamResources.mcpMode === 'gateway' || oldTeamResources.mcpMode === 'local')) {
+    migration.mcpMode = oldTeamResources.mcpMode;
+  }
+  if (userResources.mcpTargets === undefined && Array.isArray(oldTeamResources.mcpTargets)) {
+    migration.mcpTargets = oldTeamResources.mcpTargets;
+  }
+  if (Object.keys(migration).length) {
+    const userPreview = await previewUserSettings(root, migration);
+    if (userPreview.content !== userPreview.baseline) {
+      files.push({
+        relative: '.spec/user.yaml',
+        absolute: await projectPath(root, '.spec/user.yaml'),
+        before: userPreview.baseline,
+        content: userPreview.content,
+      });
+    }
+  }
+
+  const changes = files.filter(file => file.before !== file.content).map(file => ({
+    file: file.relative,
+    action: file.content === null ? 'delete' : file.before === null ? 'create' : 'overwrite',
+  }));
   if (preview) return { preview: true, changes, preservedCustomFiles: '只更新启用流程及其引用的内置模板；补齐缺失模板，保留其他自定义文件，不删除流程或模板文件', cache: '将于应用更新后重建' };
 
   // 先校验所有目标仍与预览时一致，避免并发修改被覆盖。
@@ -102,6 +188,10 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
   }
   for (const file of files) {
     if (file.before === file.content) continue;
+    if (file.content === null) {
+      await rm(file.absolute, { force: true });
+      continue;
+    }
     await mkdir(path.dirname(file.absolute), { recursive: true });
     await writeFile(file.absolute, file.content, 'utf8');
   }

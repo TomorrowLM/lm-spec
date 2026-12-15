@@ -15,7 +15,6 @@ import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProj
 import { nodeOutputPaths, nodeOutputSpecs } from '../../nodes/outputs.js';
 import { listTemplateNames, renderTemplate, resolveTemplate } from '../../documents/templates/index.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../../project/init/index.js';
-import { syncBidirectional } from '../../project/sync/bidirectional.js';
 import { applyFeature, previewFeature, type FeaturePreview } from '../../documents/features/index.js';
 import { listSharedSkills } from '../../resources/skills/index.js';
 import { probeResources } from '../../resources/probe.js';

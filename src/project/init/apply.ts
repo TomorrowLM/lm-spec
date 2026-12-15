@@ -71,7 +71,5 @@ export async function applyInit(root: string, preview: InitPreview | InitPreview
   }
   const cache = await refreshCache(root);
   created.push(cache.configPath, ...cache.flowPaths);
-  const { establishInitialBaseline } = await import('../sync/bidirectional.js');
-  if (await establishInitialBaseline(root)) created.push('.spec/sync-baseline.json');
   return { created, overwritten, directories: madeDirectories, skipped };
 }

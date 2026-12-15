@@ -99,6 +99,40 @@ test('项目 .spec/agents.yaml 覆盖内置清单，自定义宿主可写入也�
   }
 });
 
+test('MCP 探测保留 assets/agents.yaml 的支持宿主集合，不被项目清单覆盖缩小', async () => {
+  const { root, project, home, previous } = await sandbox();
+  try {
+    await writeFile(path.join(project, '.spec', 'agents.yaml'), [
+      'version: 1',
+      'agents:',
+      '  custom:',
+      '    display: 自定义宿主',
+      '    format: json',
+      '    container: mcpServers',
+      '    project: "{root}/.custom/mcp.json"',
+      '    shared: "{home}/.custom/mcp.json"',
+      '',
+    ].join('\n'));
+    const codexConfig = path.join(home, '.codex', 'config.toml');
+    await mkdir(path.dirname(codexConfig), { recursive: true });
+    await writeFile(codexConfig, '[mcp_servers.from-codex]\ncommand = "node"\nargs = ["server.js"]\n');
+    const dshConfig = path.join(home, '.dsh', 'profiles', 'headless', 'cordis.patch.yml');
+    await mkdir(path.dirname(dshConfig), { recursive: true });
+    await writeFile(dshConfig, '- insert:\n    - id: mcp-dsh\n      name: "@deepseek-ai/dsh-mcp-client"\n      config:\n        serverName: from-dsh\n        transport: stdio\n        command: node\n');
+
+    const candidates = await mcpConfigCandidates(project);
+    for (const host of ['copilot', 'codex', 'cursor', 'dsh']) {
+      assert.ok(candidates.some(item => item.host === host), `探测候选应包含 assets/agents.yaml 支持的 ${host}`);
+    }
+    const probe = await probeResources(project, [], ['from-codex', 'from-dsh']);
+    assert.equal(probe.mcps.find(item => item.name === 'from-codex')?.missing, false);
+    assert.equal(probe.mcps.find(item => item.name === 'from-dsh')?.missing, false);
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
+
 test('probeGlob 的一层通配展开为全部 profile 的 patch 文件', async () => {
   const { root, project, home, previous } = await sandbox();
   try {

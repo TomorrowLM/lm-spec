@@ -204,6 +204,12 @@ export async function loadAgents(root: string, environment: NodeJS.ProcessEnv = 
   throw new Error(`找不到宿主清单，请确认 lm-spec 安装完整或提供 .spec/agents.yaml（已查：${candidates.join('、')}）`);
 }
 
+/** 读取 lm-spec 包内 MCP 支持宿主全集，不受项目级清单覆盖影响。 */
+export async function loadSupportedAgents(): Promise<AgentRegistry> {
+  const file = path.join(packageRoot, 'assets', 'agents.yaml');
+  return parseRegistry(await readFile(file, 'utf8'), file);
+}
+
 export function agentDefinition(registry: AgentRegistry, id: string): AgentDefinition {
   const found = registry.agents[id];
   if (!found) throw new Error(`--agent 只能是 ${Object.keys(registry.agents).join('、')}（清单 ${registry.file}）`);

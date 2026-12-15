@@ -9,6 +9,7 @@ export { filterFlow, orderFlowNodeFields, resourceSet } from './flow-resources.j
 
 import { deepMerge, isPlain } from './merge.js';
 export { deepMerge } from './merge.js';
+import { LEGACY_PROJECT_SETTINGS_PATH, PROJECT_SETTINGS_PATH, mergeProjectSettings } from './project-settings.js';
 
 import { object, validName, projectPath, readYaml, packageRoot } from './common.js';
 export { validName, projectPath, readYaml, packageRoot } from './common.js';
@@ -35,15 +36,21 @@ async function readYamlOptional(file: string): Promise<PlainObject> {
 export async function readLayered(root: string): Promise<{ config: ProjectConfig; user: UserConfig; legacy: boolean }> {
   const configFile = await projectPath(root, '.spec/config.yaml');
   const userFile = await projectPath(root, '.spec/user.yaml');
-  const raw = await readYaml(configFile);
+  const projectSettingsFile = await projectPath(root, PROJECT_SETTINGS_PATH);
+  const legacyProjectSettingsFile = await projectPath(root, LEGACY_PROJECT_SETTINGS_PATH);
+  const team = await readYaml(configFile);
+  const projectSettings = await readYamlOptional(projectSettingsFile);
+  const legacyProjectSettings = Object.keys(projectSettings).length ? {} : await readYamlOptional(legacyProjectSettingsFile);
   // 个人覆盖层可缺失（如刚生成 config 尚未写 user）；缺失时生效值即公共层。
   const user = await readYamlOptional(userFile);
-  const legacy = raw.version !== 2 || (user.initialization !== undefined && user.version === undefined);
+  const legacy = team.version !== 2 || (user.initialization !== undefined && user.version === undefined);
+  // config.yaml 声明团队流程与资源要求；project.yaml 保存项目输出设置。没有新文件时才读旧 variables.yaml。
+  const base = mergeProjectSettings(team, legacyProjectSettings, projectSettings);
   let config: PlainObject;
   if (legacy) {
     const initialization = isPlain(user.initialization) ? user.initialization : {};
     config = {
-      ...raw,
+      ...base,
       features: isPlain(user.features) ? user.features : undefined,
       resources: {
         skills: Array.isArray(initialization.skills) ? initialization.skills : [],
@@ -52,12 +59,13 @@ export async function readLayered(root: string): Promise<{ config: ProjectConfig
       flowResources: user.flowResources ?? {},
     };
   } else {
-    config = deepMerge(raw, user);
+    config = deepMerge(base, user);
   }
   return { config: config as ProjectConfig, user: user as UserConfig, legacy };
 }
 
-export async function loadProject(root: string): Promise<{ config: ProjectConfig; user: UserConfig; flows: Record<string, FlowDefinition>; legacy: boolean }> {
+/** 读取并校验项目配置，但不解析流程文件；供升级等需要修复流程副本的操作使用。 */
+export async function loadProjectConfig(root: string): Promise<{ config: ProjectConfig; user: UserConfig; legacy: boolean }> {
   const { config: raw, user, legacy } = await readLayered(root);
   const flows = object(raw.flows, 'flows');
   if (!Array.isArray(flows.enabled) || flows.enabled.some((name: any) => typeof name !== 'string') || new Set(flows.enabled).size !== flows.enabled.length || typeof flows.default !== 'string' || !flows.enabled.includes(flows.default)) throw new Error('启用流程或默认流程无效');
@@ -90,6 +98,12 @@ export async function loadProject(root: string): Promise<{ config: ProjectConfig
   await projectPath(root, path.join(output.root, features.dir));
   await projectPath(root, path.join(output.root, design.dir));
   output.features = features; output.design = design; raw.output = output as ProjectConfig['output'];
+  return { config: raw as ProjectConfig, user, legacy };
+}
+
+export async function loadProject(root: string): Promise<{ config: ProjectConfig; user: UserConfig; flows: Record<string, FlowDefinition>; legacy: boolean }> {
+  const { config: raw, user, legacy } = await loadProjectConfig(root);
+  const flows = object(raw.flows, 'flows');
   const definitions: Record<string, FlowDefinition> = {};
   // 整个合并配置树作为变量空间传入：流程里 {output.features.dir} 等直接取值，随用户配置动态解析。
   const projectVars = object(raw.variables ?? {}, '项目变量');

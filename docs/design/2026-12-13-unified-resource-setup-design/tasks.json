@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 2,
+  "revision": 14,
+  "designId": "2026-12-13-unified-resource-setup-design",
+  "flow": "standard",
+  "title": "统一本机资源初始化与个人流程切换",
+  "level": "full",
+  "nodes": [
+    {
+      "id": "discovery",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [],
+      "status": "completed",
+      "completedOutputs": [
+        "docs/design/2026-12-13-unified-resource-setup-design/index.md"
+      ],
+      "completedAt": "2026-12-14T06:44:24.327Z"
+    },
+    {
+      "id": "discovery-approval",
+      "type": "approval",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "discovery"
+      ],
+      "status": "confirmed",
+      "decisionNote": "用户已确认：团队 config 保持默认，公共 variables 单独存放，Agent 与个人流程选择保存在 user.yaml，B 的本机资源状态由 setup 同步。",
+      "decidedBy": "main",
+      "decidedAt": "2026-12-14T06:44:41.978Z"
+    },
+    {
+      "id": "design-and-plan",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "discovery-approval"
+      ],
+      "status": "completed",
+      "completedOutputs": [
+        "docs/design/2026-12-13-unified-resource-setup-design/index.md"
+      ],
+      "completedAt": "2026-12-14T06:46:47.739Z"
+    },
+    {
+      "id": "plan-approval",
+      "type": "approval",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "design-and-plan"
+      ],
+      "status": "confirmed",
+      "decisionNote": "用户明确回复可以开始，确认实施计划。",
+      "decidedBy": "main",
+      "decidedAt": "2026-12-14T06:50:31.918Z"
+    },
+    {
+      "id": "implementation",
+      "type": "agent",
+      "taskSplit": true,
+      "taskExecution": false,
+      "dependsOn": [
+        "plan-approval"
+      ],
+      "status": "running"
+    },
+    {
+      "id": "verification",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "implementation"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "review",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "verification"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "feature-sync",
+      "type": "doc",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "review"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "delivery",
+      "type": "agent",
+      "taskSplit": false,
+      "taskExecution": false,
+      "dependsOn": [
+        "feature-sync"
+      ],
+      "status": "pending"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-0001",
+      "nodeId": "implementation",
+      "title": "统一 setup、个人流程切换与配置分层",
+      "dependsOn": [],
+      "resultFile": "docs/design/2026-12-13-unified-resource-setup-design/results/task-0001.md",
+      "resources": [],
+      "writeScope": [],
+      "task": "docs/design/2026-12-13-unified-resource-setup-design/tasks/task-0001.md",
+      "execution": {
+        "mode": "inline",
+        "agent": "auto",
+        "parallel": false
+      },
+      "status": "running",
+      "reworks": [],
+      "runtimes": [
+        {
+          "id": "run-47e9b3d2-b369-4260-90f1-57f98f88154a",
+          "status": "running",
+          "startedAt": "2026-12-14T06:59:30.437Z",
+          "sessionRef": {
+            "kind": "manual",
+            "launchedAt": "2026-12-14T06:59:30.440Z",
+            "host": "codex"
+          },
+          "activity": {
+            "state": "running",
+            "message": "已登记实现任务并修复 taskSplit 输入卡的 taskId 路径模式；开始按批准方案调整配置层和 setup 流程。",
+            "source": "agent",
+            "updatedAt": "2026-12-14T07:00:37.005Z"
+          }
+        }
+      ]
+    }
+  ]
+}

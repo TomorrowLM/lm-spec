@@ -39,6 +39,14 @@ export interface ResourceConfigApplyResult {
   changes: string[];
 }
 
+export interface UserSetupSettings {
+  agents?: string[];
+  skillInstall?: SkillInstallTarget;
+  mcpMode?: 'gateway' | 'local';
+  mcpTargets?: McpTargetConfig[];
+  flows?: { enabled: string[]; default: string };
+}
+
 function isRecord(value: unknown): value is PlainObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -118,7 +126,7 @@ export async function readResourceConfig(root: string): Promise<ResourceConfig> 
   const targets: McpTargetConfig[] = [];
   for (const raw of rawTargets) {
     if (!isRecord(raw) || typeof raw.agent !== 'string' || (raw.scope !== 'project' && raw.scope !== 'shared')) {
-      throw new Error('.spec/user.yaml 的 resources.mcpTargets 无效，请重新执行 lm-spec config user');
+      throw new Error('.spec/user.yaml 的 resources.mcpTargets 无效，请重新执行 lm-spec setup');
     }
     targets.push({ agent: raw.agent, scope: raw.scope, ...(typeof raw.profile === 'string' && raw.profile.trim() ? { profile: raw.profile.trim() } : {}) });
   }
@@ -187,6 +195,7 @@ export async function previewResourceConfig(
 export async function previewUserResources(
   root: string,
   selected: { skills?: string[]; mcps?: string[] },
+  settings: UserSetupSettings = {},
 ): Promise<ResourceConfigPreview> {
   const file = await projectPath(root, '.spec/user.yaml');
   let baseline: string | null;
@@ -221,6 +230,19 @@ export async function previewUserResources(
   if (document.get('resources') === null || document.get('resources') === undefined) document.setIn(['resources'], document.createNode({}));
   document.setIn(['resources', 'skills'], document.createNode(selectedSkills));
   document.setIn(['resources', 'mcps'], document.createNode(selectedMcps));
+  if (settings.skillInstall !== undefined) document.setIn(['resources', 'skillInstall'], document.createNode(settings.skillInstall));
+  if (settings.mcpMode !== undefined) document.setIn(['resources', 'mcpMode'], document.createNode(settings.mcpMode));
+  if (settings.mcpTargets !== undefined) document.setIn(['resources', 'mcpTargets'], document.createNode(settings.mcpTargets));
+  if (settings.agents !== undefined) {
+    const currentAgents = current.agents;
+    const agentsObject = isRecord(currentAgents) ? currentAgents : {};
+    const defaultAgent = typeof agentsObject.default === 'string' && settings.agents.includes(agentsObject.default)
+      ? agentsObject.default : settings.agents[0];
+    document.setIn(['agents', 'enabled'], document.createNode(settings.agents));
+    if (defaultAgent) document.setIn(['agents', 'default'], document.createNode(defaultAgent));
+    else document.deleteIn(['agents', 'default']);
+  }
+  if (settings.flows !== undefined) document.set('flows', document.createNode(settings.flows));
   const content = document.toString({ lineWidth: 120 });
   const config: ResourceConfig = { mcpTargets: [] };
   const preview: ResourceConfigPreview = { path: '.spec/user.yaml', config, selectedResources: { skills: selectedSkills, mcps: selectedMcps }, content, baseline, changes, warnings: [], hash: '' };
@@ -228,13 +250,56 @@ export async function previewUserResources(
   return preview;
 }
 
+/** 只更新 user.yaml 的 Agent、flow 或资源安装偏好，不重写本机实际可用资源清单。 */
+export async function previewUserSettings(root: string, settings: UserSetupSettings): Promise<ResourceConfigPreview> {
+  const file = await projectPath(root, '.spec/user.yaml');
+  let baseline: string | null;
+  try { baseline = await readFile(file, 'utf8'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') baseline = null;
+    else throw error;
+  }
+  const document = parseDocument(baseline ?? 'version: 2\n', { uniqueKeys: true });
+  if (document.errors.length) throw new Error(`无法解析 .spec/user.yaml：${document.errors[0].message}`);
+  const current = document.toJS() ?? {};
+  if (current.version !== 2) throw new Error('.spec/user.yaml 是旧格式，请先执行 lm-spec init 迁移后保存本机设置');
+  const changes: string[] = [];
+  const set = (key: string, value: unknown, description: string) => {
+    const previous = key === 'resources'
+      ? (isRecord(current.resources) ? current.resources : {})[description]
+      : current[key];
+    if (JSON.stringify(previous) !== JSON.stringify(value)) changes.push(`${description} 已更新`);
+    if (key === 'resources') document.setIn(['resources', description], document.createNode(value));
+    else document.set(key, document.createNode(value));
+  };
+  if (settings.agents !== undefined) {
+    const currentAgents = isRecord(current.agents) ? current.agents : {};
+    const defaultAgent = typeof currentAgents.default === 'string' && settings.agents.includes(currentAgents.default)
+      ? currentAgents.default : settings.agents[0];
+    if (JSON.stringify(currentAgents.enabled) !== JSON.stringify(settings.agents)) changes.push('Agent 已更新');
+    document.setIn(['agents', 'enabled'], document.createNode(settings.agents));
+    if (defaultAgent) document.setIn(['agents', 'default'], document.createNode(defaultAgent));
+    else document.deleteIn(['agents', 'default']);
+  }
+  if (settings.flows !== undefined) set('flows', settings.flows, '流程选择');
+  if (settings.skillInstall !== undefined) set('resources', settings.skillInstall, 'skillInstall');
+  if (settings.mcpMode !== undefined) set('resources', settings.mcpMode, 'mcpMode');
+  if (settings.mcpTargets !== undefined) set('resources', settings.mcpTargets, 'mcpTargets');
+  if (!changes.length) changes.push('本机设置未变化');
+  const content = document.toString({ lineWidth: 120 });
+  const config: ResourceConfig = { mcpTargets: settings.mcpTargets ?? [] };
+  const preview: ResourceConfigPreview = { path: '.spec/user.yaml', config, selectedResources: { skills: null, mcps: null }, content, baseline, changes, warnings: [], hash: '' };
+  preview.hash = digest({ config, content, baseline });
+  return preview;
+}
+
 /** 按预览写入；预览之后 user.yaml 变化则拒绝，避免覆盖手工修改。 */
 export async function applyResourceConfig(root: string, preview: ResourceConfigPreview): Promise<ResourceConfigApplyResult> {
   if (!isRecord(preview) || typeof preview.content !== 'string' || (preview.baseline !== null && typeof preview.baseline !== 'string')) {
-    throw new Error('资源配置预览无效，请重新执行 lm-spec config user');
+    throw new Error('资源配置预览无效，请重新执行 lm-spec setup');
   }
   if (digest({ config: preview.config, content: preview.content, baseline: preview.baseline }) !== preview.hash) {
-    throw new Error('资源配置预览已过期或内容变化，请重新执行 lm-spec config user');
+    throw new Error('资源配置预览已过期或内容变化，请重新执行 lm-spec setup');
   }
   const file = await projectPath(root, '.spec/user.yaml');
   if (preview.baseline === null) {

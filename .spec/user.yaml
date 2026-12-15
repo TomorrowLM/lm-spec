@@ -22,3 +22,12 @@ resources:
     - yunxiao
     - figma
     - lm-swagger
+  skillInstall: shared
+  mcpMode: local
+  mcpTargets:
+    - agent: copilot
+      scope: shared
+agents:
+  enabled:
+    - copilot
+  default: copilot

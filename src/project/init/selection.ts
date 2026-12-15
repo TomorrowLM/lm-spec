@@ -51,7 +51,7 @@ export function assertSelection(selection: unknown): InitSelection {
   const selected = input.selectedResources === undefined ? undefined : object(input.selectedResources, 'selectedResources');
   const mcpMode = (input.mcpMode ?? 'local') as 'gateway' | 'local';
   if (!['gateway', 'local'].includes(mcpMode)) throw new Error("mcpMode 只能是 'gateway' 或 'local'");
-  let mcpTargets: { agent: string; scope: string; profile?: string }[] | undefined;
+  let mcpTargets: { agent: string; scope: 'project' | 'shared'; profile?: string }[] | undefined;
   if (input.mcpTargets !== undefined) {
     if (!Array.isArray(input.mcpTargets)) throw new Error('mcpTargets 必须是列表');
     mcpTargets = input.mcpTargets.map(item => {
@@ -60,7 +60,7 @@ export function assertSelection(selection: unknown): InitSelection {
       if (target.scope !== 'project' && target.scope !== 'shared') throw new Error("mcpTargets 的 scope 只能是 'project' 或 'shared'");
       // DSH profile 名称按宿主清单校验；VS Code Copilot 用户级配置会展开到全部 profile。
       if (target.profile !== undefined && target.profile !== 'default') validProfileId(target.profile);
-      return { agent: target.agent, scope: target.scope, ...(target.profile !== undefined ? { profile: target.profile as string } : {}) };
+      return { agent: target.agent, scope: target.scope as 'project' | 'shared', ...(target.profile !== undefined ? { profile: target.profile as string } : {}) };
     });
   }
   const selectedResources = selected ? {
@@ -70,6 +70,7 @@ export function assertSelection(selection: unknown): InitSelection {
   return {
     flows,
     defaultFlow: input.defaultFlow,
+    agents: input.agents === undefined ? [] : nameList(input.agents, 'agents 中的 Agent 名称'),
     skills: selectedResources?.skills ?? nameList(input.skills ?? [], 'skills 中的技能名称'),
     mcps: selectedResources?.mcps ?? nameList(input.mcps ?? [], 'mcps 中的 MCP 名称'),
     featuresMode: input.featuresMode as FeatureMode,

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
-import { assertVscodeProfile, displayPath, expandProbeGlob, expandTemplate, loadAgents, validProfileId } from '../../resources/agents/index.js';
+import { assertVscodeProfile, displayPath, expandProbeGlob, expandTemplate, loadAgents, loadSupportedAgents, validProfileId } from '../../resources/agents/index.js';
 import { parseJsonc } from './jsonc.js';
 import { dshYamlOptions } from './dsh-yaml.js';
 import { isFile } from '../../resources/fs.js';
@@ -25,6 +25,7 @@ export interface McpCandidate {
  */
 export async function mcpConfigCandidates(root: string, environment: NodeJS.ProcessEnv = process.env, options: { copilotProfile?: string } = {}): Promise<McpCandidate[]> {
   const registry = await loadAgents(root, environment);
+  const supported = await loadSupportedAgents();
   if (options.copilotProfile !== undefined) await assertVscodeProfile(root, options.copilotProfile, environment);
   const candidates: McpCandidate[] = [];
   const extra = environment.LM_SPEC_MCP_CONFIG;
@@ -32,11 +33,13 @@ export async function mcpConfigCandidates(root: string, environment: NodeJS.Proc
     const file = path.resolve(extra);
     candidates.push({ file, host: 'custom', display: extra, format: file.endsWith('.toml') ? 'toml' : file.endsWith('.yml') || file.endsWith('.yaml') ? 'dsh-patch' : 'json' });
   }
-  for (const fallback of options.copilotProfile === undefined ? registry.projectFallbacks : []) {
+  const projectFallbacks = [...supported.projectFallbacks, ...registry.projectFallbacks];
+  for (const fallback of options.copilotProfile === undefined ? projectFallbacks : []) {
     const file = expandTemplate(fallback.path, root, environment);
     candidates.push({ file, host: 'project', display: displayPath(file, root, environment), format: fallback.format, container: fallback.container });
   }
-  for (const definition of Object.values(registry.agents)) {
+  const definitions = [...Object.values(supported.agents), ...Object.values(registry.agents)];
+  for (const definition of definitions) {
     if (options.copilotProfile !== undefined && definition.id !== 'copilot') continue;
     if (definition.project) {
       const file = expandTemplate(definition.project, root, environment, definition.defaultProfile);
@@ -69,7 +72,7 @@ export async function mcpConfigCandidates(root: string, environment: NodeJS.Proc
 }
 
 /** 从 DSH patch 取已配置的 serverName：既看 insert 列表，也看直接的插件条目。 */
-function dshServerNames(raw: string): string[] {
+export function dshServerNames(raw: string): string[] {
   try {
     const parsed = parse(raw, dshYamlOptions);
     if (!Array.isArray(parsed)) return [];
@@ -87,6 +90,11 @@ function dshServerNames(raw: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** 同一服务可能以原名或 `<服务名>__<工具名>` 别名出现在宿主配置中。 */
+export function mcpServerNameMatches(existing: string, requested: string): boolean {
+  return existing === requested || existing.startsWith(`${requested}__`) || requested.startsWith(`${existing}__`);
 }
 
 /** 从 JSON 配置取服务名：容器键由宿主清单指定，未指定时两种都认。mcp.json 允许注释。 */
@@ -296,7 +304,7 @@ export async function findMcp(root: string, name: string, searched: ResourceProb
       uncertain.push(candidate.display);
       continue;
     }
-    const present = names.includes(name);
+    const present = names.some(candidate => mcpServerNameMatches(candidate, name));
     searched.push({ kind: 'mcp', location: `${candidate.display} → ${name}`, exists: present });
     if (present) hits.push({ name, file: candidate.file, display: candidate.display, host: candidate.host });
   }

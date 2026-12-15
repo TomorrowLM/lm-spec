@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { parse } from 'yaml';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 import { submitWithRunId, rememberRunId } from './helpers/run-id.mjs';
 
@@ -26,6 +27,10 @@ test('init 按流程命名空间复制模板，项目覆盖只影响对应流程
   try {
     const init = cli(root, ...initArgs);
     assert.equal(init.status, 0, init.text);
+    const projectSettings = parse(await readFile(path.join(root, '.spec', 'project.yaml'), 'utf8'));
+    assert.equal(projectSettings.output.root, 'docs');
+    assert.deepEqual(projectSettings.variables, {});
+    await assert.rejects(() => readFile(path.join(root, '.spec', 'variables.yaml'), 'utf8'), { code: 'ENOENT' });
     for (const name of ['feature-design', 'task-result', 'rework', 'evidence', 'feature']) {
       assert.ok(init.json.created.includes(`.spec/templates/front-end/${name}.md`), `未复制模板 front-end/${name}`);
       assert.match(await readFile(path.join(root, '.spec', 'templates', 'front-end', `${name}.md`), 'utf8'), /#\s/);
@@ -67,6 +72,11 @@ test('upgrade 只同步 config.flows.enabled 流程及其引用的模板', async
   try {
     const init = cli(root, ...initArgs, '--templates', 'skip');
     assert.equal(init.status, 0, init.text);
+    const configFile = path.join(root, '.spec', 'config.yaml');
+    const projectFile = path.join(root, '.spec', 'project.yaml');
+    const initialConfig = await readFile(configFile, 'utf8');
+    await writeFile(configFile, `${initialConfig.trimEnd()}\nagents:\n  recommended: copilot\noutput:\n  root: docs-legacy\n  features: { dir: old-pages }\n  design: { dir: old-design }\n`, 'utf8');
+    await rm(projectFile, { force: true }); // 模拟旧项目仍把输出配置留在 config.yaml。
     const builtinTemplate = path.join(root, '.spec', 'templates', 'front-end', 'feature-design.md');
     const missingTemplate = path.join(root, '.spec', 'templates', 'front-end', 'evidence.md');
     const customTemplate = path.join(root, '.spec', 'templates', 'custom', 'review.md');
@@ -83,6 +93,65 @@ test('upgrade 只同步 config.flows.enabled 流程及其引用的模板', async
     assert.match(await readFile(builtinTemplate, 'utf8'), /需求概述/);
     assert.match(await readFile(missingTemplate, 'utf8'), /节点证据/);
     assert.equal(await readFile(customTemplate, 'utf8'), '# team custom\n');
+    assert.match(await readFile(configFile, 'utf8'), /recommended: copilot/, 'upgrade 必须保留团队推荐 Agent');
+    const projectSettings = parse(await readFile(projectFile, 'utf8'));
+    assert.equal(projectSettings.output.root, 'docs-legacy', 'upgrade 应把旧 config.yaml 的 output 迁入 project.yaml');
+    assert.equal(projectSettings.variables.output, undefined, '项目变量里不能重复嵌入 output');
+    await assert.rejects(() => readFile(path.join(root, '.spec', 'variables.yaml'), 'utf8'), { code: 'ENOENT' });
+  } finally { await cleanupWorkspace(root); }
+});
+
+test('upgrade 将旧 variables.yaml 的重复 output 迁移到 project.yaml 并移除旧文件', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-upgrade-project-file-'));
+  try {
+    const init = cli(root, ...initArgs, '--templates', 'skip');
+    assert.equal(init.status, 0, init.text);
+    const projectFile = path.join(root, '.spec', 'project.yaml');
+    const canonical = parse(await readFile(projectFile, 'utf8'));
+    canonical.output.design.specDir = 'spec'; // 旧版项目曾声明 spec 子目录，但该输出已废弃。
+    let legacy = canonical;
+    for (let depth = 0; depth < 3; depth++) {
+      legacy = { version: 1, variables: legacy, output: canonical.output, templates: canonical.templates };
+    }
+    await rm(projectFile, { force: true });
+    const legacyFile = path.join(root, '.spec', 'variables.yaml');
+    await writeFile(legacyFile, JSON.stringify(legacy), 'utf8');
+
+    const upgraded = cli(root, 'upgrade');
+    assert.equal(upgraded.status, 0, upgraded.text);
+    assert.ok(upgraded.json.updated.includes('.spec/project.yaml'));
+    assert.ok(upgraded.json.updated.includes('.spec/variables.yaml'));
+    const projectSettings = parse(await readFile(projectFile, 'utf8'));
+    assert.deepEqual(projectSettings.variables, {});
+    assert.equal(projectSettings.output.root, 'docs');
+    assert.equal(projectSettings.output.design.specDir, undefined, '迁移结果不能保留已废弃的 spec 输出目录');
+    await assert.rejects(() => readFile(legacyFile, 'utf8'), { code: 'ENOENT' });
+    const cached = parse(await readFile(path.join(root, '.spec', '.cache', 'config.yaml'), 'utf8'));
+    assert.equal(cached.variables.output, undefined);
+    assert.equal(cached.output.root, 'docs');
+  } finally { await cleanupWorkspace(root); }
+});
+
+test('upgrade 能跳过旧版内置流程副本的过期 taskSplit 枚举并创建 project.yaml', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-upgrade-legacy-flow-'));
+  try {
+    const init = cli(root, ...initArgs, '--templates', 'skip');
+    assert.equal(init.status, 0, init.text);
+    const flowFile = path.join(root, '.spec', 'flows', 'front-end.yaml');
+    const projectFile = path.join(root, '.spec', 'project.yaml');
+    const flow = await readFile(flowFile, 'utf8');
+    await writeFile(flowFile, flow.replace('taskSplit: true', 'taskSplit: fromPlan'), 'utf8');
+    await rm(projectFile, { force: true });
+
+    const preview = cli(root, 'upgrade', '--preview');
+    assert.equal(preview.status, 0, preview.text);
+    assert.ok(preview.json.changes.some(change => change.file === '.spec/project.yaml' && change.action === 'create'));
+
+    const applied = cli(root, 'upgrade');
+    assert.equal(applied.status, 0, applied.text);
+    assert.ok(applied.json.updated.includes('.spec/project.yaml'));
+    assert.match(await readFile(projectFile, 'utf8'), /output:/);
+    assert.ok(await readFile(path.join(root, '.spec', '.cache', 'config.yaml'), 'utf8'));
   } finally { await cleanupWorkspace(root); }
 });
 

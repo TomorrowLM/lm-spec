@@ -200,6 +200,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
         const selection: InitSelectionInput = {
           flows: derived.flows ?? ['standard'],
           defaultFlow: derived.defaultFlow ?? 'standard',
+          agents: state.values.agentSelections as string[],
           skills: state.values.skills as string[],
           mcps: state.values.mcps as string[],
           featuresMode: state.values.featuresMode as 'page' | 'module',
@@ -209,7 +210,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
           skillInstall: 'skip',
           selectedResources: { skills: state.values.skills as string[], mcps: state.values.mcps as string[] },
           mcpMode: (state.values.mcpMode as 'gateway' | 'local') ?? 'local',
-          // 向导确认的宿主目标作为团队默认写入 config.yaml，换机器后 mcp config / setup 直接可用。
+          // Agent、配置位置和接入方式属于本机偏好，写入 user.yaml，不进入团队 config。
           ...(derived.agentTargets?.length ? { mcpTargets: derived.agentTargets } : {}),
         };
         const preview = await previewInit(root, selection);

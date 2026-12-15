@@ -26,9 +26,10 @@ test('--version 从包内 package.json 读取版本，独立安装时无需 dist
 test('help presents project, task and document commands without project initialization', () => {
   const result = spawnSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  for (const name of ['init', 'doctor', 'update', 'task', 'feature', 'template']) {
+  for (const name of ['init', 'setup', 'upgrade', 'doctor', 'task', 'feature', 'template']) {
     assert.match(result.stdout, new RegExp(`\\b${name}\\b`));
   }
+  assert.doesNotMatch(result.stdout, /\\bupdate\\b/);
   for (const name of ['start', 'status', 'dispatch', 'submit', 'review']) assert.doesNotMatch(result.stdout, new RegExp(`\\b${name}\\b`));
 });
 
@@ -47,7 +48,7 @@ test('每个命令的 --help 在未初始化目录下可用', () => {
   }
   const unknown = spawnSync(process.execPath, [bin, 'not-a-command', '--help'], { encoding: 'utf8' });
   assert.notEqual(unknown.status, 0);
-  for (const name of ['start', 'status', 'dispatch', 'submit', 'review', 'sync', 'user']) {
+  for (const name of ['start', 'status', 'dispatch', 'submit', 'review', 'sync', 'user', 'update']) {
     const legacy = spawnSync(process.execPath, [bin, name], { encoding: 'utf8' });
     assert.notEqual(legacy.status, 0, `${name} 不应保留旧入口`);
   }

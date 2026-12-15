@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { waitForFlowChange } from '../dist/orchestration/waiter.js';
 
 const bin = path.resolve('bin/lm-spec.js');
 
@@ -42,7 +43,7 @@ test('flow wait ignores progress heartbeats and returns when a task reaches a te
   };
   await writeLedger(ledgerFile, ledger);
 
-  const child = spawn(process.execPath, [bin, '--cwd', root, 'flow', 'wait', '--design', 'demo', '--interval-ms', '25', '--timeout-ms', '2000'], {
+  const child = spawn(process.execPath, [bin, '--cwd', root, 'flow', 'wait', '--design', 'demo', '--interval-ms', '25', '--timeout-ms', '31000'], {
     env: { ...process.env, LM_SPEC_HOME: path.join(root, '.lm-spec-home') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -79,4 +80,37 @@ test('flow wait ignores progress heartbeats and returns when a task reaches a te
   assert.equal(result.tasks[0].status, 'completed');
   assert.equal(result.tasks[0].agentStatus, 'completed');
   assert.ok(result.nextActions.some(action => action.includes('task review task-0001')));
+});
+
+test('waitForFlowChange without a timeout keeps polling until a decision-relevant change', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-flow-wait-unbounded-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ledgerFile = path.join(root, 'tasks.json');
+  const ledger = {
+    schemaVersion: 2, revision: 1, designId: 'demo', flow: 'standard',
+    nodes: [{ id: 'implementation', type: 'agent', status: 'running' }],
+    tasks: [{
+      id: 'task-0001', nodeId: 'implementation', title: '实现功能', status: 'running',
+      resultFile: 'results/task-0001.md', execution: { mode: 'subagent', agent: 'codex' },
+      runtimes: [{ id: 'run-1', status: 'running', startedAt: new Date().toISOString() }],
+    }],
+  };
+  await writeLedger(ledgerFile, ledger);
+  const flow = { version: 1, name: 'standard', nodes: [{ id: 'implementation', name: '实现任务', type: 'agent', dependsOn: [], taskExecution: true }] };
+  const completion = new Promise(resolve => setTimeout(async () => {
+    ledger.revision++;
+    ledger.tasks[0].status = 'completed';
+    ledger.tasks[0].verdict = { status: 'succeeded', summary: '实现完成', reason: '' };
+    ledger.tasks[0].runtimes[0].status = 'succeeded';
+    await writeLedger(ledgerFile, ledger);
+    resolve();
+  }, 250));
+
+  const [result] = await Promise.all([
+    waitForFlowChange({ ledgerFile, flow, intervalMs: 25 }),
+    completion,
+  ]);
+
+  assert.equal(result.reason, 'state_changed');
+  assert.equal(result.ledger.tasks[0].status, 'completed');
 });

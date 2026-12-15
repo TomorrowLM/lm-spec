@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ledgerPath, loadProjectContext } from '../../documents/design/context.js';
 import { projectPath } from '../../project/config/index.js';
 import { resolveDesign, output } from '../shared.js';
-import { flagValue, type ParsedArgs } from '../args.js';
+import { flagValue, hasFlag, type ParsedArgs } from '../args.js';
 import { waitForFlowChange } from '../../orchestration/waiter.js';
 import { createFlowSnapshot } from '../../orchestration/coordinator.js';
 import { registerActiveTaskProject, unregisterActiveTaskProject } from '../../resources/active-task-projects.js';
@@ -12,6 +12,13 @@ function boundedInteger(value: string | undefined, fallback: number, flag: strin
   if (value === undefined) return fallback;
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < min || parsed > max) throw new Error(`--${flag} 必须是 ${min} 到 ${max} 之间的整数`);
+  return parsed;
+}
+
+function optionalTimeout(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error('--timeout-ms 必须是非负安全整数');
   return parsed;
 }
 
@@ -24,7 +31,7 @@ export async function commandFlowWait(root: string, parsed: ParsedArgs): Promise
   const context = await resolveDesign(root, parsed, 'flow wait');
   const relative = await ledgerPath(context);
   const intervalMs = boundedInteger(flagValue(parsed.flags, 'interval-ms'), 1000, 'interval-ms', 25, 10_000);
-  const timeoutMs = boundedInteger(flagValue(parsed.flags, 'timeout-ms'), 30_000, 'timeout-ms', 0, 30_000);
+  const timeoutMs = optionalTimeout(flagValue(parsed.flags, 'timeout-ms'));
   const ledgerFile = path.resolve(root, relative);
   const waited = await waitForFlowChange({ ledgerFile, flow: context.flow, intervalMs, timeoutMs });
   const snapshot = createFlowSnapshot(waited.ledger, context.flow);

@@ -2,19 +2,25 @@ import { stringify } from 'yaml';
 import type { PlainObject } from '../config/index.js';
 import type { InitSelection, InitPreview } from './index.js';
 import { DEFAULTS } from './defaults.js';
+import { mergeProjectSettings, normalizeProjectSettings } from '../config/project-settings.js';
 
-export function configDocument(selection: InitSelection, variables: PlainObject = {}, resources: PlainObject = { skills: [], mcps: [] }, flowResources: InitPreview['flowResources'] = {}): PlainObject {
-  const pageSourceRoot = selection.pageSourceRoot ?? (selection.featuresMode === 'page' ? DEFAULTS.pageSourceRoot : DEFAULTS.pageSourceRoot);
+export function configDocument(selection: InitSelection, _variables: PlainObject = {}, resources: PlainObject = { skills: [], mcps: [] }, flowResources: InitPreview['flowResources'] = {}): PlainObject {
   return {
-    // 团队公共配置层，进 Git；个人差异写在 .spec/user.yaml 的同名键覆盖（该层不进 Git）。
+    // 团队共享流程需求；不记录某台机器的 Agent、MCP 目标或已安装资源。
     version: 2,
     flows: { enabled: selection.flows, default: selection.defaultFlow },
     features: { mode: selection.featuresMode },
-    // 项目推荐资源与流程资源索引属于团队层；本机可用清单单独写到 user.yaml。
-    resources,
+    resources: { skills: resources.skills ?? [], mcps: resources.mcps ?? [] },
     flowResources,
-    // 覆盖重写时保留原有项目变量，流程里的 {project.x} 才不会失效。
-    ...(Object.keys(variables).length ? { variables } : {}),
+  };
+}
+
+/** 项目共享变量与输出路径；与流程需求分文件存放，模板切换不改写这些路径。 */
+export function projectDocument(selection: InitSelection, settings: PlainObject = {}, bundledDefaults: PlainObject = {}): PlainObject {
+  const pageSourceRoot = selection.pageSourceRoot ?? DEFAULTS.pageSourceRoot;
+  const defaults: PlainObject = {
+    version: 1,
+    variables: {},
     output: {
       root: selection.docsRoot,
       features: {
@@ -48,42 +54,71 @@ export function configDocument(selection: InitSelection, variables: PlainObject 
       },
     },
     templates: { dir: DEFAULTS.templatesDir },
-    agents: { default: 'copilot', copilot: { command: 'code' }, dsh: { mode: 'headless', profile: 'headless' } },
   };
+  const merged = mergeProjectSettings(defaults, bundledDefaults, settings);
+  // init 的显式选择是本次初始化输入；其他变量和路径保留项目已有定制。
+  merged.output = { ...(merged.output ?? {}), root: selection.docsRoot };
+  merged.output.features = { ...(merged.output.features ?? {}) };
+  if (selection.pageSourceRoot !== undefined || !merged.output.features.pageSourceRoot) {
+    merged.output.features.pageSourceRoot = pageSourceRoot;
+  }
+  return normalizeProjectSettings(merged);
 }
 
 /**
  * 个人覆盖层 user.yaml（带注释头）：同名键覆盖 .spec/config.yaml，未写的沿用公共值。
  * config.yaml 保存团队推荐资源与 flowResources；本机可用清单写入 user.yaml 的 resources.skills/mcps。
  */
-export function userDocument(resources?: { skills: string[]; mcps: string[] }, base?: PlainObject): string {
+export function userDocument(
+  resources?: { skills: string[]; mcps: string[] },
+  base?: PlainObject,
+  preferences?: { agents?: string[]; flows?: { enabled: string[]; default: string }; skillInstall?: 'project' | 'shared'; mcpMode?: 'gateway' | 'local'; mcpTargets?: { agent: string; scope: string; profile?: string }[] },
+): string {
   if (base) {
     const migrated = { ...base };
     delete migrated.initialization;
-    delete migrated.flowResources;
     const previousResources = migrated.resources && typeof migrated.resources === 'object' && !Array.isArray(migrated.resources)
       ? migrated.resources as PlainObject
       : {};
     migrated.version = 2;
-    if (resources) migrated.resources = { ...previousResources, skills: resources.skills, mcps: resources.mcps };
+    if (preferences?.flows) migrated.flows = preferences.flows;
+    migrated.resources = {
+      ...previousResources,
+      ...(resources ? { skills: resources.skills, mcps: resources.mcps } : {}),
+      ...(preferences?.skillInstall ? { skillInstall: preferences.skillInstall } : {}),
+      ...(preferences?.mcpMode ? { mcpMode: preferences.mcpMode } : {}),
+      ...(preferences?.mcpTargets ? { mcpTargets: preferences.mcpTargets } : {}),
+    };
+    if (preferences?.agents) {
+      const previousAgents = Array.isArray(migrated.agents)
+        ? { enabled: migrated.agents, default: migrated.agents[0] }
+        : migrated.agents && typeof migrated.agents === 'object' && !Array.isArray(migrated.agents) ? migrated.agents as PlainObject : {};
+      const defaultAgent = typeof previousAgents.default === 'string' && preferences.agents.includes(previousAgents.default)
+        ? previousAgents.default : preferences.agents[0];
+      migrated.agents = { ...previousAgents, enabled: preferences.agents, ...(defaultAgent ? { default: defaultAgent } : {}) };
+    }
     return [
-      '# lm-spec 个人配置层：本机资源状态与个人覆盖，不进 Git。',
-      '# resources.skills/mcps 由 init/setup 按本机可用情况同步。',
+      '# lm-spec 个人配置层：Agent 选择、本机资源状态与个人流程覆盖，不进 Git。',
+      '# resources.skills/mcps 由 setup 按本机可用情况同步。',
       stringify(migrated, { lineWidth: 0, indent: 2 }).trimEnd(),
     ].join('\n');
   }
   return [
-    '# lm-spec 个人配置层：同名键覆盖 .spec/config.yaml 的团队默认，未写的沿用公共值。',
+    '# lm-spec 个人配置层：同名键覆盖团队默认，未写的沿用公共值。',
     '# 本文件属于个人定制，不进 Git（init 已把 .spec/user.yaml 加入 .gitignore）。',
-    '# resources.skills/mcps 记录本机已确认可用的资源；setup/update user 会按探测结果更新。',
-    '# resources.skillInstall / mcpTargets 团队默认在 config.yaml（随 Git 分发，换机器仍生效）；个人不同才在此覆盖（lm-spec config user 保存）。',
+    '# agents 与 resources.* 中的 MCP 目标、接入方式和安装位置属于本机；skills/mcps 记录本机实际可用资源。',
     '',
-    'version: 2',
-    ...(resources ? [
-      'resources:',
-      `  skills: ${JSON.stringify(resources.skills)}`,
-      `  mcps: ${JSON.stringify(resources.mcps)}`,
-    ] : []),
+    stringify({
+      version: 2,
+      ...(preferences?.agents ? { agents: { enabled: preferences.agents, ...(preferences.agents[0] ? { default: preferences.agents[0] } : {}) } } : {}),
+      ...(preferences?.flows ? { flows: preferences.flows } : {}),
+      ...(resources || preferences ? { resources: {
+        ...(resources ? { skills: resources.skills, mcps: resources.mcps } : {}),
+        ...(preferences?.skillInstall ? { skillInstall: preferences.skillInstall } : {}),
+        ...(preferences?.mcpMode ? { mcpMode: preferences.mcpMode } : {}),
+        ...(preferences?.mcpTargets ? { mcpTargets: preferences.mcpTargets } : {}),
+      } } : {}),
+    }, { lineWidth: 0, indent: 2 }).trimEnd(),
   ].join('\n');
 }
 

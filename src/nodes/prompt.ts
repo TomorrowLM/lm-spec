@@ -58,11 +58,16 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
   const prereqs = node.prerequisites ?? {};
   const inputs = inputArtifacts(context, ledger, node);
   const tasks = ledger.tasks.filter(task => task.nodeId === node.id);
+  const taskIdToken = '__LM_SPEC_TASK_ID_PATTERN__';
   // taskExecution 节点的输出模板通常包含 taskId；节点输入卡没有单个任务上下文，
-  // 因此直接列出账本中每个任务的结果文件，具体模板仍由 task dispatch 简报展开。
-  const outputs: { file: string; template?: string }[] = node.taskExecution === true
+  // 因此直接列出账本中每个任务的结果文件；taskSplit 节点则保留通用 taskId 路径模式。
+  const outputSpecs: { file: string; template?: string }[] = node.taskExecution === true
     ? tasks.map(task => ({ file: task.resultFile }))
-    : nodeOutputSpecs(context, node);
+    : nodeOutputSpecs(context, node, node.taskSplit === true ? { taskId: taskIdToken } : {});
+  const outputs = outputSpecs.map(item => ({
+    ...item,
+    file: item.file.replaceAll(taskIdToken, '{taskId}'),
+  }));
   const skills = (prereqs.skills ?? []).map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean);
   const mcpEntries = (prereqs.mcp ?? []).map((item: any) => typeof item === 'string'
     ? { server: item, required: false, tools: [], hostProvided: true }

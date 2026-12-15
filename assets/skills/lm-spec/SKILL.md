@@ -9,13 +9,13 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 ## 配置怎么读
 
-`.spec/.cache/config.yaml` 是当前项目合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按合并配置中过滤后的 `resources.skills` 与 `resources.mcps` 过滤节点声明。团队 `.spec/config.yaml` 声明项目推荐资源；个人 `.spec/user.yaml` 的 `resources.skills/mcps` 记录当前机器实际可用资源。**优先读当前项目的这两个缓存文件，不要自己合并 config/user，也不要从其他项目的公共技能快照推断配置。** 缓存缺失时运行 `lm-spec update user`；复核生成过程或修改配置时才回读 `.spec/config.yaml` 与 `.spec/user.yaml`。任务说明在 `task add` 时创建，`dispatch` 读取已有文件，不覆盖用户修改。
+项目配置分三层：`.spec/config.yaml` 保存团队默认流程和资源要求；`.spec/project.yaml` 保存项目输出路径、命名、文档模板目录和公共变量；`.spec/user.yaml` 保存本机 Agent、个人流程选择、技能/MCP 配置目标及本机实际可用资源。`.spec/.cache/config.yaml` 是当前项目合并后的生效配置；`.spec/.cache/flow/<flow>.yaml` 是对应流程的执行模板，已按本机可用的 `resources.skills` 与 `resources.mcps` 过滤节点声明。**优先读当前项目的这两个缓存文件，不要自己合并三层配置，也不要从其他项目的公共技能快照推断配置。** 缓存缺失或团队配置、项目配置、流程模板、本机资源有变更时运行 `lm-spec setup`；复核来源时再回读三层输入文件。任务说明在 `task add` 时创建，`dispatch` 读取已有文件，不覆盖用户修改。
 
 节点配置位于 `flowResources.<流程>.nodes.<节点>`。个人配置按节点和字段覆盖团队值，列表整体替换；节点的 `resourceInstructions` 与生效技能或 MCP 绑定，资源移除后不再执行其专属指令。节点通用 `instructions` 始终保留任务目标。
 
 节点产物文件地址统一写在流程 YAML 的 `outputs[].file`，需要文档骨架时再配 `outputs[].template`。文件地址直接由 `output` 配置字段组成，如 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`；CLI 生成缓存时展开项目配置，需求日期、标识及任务编号等运行期变量留到执行时解析。输出声明不要使用 `{designDir}`、`{featuresDir}` 等 CLI 运行期别名。不要在节点上另写 `evidence` 或 `targets` 文件路径；`docApplied` 是 CLI 记录功能说明实际写入位置的账本数据。
 
-团队修改流程模板后执行 `lm-spec update template`；修改团队节点资源配置后执行 `lm-spec update config`。两者用 `.spec/sync-baseline.json` 检测节点冲突，该文件与团队配置一起提交；冲突时先核对配置和模板，不能擅自覆盖。个人 `user.yaml` 变更用 `lm-spec update user` 更新缓存和本机资源。
+团队调整节点行为时，直接编辑 `.spec/flows/<flow>.yaml`；调整团队节点资源映射时，编辑 `.spec/config.yaml` 中对应的 `flowResources.<flow>.nodes.<node>`。团队文件由团队成员审阅并提交。修改团队默认流程、资源需求或推荐 Agent 时运行 `lm-spec change global`；选择内置流程会复制模板供团队定制，已有项目模板不覆盖。`agents.recommended` 只是 setup 的默认建议，成员在个人 `user.yaml` 中选择的 Agent 优先。改完后该命令会按当前机器配置刷新本机资源和缓存。个人切换流程或 Agent 用 `lm-spec change user`，它只更新本机 `.spec/user.yaml` 并同步本机资源与缓存，不影响团队默认。单独运行 `lm-spec setup` 用于首次配置或重新准备本机环境，不写团队配置。`lm-spec upgrade` 用于更新 CLI 随包提供的团队流程/文档模板资源；旧项目中的本机 Agent、MCP 目标和安装偏好会迁移到 `user.yaml`。
 
 **占位符怎么解析**：整个合并配置 YAML 就是变量空间——花括号里写配置路径即可取值，如 `output.root` → `docs`、`output.features.dir` → `pages`（外面套花括号引用），功能说明目录就是两者拼接。`pagePath`、`taskId` 等无点占位符按上下文（页面路径、当前任务）代入。dispatch 简报和 `.spec/.cache/flow` 中这些占位符通常已被 CLI 展开为实际路径；仍残留时按路径查缓存 config 取值，或运行 `lm-spec view config` 查看生效值。
 
@@ -23,10 +23,10 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 看合并配置的 `resources.mcpMode`：
 
-- `local`（默认）：MCP 服务由宿主自己配置，按宿主原有工具名直接调用；缺失时运行 `lm-spec setup` 或 `lm-spec update user` 按 `resources.mcpTargets` 补齐配置。
+- `local`（默认）：MCP 服务由宿主自己配置，按宿主原有工具名直接调用；缺失时运行 `lm-spec setup`，CLI 按 `.spec/user.yaml` 的 `resources.mcpTargets` 尝试迁移或补齐配置。
 - `gateway`：宿主只配一条 `lm-spec` 聚合网关服务，所有 MCP 工具经网关取得，工具名为 `服务名__工具名`。其他技能提到的裸工具名按此规则加前缀：如技能说 lm-swagger 的 `get_swagger_mcp`，实际调 `lm-swagger__get_swagger_mcp`。凭据缺失的服务会保留 `<服务>__status` 工具并说明修复命令（`lm-spec login <服务>`，用户级凭据全项目共用）；不要把凭据写进项目文件或宿主配置。
 
-多人协作：clone 项目后先执行 `lm-spec setup`。CLI 按团队 `config.yaml` 的 `resources.skills/mcps` 推荐清单补装技能、配置 MCP，并自动注入公共 `lm-spec` 技能；同时安装用户级 Copilot `agentStop` hook。该 hook 在账本存在非 `reviewed` 任务时阻止主会话结束，覆盖待执行、运行中、已提交待审查、返工、阻塞和失败状态，并要求继续处理。安装位置为 `%USERPROFILE%\.copilot\hooks`（或 `COPILOT_HOME/hooks`）；`lm-spec hooks install --preview` 可预览单独安装动作。技能安装后按项目与公共 `.agents/skills/<name>/SKILL.md` 检查；MCP 只按 `resources.mcpTargets` 指定的 Agent 配置目标中是否存在同名服务判断，不连接服务或验证工具调用。已有 MCP 配置不覆盖；需要凭据或不能自动配置的资源会提示。Copilot 用户级目标会向本机所有 VS Code profiles 补齐缺失服务；gateway 模式写入聚合网关。setup 将本机实际可用的技能、MCP 写入 `.spec/user.yaml` 的 `resources.skills/mcps`，然后重建缓存。只有这些本机可用资源进入合并缓存与执行模板；团队配置和源流程声明不因某台机器缺少资源而改写。更换安装位置或 MCP 目标时，运行 `lm-spec config user` 保存偏好后再 setup。
+多人协作：clone 项目后先执行 `lm-spec setup`。CLI 让成员选择本机 Agent、技能安装位置、MCP 接入模式和配置目标；若 `user.yaml` 尚未选择 Agent，会用团队 `config.yaml` 的 `agents.recommended` 作为默认项。随后按团队配置及本机启用流程的节点声明补装技能、配置 MCP，并自动同步公共 `lm-spec` 技能。它也会安装用户级 Copilot `agentStop` hook。该 hook 在账本存在非 `reviewed` 任务时阻止主会话结束，覆盖待执行、运行中、已提交待审查、返工、阻塞和失败状态，并要求继续处理。安装位置为 `%USERPROFILE%\.copilot\hooks`（或 `COPILOT_HOME/hooks`）；`lm-spec hooks install --preview` 可预览单独安装动作。技能安装后按项目与公共 `.agents/skills/<name>/SKILL.md` 检查；MCP 只按 `.spec/user.yaml` 的 `resources.mcpTargets` 中所选 Agent 配置是否存在同名服务判断，不连接服务或验证工具调用。已有 MCP 配置不覆盖；需要凭据或不能自动配置的资源会提示。Copilot 用户级目标会向本机所有 VS Code profiles 补齐缺失服务；gateway 模式写入聚合网关。setup 将本机实际可用的技能、MCP 写入 `.spec/user.yaml` 的 `resources.skills/mcps`，然后重建缓存。只有这些本机可用资源进入合并缓存与执行模板；团队配置和源流程声明不因某台机器缺少资源而改写。更换 Agent、安装位置或 MCP 目标时重新运行 `lm-spec setup`；切换本机流程或 Agent 用 `lm-spec change user`，切换团队默认用 `lm-spec change global`。
 
 ## 使用步骤
 
@@ -41,7 +41,7 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 派发 `subagent` 任务时，CLI 按当前节点声明附加技能和 MCP 信息：DSH 原生子代理收到完整交接提示；Copilot 收到技能/资料附件和 MCP 说明文件；Codex 收到通过 stdin 传入的技能正文、资料与 MCP 声明。MCP 工具实际可用性仍由宿主配置决定；当前会话缺少必需工具时按 blocked 回报，不假装已调用。
 
 0. **确认 CLI 并检查 npm 更新**：先运行 `npm ls --global lm-spec --depth=0`，确认 CLI 已安装并识别安装方式；再运行 `npm view lm-spec version --registry=https://registry.npmjs.org` 获取 npm 公共仓库的最新版本。若 `npm ls` 显示 `->` 和本地路径，表示 CLI 链接到源码：保留源码运行方式，不要建议切换或覆盖为 npm 包。若是 npm 全局安装，比较已安装版本与最新版本；发现更新时告知当前版本、最新版本和命令 `npm install --global lm-spec@latest --registry=https://registry.npmjs.org`，不要自行安装。用户选择更新时，等用户完成后再继续；用户选择暂不更新时，可继续并说明仍使用旧版本。若查询 npm 失败，说明无法确认最新版本，不猜版本、不阻塞流程。CLI 未安装时，提示安装（需 Node ≥ 24.9）：`npm install --global lm-spec`；安装后在项目根执行 `lm-spec setup`——按配置同步技能与 MCP、自动更新公共 `lm-spec` 技能，并重建缓存后继续下面的步骤。
-1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec update user` 重建，不要手工编辑 `.spec/.cache`。
+1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec setup` 重建，不要手工编辑 `.spec/.cache`。
 2. 根据当前缓存的 `flows.enabled` 与 `flows.default` 选择流程；`full` 和 `lightweight` 是需求级别，不是流程名。用 `lm-spec task start <slug> --title "..."` 创建 design；指定流程时只选已启用的名称，有明确需要时用 `--level full|lightweight` 指定级别。已有 design 用 `lm-spec task status` 和 `lm-spec task next` 查看状态；有多个 design 时使用 `--design <标识>`。
 3. 按当前节点要求完成调研、方案、验证、审查等流程阶段；遵守上方聊天窗输入卡规则。只有显式声明 `taskSplit: true` 的 agent 节点可调用 `lm-spec task add <node> --title "..."`；若该节点配置 `taskTarget`，新 task 归属指定的 `taskExecution: true` 编码节点。不能因为节点 `type: agent` 或 `check` 就创建 task。普通 agent/check 节点按 `execution.mode` 执行：`inline` 由当前会话处理，`subagent` 交给子代理；子代理结束后由主 Agent 检查输出，写入声明的 `outputs` 后运行 `lm-spec node complete <node>`。没有 outputs 的节点也可登记完成。读取生效技能、MCP 与上游产物；缺少必需资源时如实报告，不编造资料。检查节点命令须匹配项目技术栈。确认节点只有进入 waiting 后才能通过 `lm-spec task confirm` 推进；轻量路径按流程配置合并确认。拒绝后 CLI 只提示回退意图，不自动重置节点；暂停并向主 Agent 或用户说明。
 4. 在拆分方案经确认后，由流程指定的 taskSplit 节点按方案登记实现 task，记录目标、文件范围、验收和依赖；`taskTarget` 指向实际执行 task 的节点。若节点声明 `executionModeRequired: true`，必须先取得人工选择，并用 `lm-spec task add --mode inline|subagent` 显式传入；CLI 校验后写入 `tasks.json` 的 `execution.mode`，派发时按该值执行。多窗口统一按 `subagent`。前置 task 须审查通过。并行任务须允许并行并通过 `--write-scope` 声明不重叠的项目内文件或目录；共享接口、数据库等非文件冲突另行判断。`writeScope` 是声明而非权限隔离，不能仅凭它认定真实运行安全。
@@ -71,6 +71,6 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 ## 边界
 
-- 不改 `.spec` 配置和流程 YAML，除非需求明确要求；init 会重写团队默认 `config.yaml`，新格式 `user.yaml`、已有流程副本与模板不覆盖。
+- 不改 `.spec` 配置和流程 YAML，除非需求明确要求；`setup` 不写团队文件。团队变更应直接更新 `.spec/config.yaml` 或 `.spec/flows/` 并提交；`user.yaml` 和缓存属于本机状态。
 - 需要用户确认的节点先确认再继续。
 - 无法确认的事实标注为未验证，不替换为猜测。

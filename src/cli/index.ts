@@ -13,7 +13,6 @@ import { runtimeEndpoint } from '../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/outputs.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../project/init/index.js';
-import { syncBidirectional } from '../project/sync/bidirectional.js';
 import { applyFeature, previewFeature, type FeaturePreview } from '../documents/features/index.js';
 import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../resources/skills/index.js';
 import { probeResources } from '../resources/probe.js';
@@ -36,31 +35,30 @@ import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition,
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
 import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskReset, commandTaskConfigure, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
 import { commandNodeComplete, commandNodePrompt } from './commands/node.js';
-import { commandUserConfig, commandUpdate, commandUpgrade } from './commands/user.js';
+import { commandUpgrade } from './commands/user.js';
 import { commandFlowActiveTasks, commandFlowWait } from './commands/flow.js';
+import { commandChangeGlobal, commandChangeUser } from './commands/change.js';
 import { syncCopilotStopHook } from '../adapters/copilot/hooks/stop.js';
 const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
+  change: async (root, parsed) => {
+    const scope = parsed.positional.shift();
+    if (scope === 'user') return commandChangeUser(root, parsed);
+    if (scope === 'global') return commandChangeGlobal(root, parsed);
+    throw new Error('change 需要 user|global');
+  },
   upgrade: commandUpgrade,
   init: commandInit,
   config: async (root, parsed) => {
-    const sub = parsed.positional.shift();
-    if (sub === 'user') return commandUserConfig(root);
-    if (!sub) return commandConfig(root, parsed);
-    throw new Error('config 需要 user');
-  },
-  update: async (root, parsed) => {
-    const sub = parsed.positional.shift();
-    if (sub && sub !== 'user' && sub !== 'template' && sub !== 'config') throw new Error('update 需要 user|template|config');
-    await commandUpdate(root, parsed, sub === 'user' ? 'user' : sub === 'template' ? 'template' : sub === 'config' ? 'config' : 'all');
+    if (parsed.positional.length) throw new Error('config 仅用于查看生效配置；本机初始化请运行 lm-spec setup');
+    return commandConfig(root, parsed);
   },
   view: async (root, parsed) => {
     const sub = parsed.positional.shift();
     if (sub === 'config') return commandConfig(root, parsed, true);
-    if (sub === 'update') return commandUpdate(root, { ...parsed, flags: { ...parsed.flags, preview: true } });
     if (sub === 'catalog') return commandCatalog(root, parsed);
     if (sub === 'agents') return commandAgents(root, parsed);
     if (sub === 'credentials') return commandCredentials(root, { ...parsed, positional: ['list'] });
-    throw new Error('view 需要 config|update|catalog|agents|credentials');
+    throw new Error('view 需要 config|catalog|agents|credentials');
   },
   serve: async (root, parsed) => {
     if (parsed.positional.shift() !== 'mcp') throw new Error('serve 需要 mcp');
@@ -77,16 +75,22 @@ const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<voi
     throw new Error('mcp 需要 config|serve');
   },
   clean: commandClean,
-  setup: (root, parsed) => commandUpdate(root, parsed),
+  setup: commandSetup,
   credentials: commandCredentials,
   feature: commandFeature,
   template: commandTemplate,
 };
 
 const COMMAND_USAGE: Record<string, string[]> = {
-  upgrade: ['lm-spec upgrade [--preview]', '替换已存在且属于启用流程的内置文件，不新增或删除流程与模板，并重建 .spec/.cache。'],
-  update: ['lm-spec update [user|template|config]', 'template：流程同步到团队配置；config：团队配置同步到流程；user：同步本机资源。'],
-  view: ['lm-spec view config|update|catalog|agents|credentials', '查看配置或预览完整更新。'],
+  change: [
+    'lm-spec change user [--flows a,b] [--default-flow a] [--agents copilot,dsh] [--preview]',
+    'lm-spec change global [--flows a,b] [--default-flow a] [--agent <id>] [--preview]',
+    '',
+    'user 修改本机 user.yaml 的流程和 Agent，并按本机状态重建资源与缓存。',
+    'global 修改项目共享 config.yaml 的团队流程与推荐 Agent；实际 Agent 选择仍由每台机器的 user.yaml 覆盖。',
+  ],
+  upgrade: ['lm-spec upgrade [--preview]', '更新团队启用流程对应的内置流程与文档模板、补齐配置默认项；迁移旧本机 Agent/MCP 设置到 user.yaml，并重建 .spec/.cache。'],
+  view: ['lm-spec view config|catalog|agents|credentials', '查看配置、资源来源或 Agent 配置位置。'],
   serve: ['lm-spec serve mcp [--servers a,b]'],
   login: ['lm-spec login <服务名>'],
   init: [
@@ -97,11 +101,11 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '             [--agents-md inject|skip] [--templates copy|skip] [--preview]',
     '             [--gitnexus-index yes|no] [--gitnexus-download yes|no] [--gitnexus-storage <项目内相对路径>] [--interactive]',
     '',
-    '默认直接写入；加 --preview 只展示拟写入内容而不落盘。config.yaml 作为默认配置会被重写（保留 variables）；新格式 user.yaml 保留个人定制，旧格式升级为分层；AGENTS.md、流程副本与模板已存在时不覆盖。',
+    '默认直接写入；加 --preview 只展示拟写入内容而不落盘。config.yaml 保存团队流程与资源要求；project.yaml 保存项目输出路径和公共变量；user.yaml 保存本机 Agent、资源状态和个人流程选择。已存在的项目流程与模板不覆盖。',
     'AGENTS.md 默认注入 lm-spec 管理段：已有文件注入指引，不存在时创建；已有的管理段保持幂等。--agents-md skip 可完全不改 AGENTS.md。',
     'Copilot 用户级 MCP 配置同步到本机所有 VS Code profiles；DSH 等需要 profile 的宿主仍按宿主配置选择。',
     '技能与 MCP 逐项探测本机可用性：resources 是查过的位置，actions 是缺失资源的补齐提示。缺失项保留在团队配置和流程模板中，不写入 user.yaml 可用清单；执行缓存按 user.yaml 过滤。',
-    'lm-spec setup / update user 按团队 resources.skills/mcps 补装技能和配置 MCP，并把本机实际可用项同步到 user.yaml。MCP 只检查 Agent 配置中的服务名，不连接服务验证工具。',
+    'lm-spec setup 以 config.yaml 和当前启用流程的节点资源为需求来源，按已选 Agent 补齐本机技能与 MCP，再把本机实际可用项同步到 user.yaml。MCP 按 Agent 配置中的服务名检查，不连接服务验证工具。',
     '--skill-install 指定缺失技能补装到哪里：project 装到项目 .agents/skills（默认），shared 装到公共 ~/.agents/skills，skip 不补装。',
     '选择 GitNexus 后，初始化完成时单独询问是否解析；非交互使用 --gitnexus-index yes|no，默认不解析。',
     '默认只用本地已有版本；允许 npm 下载需另选 --gitnexus-download yes。解析使用 gitnexus@1.6.12 analyze --index-only。',
@@ -110,13 +114,13 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '改过位置后项目根若残留旧 .gitnexus，init 只提示手动删除，不自动迁移；注册表在用户主目录，换机器需重新 init。',
     'GitNexus 项目解析期间可能自行联网获取数据库扩展，与 npm 下载选项分开。',
   ],
-  config: ['lm-spec config [--json]', '', '输出 .spec/config.yaml 被 .spec/user.yaml 覆盖后的生效配置（流程、功能说明模式、文档目录、可用资源、默认宿主）。', '只解析配置，不探测技能、MCP 与适配器；需要这些用 doctor。默认输出可读文本，--json 输出结构化结果。'],
+  config: ['lm-spec config [--json]', '', '输出 .spec/config.yaml、.spec/project.yaml 与 .spec/user.yaml 合并后的生效配置（团队流程要求、项目输出变量、本机 Agent 与资源状态）。', '只解析配置，不探测技能、MCP 与适配器；需要这些用 doctor。默认输出可读文本，--json 输出结构化结果。'],
   setup: [
-    'lm-spec setup [--preview]',
+    'lm-spec setup [--agents copilot,dsh] [--preview]',
     '',
-    '同步 config 中的资源。缺失技能按 resources.skillInstall 安装，自动注入并更新公共 lm-spec 技能；安装或更新用户级 Copilot agentStop hook；',
-    'local 模式为可自动配置的缺失 MCP 写入 resources.mcpTargets，已有服务不覆盖；gateway 模式写入一条聚合 MCP。',
-    '需凭据或不支持自动配置的 MCP 会提示处理方式；完成后重建缓存并返回资源状态。--preview 只展示拟执行动作。',
+    '首次在本机运行或切换 Agent。交互选择一个或多个 Agent、技能安装位置、MCP 接入方式和配置位置；--agents 用于非交互指定。',
+    '按 config.yaml 和当前启用流程的节点资源要求补齐本机资源；已有 MCP 可迁移到选中的 Agent 配置，目标同名服务保留不覆盖。',
+    '自动安装公共 lm-spec 技能、同步 Copilot agentStop hook、记录 user.yaml 的本机可用资源并重建 .spec/.cache。--preview 仅展示计划。',
   ],
   credentials: [
     'lm-spec login <服务名>',
@@ -153,14 +157,14 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '',
     '清单记录名字 → 来源 → 路径，skill install 按它决定去哪获取。',
     '默认读包内 assets/catalog.yaml，项目 .spec/catalog.yaml 覆盖，LM_SPEC_CATALOG 可指定其他文件。',
-    'MCP 记录来源性质与配置写法；lm-spec update user 可据此写入宿主配置，不保存凭据。',
+    'MCP 记录来源性质与配置写法；lm-spec setup 会依据清单补齐本机 Agent 配置，不保存凭据。',
   ],
   mcp: [
-    'lm-spec update user <name> --agent <id> [--scope project|shared] [--profile <name>] [--preview]',
+    'lm-spec mcp config <name> --agent <id> [--scope project|shared] [--profile <name>] [--preview]',
     'lm-spec mcp serve [--servers a,b]',
     'lm-spec mcp serve swagger          （兼容旧入口：单独启动内置 Swagger 服务）',
     '',
-    '把缺失的 MCP 写入指定宿主配置。--agent 决定写哪个客户端，--scope 决定项目级还是用户级。',
+    '手动把单个 MCP 写入指定宿主配置。--agent 决定写哪个客户端，--scope 决定项目级还是用户级。',
     '默认 --agent copilot --scope project。可用 --agent 与各宿主配置位置由宿主清单决定，见 lm-spec agents。',
     '清单里没有项目级位置的宿主（如 codex、dsh）需改用 --scope shared；dsh 用 --profile 指定 profile。',
     'Copilot 用户级目标默认写入本机所有 VS Code profiles；手动传 --profile 时才只写指定的 profile。',
@@ -218,11 +222,11 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '安装用户级 Copilot agentStop hook；setup 也会自动同步。账本中仍有未审查或未解决的任务时，Copilot 会要求主 Agent 继续处理。',
   ],
   flow: [
-    'lm-spec flow wait [--design <标识>] [--interval-ms 1000] [--timeout-ms 30000]',
+    'lm-spec flow wait [--design <标识>] [--interval-ms 1000] [--timeout-ms <毫秒>]',
     'lm-spec flow active-tasks            列出所有需求账本中尚未 reviewed 的任务（JSON）',
     '',
     '等待账本出现有意义的状态变化，再返回节点、任务状态及 nextActions。普通进度心跳不会重复唤醒。',
-    '默认等待 30 秒；超时返回当前快照。没有运行中任务时，存在可处理动作会立即返回；仍有并行任务运行时，即使流程整体 blocked 也继续等待状态变化。',
+    '默认持续等待有效账本变化；可用 --timeout-ms 设置单次等待上限（0 表示立即返回），Ctrl+C 可中断。没有运行中任务时，存在可处理动作会立即返回；仍有并行任务运行时，即使流程整体 blocked 也继续等待状态变化。',
     'DSH 可由宿主插件在子代理结束时通知主会话；没有通知 API 的宿主使用此命令轮询。',
   ],
 };
@@ -279,7 +283,7 @@ export async function main(argv: string[]): Promise<void> {
     const sub = parsed.positional.shift();
     if (sub === 'wait') await commandFlowWait(root, parsed);
     else if (sub === 'active-tasks') await commandFlowActiveTasks(root);
-    else throw new Error('flow 需要 wait|active-tasks');
+    else throw new Error('flow 需要 switch|wait|active-tasks');
     return;
   }
   if (name === 'hooks') {

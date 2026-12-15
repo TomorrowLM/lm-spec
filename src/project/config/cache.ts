@@ -13,7 +13,7 @@ export const FLOW_CACHE_DIR = `${CACHE_DIR}/flow`;
 
 /**
  * 重建 `.spec/.cache/config.yaml` 与每个启用流程的 `.spec/.cache/flow/<name>.yaml`。
- * cacheFlow 只写入本次刷新的流程，用于 config user 等命令补建缓存；不用于把所有流程全部重生成。
+ * cacheFlow 只写入本次刷新的流程；不用于把所有流程全部重生成。
  */
 export async function refreshCache(root: string, options: { cacheFlow?: string } = {}): Promise<{ configPath: string; flowPaths: string[] }> {
   const project = await loadProject(root);

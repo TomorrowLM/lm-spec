@@ -3,6 +3,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
 import { packageRoot, projectPath, readLayered, readYaml, validName, loadFlow, type FeatureMode, type PlainObject } from '../config/index.js';
+import { LEGACY_PROJECT_SETTINGS_PATH, PROJECT_SETTINGS_PATH, mergeProjectSettings } from '../config/project-settings.js';
 import { refreshCache } from '../config/cache.js';
 import { isBuiltinTemplate, validTemplateId, resolveTemplate } from '../../documents/templates/index.js';
 import { copySkillFiles, listSharedSkills, sharedSkillsRoot } from '../../resources/skills/index.js';
@@ -28,6 +29,8 @@ export type SkillInstallChoice = 'project' | 'shared' | 'skip';
 export interface InitSelection {
   flows: string[];
   defaultFlow: string;
+  /** 本机选择的 Agent，写入 user.yaml 而不是团队配置。 */
+  agents?: string[];
   skills: string[];
   mcps: string[];
   featuresMode: FeatureMode;
@@ -43,14 +46,15 @@ export interface InitSelection {
   selectedResources?: { skills: string[]; mcps: string[] };
   /** MCP 接入模式：local（默认）逐个写宿主配置；gateway 宿主只配一条 lm-spec 聚合网关。 */
   mcpMode?: 'gateway' | 'local';
-  /** MCP 写入目标团队默认：随 config.yaml 进 Git，换机器 clone 后 mcp config / setup 仍知道写哪个宿主。 */
-  mcpTargets?: { agent: string; scope: string; profile?: string }[];
+  /** MCP 写入目标与接入方式属于本机偏好，写入 user.yaml，不进入团队配置。 */
+  mcpTargets?: { agent: string; scope: 'project' | 'shared'; profile?: string }[];
 }
 
 /** CLI 可以直接将命令行取值传入，字段合法性由 previewInit 统一校验。 */
 export interface InitSelectionInput {
   flows: string[];
   defaultFlow: string;
+  agents?: string[];
   skills?: string[];
   mcps?: string[];
   featuresMode?: string;
@@ -61,14 +65,14 @@ export interface InitSelectionInput {
   skillInstall?: string;
   selectedResources?: { skills: string[]; mcps: string[] };
   mcpMode?: string;
-  mcpTargets?: { agent: string; scope: string; profile?: string }[];
+  mcpTargets?: { agent: string; scope: 'project' | 'shared'; profile?: string }[];
 }
 
 export interface InitFile {
   /** 相对项目根目录的路径，使用正斜杠。 */
   path: string;
   content: string;
-  /** overwrite：init 直接重写已存在的受管文件（config.yaml / 旧格式 user.yaml）。 */
+  /** overwrite：init 直接重写已存在的受管文件（config.yaml、project.yaml / 旧格式 user.yaml）。 */
   action: 'create' | 'skip-existing' | 'merge' | 'overwrite';
   /** merge/overwrite 校验预览时读到的原文，防止应用前被他人改动。 */
   baseline?: string | null;
@@ -107,14 +111,14 @@ export interface InitPreviewInput {
 
 export interface InitApplyResult {
   created: string[];
-  /** init 直接重写的受管文件（config.yaml、旧格式 user.yaml）。 */
+  /** init 直接重写的受管文件（config.yaml、project.yaml、旧格式 user.yaml）。 */
   overwritten: string[];
   directories: string[];
   skipped: string[];
 }
 
 import { DEFAULTS } from './defaults.js';
-import { configDocument, userDocument } from './config-document.js';
+import { configDocument, projectDocument, userDocument } from './config-document.js';
 
 import { isRecord, assertSelection } from './selection.js';
 
@@ -155,13 +159,16 @@ interface ExistingState {
   designsDir: string;
   templatesDir: string;
   variables: PlainObject;
-  /** 仅公共层 config.yaml 原有变量；覆盖重写时原样保留，不混入个人层。 */
-  configVariables: PlainObject;
+  /** 项目 project.yaml 中的团队变量；旧 config.variables 用于迁移。 */
+  projectVariables: PlainObject;
+  /** project.yaml 的完整团队配置；旧 config 中的 output/templates 会迁移到这里。 */
+  projectSettings: PlainObject;
   conflicts: string[];
   /** 已有 user.yaml 的判定结果与保留内容。 */
   userLayer: { action: 'create' | 'skip-existing' | 'overwrite'; kept: PlainObject; note: string | null };
   /** config.yaml 存在但无法解析，本次保留原文件不覆盖。 */
   configUnreadable?: boolean;
+  projectSettingsUnreadable?: boolean;
 }
 
 /**
@@ -211,11 +218,14 @@ async function readExistingState(root: string, selection: InitSelection): Promis
     designsDir: DEFAULTS.designsDir,
     templatesDir: DEFAULTS.templatesDir,
     variables: {},
-    configVariables: {},
+    projectVariables: {},
+    projectSettings: {},
     conflicts: [],
     userLayer: { action: 'create', kept: {}, note: null },
   };
   const configFile = await projectPath(root, '.spec/config.yaml');
+  const projectSettingsFile = await projectPath(root, PROJECT_SETTINGS_PATH);
+  const legacyProjectSettingsFile = await projectPath(root, LEGACY_PROJECT_SETTINGS_PATH);
   // 生效目录 = 本次选择（config 将被覆盖）被保留的个人层覆盖后的结果。
   const userLayer = await readUserLayer(root);
   state.userLayer = userLayer;
@@ -232,20 +242,37 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   if (typeof keptOutput.root === 'string' && keptOutput.root) state.docsRoot = keptOutput.root;
   const keptVariables = isRecord(userLayer.kept.variables) ? userLayer.kept.variables : {};
 
-  // 已存在的 config.yaml：解析成功则保留其 variables（覆盖重写时不丢项目变量），解析失败则保留原文件不覆盖。
-  let configVariables: PlainObject = {};
+  // project.yaml 是项目级输出与路径配置。旧 config.yaml 中的对应字段只用于首次迁移。
+  let legacyConfig: PlainObject = {};
   if (await exists(configFile)) {
     try {
       const existingConfig = await readYaml(configFile);
-      configVariables = isRecord(existingConfig.variables) ? existingConfig.variables : {};
+      legacyConfig = {
+        ...(isRecord(existingConfig.variables) ? { variables: existingConfig.variables } : {}),
+        ...(isRecord(existingConfig.output) ? { output: existingConfig.output } : {}),
+        ...(isRecord(existingConfig.templates) ? { templates: existingConfig.templates } : {}),
+      };
     } catch (error) {
       state.conflicts.push(`.spec/config.yaml 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}`);
       state.configUnreadable = true;
     }
   }
-  // 个人层的 variables 覆盖公共层同名键参与生效解析；写回 config 只用公共层原有变量，避免把个人定制并入团队层。
-  state.variables = { ...configVariables, ...keptVariables };
-  state.configVariables = configVariables;
+  let projectSettingsContent: PlainObject = {};
+  const settingsFile = await exists(projectSettingsFile) ? projectSettingsFile : legacyProjectSettingsFile;
+  if (await exists(settingsFile)) {
+    try {
+      projectSettingsContent = await readYaml(settingsFile);
+    } catch (error) {
+      const relative = settingsFile === projectSettingsFile ? PROJECT_SETTINGS_PATH : LEGACY_PROJECT_SETTINGS_PATH;
+      state.conflicts.push(`${relative} 已存在但无法解析，本次初始化保留原文件，请人工确认：${(error as Error).message}`);
+      state.projectSettingsUnreadable = true;
+    }
+  }
+  const projectSettings = mergeProjectSettings(legacyConfig, projectSettingsContent);
+  state.projectSettings = projectSettings;
+  state.projectVariables = isRecord(projectSettings.variables) ? projectSettings.variables : {};
+  // 旧 user.variables 仍作为迁移兼容；新初始化不再把本机配置写入 user.variables。
+  state.variables = { ...state.projectVariables, ...keptVariables };
   if (typeof keptFeatures.mode === 'string' && keptFeatures.mode !== selection.featuresMode) {
     state.conflicts.push(`个人层 user.yaml 的 features.mode 保持 ${JSON.stringify(keptFeatures.mode)}，本次选择 ${JSON.stringify(selection.featuresMode)} 只写入 config.yaml 团队默认，生效值仍以个人层为准`);
   }
@@ -341,12 +368,12 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     }
     const target = chosen.skillInstall === 'shared' ? `公共 ${sharedSkillsRoot()}` : '项目 .agents/skills';
     const origin = catalog ? skillGuidance(catalog, name) : '来源未知';
-    actions.push(`技能 ${name} 缺失：项目 .agents/skills 与公共 ${sharedSkillsRoot()} 都没有，不会写入个人可用资源清单。${origin}；安装到${target}后执行 lm-spec update user`);
+    actions.push(`技能 ${name} 缺失：项目 .agents/skills 与公共 ${sharedSkillsRoot()} 都没有，不会写入个人可用资源清单。${origin}；安装到${target}后执行 lm-spec setup`);
   }
   for (const name of missingMcps) {
     const guidance = catalog
-      ? `${mcpGuidance(catalog, name)}；配置完成后执行 lm-spec update user`
-      : `MCP ${name} 请在宿主配置（如 ~/.codex/config.toml 的 [mcp_servers.${name}]，或 VS Code mcp.json 的 servers.${name}）中配置后执行 lm-spec update user`;
+      ? `${mcpGuidance(catalog, name)}；配置完成后执行 lm-spec setup`
+      : `MCP ${name} 请在宿主配置（如 ~/.codex/config.toml 的 [mcp_servers.${name}]，或 VS Code mcp.json 的 servers.${name}）中配置后执行 lm-spec setup`;
     actions.push(`MCP ${name} 缺失：宿主配置中没有该服务，不会写入个人可用资源清单。${guidance}`);
   }
 
@@ -366,16 +393,10 @@ export async function previewInit(root: string, selection: InitSelection | InitS
   const resourcesForConfig: PlainObject = {
     skills: [...declaredSkills],
     mcps: [...declaredMcps],
-    mcpMode: chosen.mcpMode ?? 'local',
-    // 团队默认安装位置随 config.yaml 进 Git：换机器 clone 后 skill install / setup 仍知道往哪装。
-    // skip 表示本次不补装，不是持久位置，落盘时归为默认 project；个人差异由 user.yaml 覆盖。
-    skillInstall: chosen.skillInstall === 'shared' ? 'shared' : 'project',
-    // MCP 写入目标作为团队默认进 Git；Copilot 用户级配置会在 setup 时覆盖本机全部 VS Code profiles。
-    ...(chosen.mcpTargets?.length ? { mcpTargets: chosen.mcpTargets } : {}),
   };
 
-  // config.yaml 是 init 生成的团队默认配置：重写为本次选择的推荐资源与 flowResources（保留 variables）；无法解析才保留不动。
-  const configContent = stringify(configDocument(chosen, existing.configVariables, resourcesForConfig, flowResources), { lineWidth: 0, indent: 2 });
+  // config.yaml 只保存团队流程与资源需求；project.yaml 保存项目共享输出位置，user.yaml 保存本机选择。
+  const configContent = stringify(configDocument(chosen, {}, resourcesForConfig, flowResources), { lineWidth: 0, indent: 2 });
   const configAbsolute = await projectPath(root, '.spec/config.yaml');
   if (existing.configUnreadable) {
     files.push({ path: '.spec/config.yaml', content: configContent, action: 'skip-existing' });
@@ -386,12 +407,30 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     files.push({ path: '.spec/config.yaml', content: configContent, action: 'create' });
   }
 
-  // user.yaml 保留个人配置，并把本机已探测可用的资源写入个人资源清单。
+  const bundledProjectSettings = await readYaml(path.join(packageRoot, 'assets', 'project.yaml'));
+  const projectContent = stringify(projectDocument(chosen, existing.projectSettings, bundledProjectSettings), { lineWidth: 0, indent: 2 });
+  const projectAbsolute = await projectPath(root, PROJECT_SETTINGS_PATH);
+  if (existing.projectSettingsUnreadable) {
+    files.push({ path: PROJECT_SETTINGS_PATH, content: projectContent, action: 'skip-existing' });
+    skipped.push(PROJECT_SETTINGS_PATH);
+  } else if (await exists(projectAbsolute)) {
+    files.push({ path: PROJECT_SETTINGS_PATH, content: projectContent, action: 'overwrite', baseline: await readFile(projectAbsolute, 'utf8') });
+  } else {
+    files.push({ path: PROJECT_SETTINGS_PATH, content: projectContent, action: 'create' });
+  }
+
+  // user.yaml 保存本机 Agent、MCP 目标、技能安装位置和实际可用资源。
   const userLayer = existing.userLayer;
-  let userContent = userDocument(available);
+  const userPreferences = {
+    agents: chosen.agents,
+    skillInstall: chosen.skillInstall === 'skip' ? 'shared' as const : chosen.skillInstall,
+    mcpMode: chosen.mcpMode ?? 'local',
+    ...(chosen.mcpTargets?.length ? { mcpTargets: chosen.mcpTargets } : {}),
+  };
+  let userContent = userDocument(available, undefined, userPreferences);
   if (userLayer.action === 'skip-existing') {
     try {
-      const resourcePreview = await previewUserResources(root, available);
+      const resourcePreview = await previewUserResources(root, available, userPreferences);
       userContent = resourcePreview.content;
       const baseline = resourcePreview.baseline;
       if (baseline !== userContent) files.push({ path: '.spec/user.yaml', content: userContent, action: 'overwrite', baseline: baseline ?? undefined });
@@ -402,7 +441,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
       warnings.push(`无法同步个人资源清单，保留现有 user.yaml：${(error as Error).message}`);
     }
   } else if (userLayer.action === 'overwrite') {
-    files.push({ path: '.spec/user.yaml', content: userDocument(available, userLayer.kept), action: 'overwrite', baseline: await readFile(await projectPath(root, '.spec/user.yaml'), 'utf8') });
+    files.push({ path: '.spec/user.yaml', content: userDocument(available, userLayer.kept, userPreferences), action: 'overwrite', baseline: await readFile(await projectPath(root, '.spec/user.yaml'), 'utf8') });
   } else {
     files.push({ path: '.spec/user.yaml', content: userContent, action: 'create' });
   }
