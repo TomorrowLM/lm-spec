@@ -5,14 +5,19 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { waitForFlowChange } from '../dist/orchestration/waiter.js';
+import { writeLedger as persistLedger } from '../dist/storage/ledger/index.js';
 
 const bin = path.resolve('bin/lm-spec.js');
 
 async function writeLedger(file, ledger) {
-  const temporary = `${file}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
-  await rm(file, { force: true });
-  await import('node:fs/promises').then(fs => fs.rename(temporary, file));
+  // 使用真实账本的原子替换；Windows 上短暂的文件占用可重试。
+  for (let attempt = 0; ; attempt++) {
+    try { await persistLedger(file, ledger); return; }
+    catch (error) {
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
 }
 
 test('flow wait ignores progress heartbeats and returns when a task reaches a terminal state', async t => {

@@ -70,9 +70,9 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
   try {
     const project = path.join(root, 'project');
     await mkdir(project, { recursive: true });
-    // 只提供 brainstorming 与 yunxiao，front-end 声明的其余资源都应判为缺失。
+    // 显式提供可用技能和 MCP，避免依赖测试机器的宿主配置。
     await writeSkill(shared, 'brainstorming');
-    await writeFile(mcpConfig, JSON.stringify({ servers: { yunxiao: {} } }));
+    await writeFile(mcpConfig, JSON.stringify({ servers: { yunxiao: {}, 'lm-swagger': {} } }));
     const preview = await previewInit(project, {
       flows: ['front-end'], defaultFlow: 'front-end', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
     });
@@ -110,7 +110,7 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
     assert.ok(teamConfig.resources.skills.includes('api-contract'), '团队配置保存流程推荐技能');
     assert.ok(teamConfig.resources.mcps.includes('figma'), '团队配置保存流程推荐 MCP');
-    assert.equal(teamConfig.resources.mcpMode, 'local', '默认接入模式为 local');
+    assert.equal(teamConfig.resources.mcpMode, undefined, '本机 MCP 接入方式不写入团队配置');
     assert.deepEqual(teamConfig.flowResources['front-end'].nodes['p1-discovery'].mcp.map(item => item.server), ['yunxiao', 'figma']);
   } finally {
     restore(previous);

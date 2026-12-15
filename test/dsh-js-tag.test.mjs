@@ -19,7 +19,7 @@ test('DSH !!js 标签不会执行或输出警告，setup 检测和 MCP 配置仍
     await writeFile(path.join(project, '.spec', 'config.yaml'), 'version: 2\nflows: {enabled: [standard], default: standard}\nfeatures: {mode: module}\noutput: {root: docs, features: {dir: features}, design: {dir: design}}\nresources: {skills: [], mcps: [gitnexus], mcpMode: local}\nflowResources: {}\n');
     const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills'), LM_SPEC_MCP_CONFIG: path.join(root, 'missing.json') };
     const bin = path.resolve('bin/lm-spec.js');
-    const setup = spawnSync(process.execPath, [bin, 'setup', '--preview', '--cwd', project], { env, encoding: 'utf8', timeout: 15000 });
+    const setup = spawnSync(process.execPath, [bin, 'setup', '--agents', 'dsh', '--preview', '--cwd', project], { env, encoding: 'utf8', timeout: 15000 });
     assert.equal(setup.status, 0, setup.stderr);
     assert.doesNotMatch(setup.stderr, /TAG_RESOLVE_FAILED|YAMLWarning/);
     assert.match(setup.stdout, /"name": "gitnexus"[\s\S]*?"missing": false/);

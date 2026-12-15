@@ -4,18 +4,9 @@ import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-let ledgerModule;
-let ledgerStore;
-let taskStatusModule;
-try {
-  ledgerModule = await import('../src/controller/operations.ts');
-  ledgerStore = await import('../src/storage/ledger/index.ts');
-  taskStatusModule = await import('../src/tasks/status.ts');
-} catch (error) {
-  if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
-  ledgerModule = {};
-  ledgerStore = {};
-}
+import * as ledgerModule from '../dist/controller/operations.js';
+import * as ledgerStore from '../dist/storage/ledger/index.js';
+import * as taskStatusModule from '../dist/tasks/status.js';
 
 test('运行 ID 防止旧运行提交并保留未确认的启动记录', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lm-spec-run-id-'));

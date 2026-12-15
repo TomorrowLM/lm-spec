@@ -72,7 +72,7 @@ test('MCP 指引按来源性质区分，不承诺代为安装也不泄露凭据'
     assert.match(mcpGuidance(catalog, 'gitnexus'), /--scope project\|shared/);
     // local 模式（默认）保持之前口径：需要凭据的远程服务只给人工指引，并提示可改用网关。
     assert.match(mcpGuidance(catalog, 'yunxiao'), /凭据/);
-    assert.match(mcpGuidance(catalog, 'yunxiao'), /gateway/);
+    assert.match(mcpGuidance(catalog, 'yunxiao'), /网关/);
     // gateway 模式下可代理的服务指向网关与 credentials login。
     assert.match(mcpGuidance(catalog, 'yunxiao', 'gateway'), /聚合网关/);
     assert.match(mcpGuidance(catalog, 'yunxiao', 'gateway'), /credentials login yunxiao/);

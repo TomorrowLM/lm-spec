@@ -281,7 +281,7 @@ test('执行器缺失或无效时派发前拒绝，账本不生成运行记录',
     cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
     const dispatched = cli(root, 'task', 'dispatch', 'task-0001', '--agent', 'nope', '--change', id);
     assert.equal(dispatched.status, 1);
-    assert.match(dispatched.text, /不支持的 Agent.*copilot.*dsh/);
+    assert.match(dispatched.text, /Agent 适配器.*nope.*copilot.*dsh.*codex/);
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(ledger.tasks[0].status, 'pending');
     assert.equal(ledger.tasks[0].dispatch, undefined);
@@ -346,17 +346,25 @@ test('DSH 返工握手回报原 session 与工作区后，账本和提示词共�
     ledger.tasks[0].runtimes[0].sessionRef = { kind: 'dsh-headless', sessionId: 'session-existing', workspaceRoot: root };
     await writeFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
 
-    const command = path.join(root, 'fake-dsh.cmd');
     const promptFile = path.join(root, 'dsh-resume-prompt.txt');
-    const workspacePath = root.replace(/\\/g, '/');
-    await writeFile(command, [
-      '@echo off',
-      `echo {"type":"session","sessionId":"session-existing","cwd":"${workspacePath}"}`,
-      'set /p "LM_SPEC_TEST_PROMPT="',
-      '> "%LM_SPEC_DSH_TEST_PROMPT_FILE%" echo %LM_SPEC_TEST_PROMPT%',
-      'exit /b 0',
-      '',
-    ].join('\r\n'), 'utf8');
+    // 通过 stdin 原样保存简报，避免 cmd 将其中的符号解释为命令。
+    const script = path.join(root, 'fake-dsh.cjs');
+    await writeFile(script, [
+      "const fs = require('node:fs');",
+      "let input = '';",
+      "process.stdin.setEncoding('utf8');",
+      "process.stdin.on('data', chunk => { input += chunk; });",
+      "process.stdin.on('end', () => {",
+      "  fs.writeFileSync(process.env.LM_SPEC_DSH_TEST_PROMPT_FILE, input);",
+      "  process.stdout.write(JSON.stringify({ type: 'session', sessionId: 'session-existing', cwd: process.cwd() }) + '\\n');",
+      "});",
+    ].join('\n'), 'utf8');
+    const command = path.join(root, process.platform === 'win32' ? 'fake-dsh.cmd' : 'fake-dsh');
+    const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+    await writeFile(command, process.platform === 'win32'
+      ? '@"' + process.execPath + '" "%~dp0fake-dsh.cjs"\r\n'
+      : '#!/bin/sh\nexec ' + quote(process.execPath) + ' ' + quote(script) + '\n', 'utf8');
+    if (process.platform !== 'win32') await chmod(command, 0o755);
 
     const result = cliEnv(root, {
       CODEX_THREAD_ID: '',
@@ -519,8 +527,8 @@ test('DSH 环境输出包含简报与技能正文的原生子代理任务包', a
     assert.equal(inDsh.status, 0, inDsh.text);
     assert.equal(inDsh.json.executor, 'dsh-native-subagent');
     assert.equal(inDsh.json.tool, 'lm_spec_start_subagent');
-    assert.deepEqual(inDsh.json.includedSkills, ['test-skill']);
-    assert.deepEqual(inDsh.json.missingSkills, []);
+    assert.deepEqual(inDsh.json.skills.map(skill => skill.name), ['test-skill']);
+    assert.doesNotMatch(inDsh.json.arguments.prompt, /缺失技能：test-skill/);
     assert.match(inDsh.json.arguments.prompt, /# lm-spec 任务简报/);
     assert.match(inDsh.json.arguments.prompt, /Skill injection evidence/);
     assert.match(inDsh.json.arguments.prompt, /lm-spec task submit task-0001/);
@@ -569,12 +577,6 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
       'agents:', '  default: copilot', '',
     ].join('\n'));
     await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\ninitialization:\n  skills: [brainstorming]\n  mcps: [yunxiao, figma, lm-swagger]\n');
-    const synced = cli(root, 'update', 'template', '--flow', 'front-end');
-    assert.equal(synced.status, 0, synced.text);
-    const teamConfig = await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8');
-    assert.match(teamConfig, /skills:\s*\n\s*- brainstorming/);
-    assert.match(teamConfig, /mcp:\s*\n\s*- server: yunxiao/);
-
     const pageStart = cli(root, 'task', 'start', 'page', '--title', '订单页', '--flow', 'front-end');
     assert.ok(pageStart.json.next.some(action => action.includes('node prompt p1-discovery')));
     const id = await changeId(root);

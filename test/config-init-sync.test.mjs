@@ -35,7 +35,8 @@ test('初始化重写 config.yaml 默认配置，保留已有 AGENTS.md 与个�
     const config2 = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
     assert.deepEqual(config2.flows, { enabled: ['front-end'], default: 'front-end' });
     assert.equal(config2.features.mode, 'page');
-    assert.equal(config2.output.root, 'other');
+    const project = parse(await readFile(path.join(root, '.spec', 'project.yaml'), 'utf8'));
+    assert.equal(project.output.root, 'other');
     // user.yaml 新格式保留，个人技能安装偏好不被抹掉。
     const user2 = parse(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
     assert.equal(user2.resources.skillInstall, 'project');
