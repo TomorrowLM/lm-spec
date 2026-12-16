@@ -36,6 +36,43 @@ test('运行 ID 防止旧运行提交并保留未确认的启动记录', async (
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('节点输入校验必填项与选项，并保存规范化回答到账本', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lm-spec-node-input-'));
+  try {
+    const apply = (ledger, operation) => ledgerModule.applyOperation(ledger, operation, root);
+    let ledger = ledgerModule.createLedger('design', 'bugfix', [{
+      id: 'bug-analysis', type: 'agent', status: 'ready',
+      prerequisites: { skills: ['gitnexus'], mcp: [{ server: 'yunxiao' }] },
+      resourceSelection: true,
+      userInputs: [{ id: 'workItemId', label: '云效工作项 ID', type: 'text', required: true, whenResourceSelected: 'mcp:yunxiao' }],
+    }]);
+    const definition = {
+      userInputs: [{ id: 'workItemId', label: '云效工作项 ID', type: 'text', required: true, whenResourceSelected: 'mcp:yunxiao' }],
+      resourceSelection: true,
+      prerequisites: { skills: ['gitnexus'], mcp: [{ server: 'yunxiao' }] },
+    };
+    await assert.rejects(() => apply(ledger, {
+      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { resources: ['mcp:yunxiao', 'skill:gitnexus'] }, definition,
+    }), /缺少必填项.*workItemId/);
+    await assert.rejects(() => apply(ledger, {
+      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { workItemId: '1234', resources: ['mcp:unknown'] }, definition,
+    }), /未声明的资源/);
+    const skipped = await apply(ledger, {
+      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { resources: ['none'] }, definition,
+    });
+    assert.deepEqual(skipped.nodes[0].inputAnswers, { resources: ['none'] }, '未选择云效时不强制要求工作项 ID');
+    await assert.rejects(() => apply(ledger, { type: 'completeNode', nodeId: 'bug-analysis', outputs: [] }), /缺少必填用户输入/);
+    ledger = await apply(ledger, {
+      type: 'setNodeInputs', nodeId: 'bug-analysis',
+      answers: { workItemId: '1234, 1235', resources: ['mcp:yunxiao', 'skill:gitnexus'] }, definition,
+    });
+    assert.deepEqual(ledger.nodes[0].inputAnswers, { workItemId: '1234, 1235', resources: ['mcp:yunxiao', 'skill:gitnexus'] });
+    assert.ok(ledger.nodes[0].inputAnswersAt);
+    ledger = await apply(ledger, { type: 'completeNode', nodeId: 'bug-analysis', outputs: [] });
+    assert.equal(ledger.nodes[0].status, 'completed');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('任务进度只能更新当前运行，工具调用期间记录等待返回，完成后拒绝旧心跳', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lm-spec-task-progress-'));
   try {
@@ -111,6 +148,11 @@ test('starting 运行收到当前 Agent 进度后进入 running', async () => {
     ledger = await apply(ledger, { type: 'progress', taskId: 't', runId: 'run-starting', message: '开始执行', source: 'agent' });
     assert.equal(ledger.tasks[0].runtimes[0].status, 'running');
     assert.equal(ledger.tasks[0].runtimes[0].activity.message, '开始执行');
+    ledger = await apply(ledger, { type: 'block', taskId: 't', reason: 'Agent 启动失败' });
+    assert.equal(ledger.tasks[0].status, 'blocked');
+    assert.equal(ledger.tasks[0].runtimes[0].status, 'blocked');
+    assert.equal(ledger.tasks[0].activity, undefined);
+    assert.equal(ledger.tasks[0].runtimes[0].activity, undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

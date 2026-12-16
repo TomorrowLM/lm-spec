@@ -24,11 +24,14 @@ nodes:
   - id: discovery
     name: 需求与现状调研
     type: agent
-    prerequisites:
-      skills: [brainstorming, gitnexus]
-    resourceInstructions:
-      - { resource: brainstorming, instructions: 使用 brainstorming 技能梳理需求和待确认问题。 }
-      - { resource: gitnexus, instructions: 使用 gitnexus 技能调研相关代码与调用关系。 }
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: brainstorming, instructions: 使用 brainstorming 技能梳理需求和待确认问题。 }
+        - { name: gitnexus, instructions: 使用 gitnexus 技能调研相关代码与调用关系。 }
+      mcp: []
+      order: [skill:brainstorming, skill:gitnexus]
     instructions: |
       明确目标、范围、约束和验收标准，调研相关文档与现有实现。
       能从资料确认的事实不重复询问；无法确认的关键问题交用户决定。
@@ -51,10 +54,13 @@ nodes:
     dependsOn: [discovery-approval]
     inputs:
       - { node: discovery, artifact: outputs }
-    prerequisites:
-      skills: [brainstorming]
-    resourceInstructions:
-      - { resource: brainstorming, instructions: 使用 brainstorming 技能梳理方案与取舍。 }
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: brainstorming, instructions: 使用 brainstorming 技能梳理方案与取舍。 }
+      mcp: []
+      order: [skill:brainstorming]
     instructions: |
       根据已确认需求确定技术方案、文件范围、任务依赖和验证方式，将方案追加到 {entryFile}，保留已有需求内容。
       有可选实现方式时说明取舍；仅在任务相互独立时规划并行。
@@ -93,10 +99,13 @@ nodes:
       - { node: discovery, artifact: outputs }
       - { node: design-and-plan, artifact: outputs }
       - { node: implementation, artifact: results }
-    prerequisites:
-      skills: [verification-before-completion]
-    resourceInstructions:
-      - { resource: verification-before-completion, instructions: 使用 verification-before-completion 技能核对验证证据。 }
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: verification-before-completion, instructions: 使用 verification-before-completion 技能核对验证证据。 }
+      mcp: []
+      order: [skill:verification-before-completion]
     instructions: |
       按已确认的验收标准和项目实际配置选择检查方式并记录证据。
       如实区分通过、失败、未验证和不适用；失败时记录问题并交主 Agent 处理。
@@ -111,10 +120,13 @@ nodes:
     inputs:
       - { node: implementation, artifact: results }
       - { node: verification, artifact: evidence }
-    prerequisites:
-      skills: [requesting-code-review]
-    resourceInstructions:
-      - { resource: requesting-code-review, instructions: 按 requesting-code-review 技能组织独立审查。 }
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: requesting-code-review, instructions: 按 requesting-code-review 技能组织独立审查。 }
+      mcp: []
+      order: [skill:requesting-code-review]
     instructions: |
       核对任务结果、实际变更和验证证据；审查通过后才能标记 reviewed。
       不通过时生成返工要求；修复后重新验证和审查受影响部分。

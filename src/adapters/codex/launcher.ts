@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { collectOutcome, defaultSpawn, terminateProcessTree } from '../shared/process.ts';
+import { collectOutcome, defaultSpawn, delay, terminateProcessTree } from '../shared/process.ts';
 import type { LaunchHandle } from '../contract.ts';
 import { CodexJsonlSessionHook } from './hooks/jsonl.ts';
 
@@ -18,6 +18,17 @@ export async function launchCodex(request: { command: string; args: string[]; wo
   const child = defaultSpawn(request.command, request.args, request.workspaceRoot, true);
   const finished = collectOutcome(child);
   const sessionId = observeSession(child);
+  // `spawn()` 仅创建 ChildProcess；必须等待 spawn 事件才能确认可执行文件真正启动。
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', error => reject(new Error(`无法启动 Codex CLI：${error.message}`)));
+  });
+  // 捕获参数错误、CLI 启动即崩溃等情况，避免账本先被标记为 running。
+  const earlyExit = await Promise.race([finished, delay(800).then(() => undefined)]);
+  if (earlyExit && earlyExit.exitCode !== 0) {
+    const detail = earlyExit.stderr.trim() || earlyExit.stdout.trim();
+    throw new Error(`Codex CLI 启动后异常退出（退出码 ${earlyExit.exitCode}）${detail ? `：${detail}` : ''}`);
+  }
   child.stdin?.on('error', () => { /* process completion is reported by finished */ });
   child.stdin?.end(request.input ?? '');
   return { pid: child.pid, finished, sessionId, terminate: () => terminateProcessTree(child) };

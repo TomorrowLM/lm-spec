@@ -2,6 +2,7 @@ import type { PlainObject } from '../project/config/index.js';
 import type { Ledger } from '../storage/ledger/types.js';
 import { evidencePath, nodeVariables, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputSpecs } from './outputs.js';
+import { nodeInputContext } from './user-inputs.js';
 
 function resolvedText(context: DesignContext, node: PlainObject, value: unknown): string {
   const source = typeof value === 'string' ? value.trim() : '';
@@ -55,7 +56,13 @@ function inputArtifacts(context: DesignContext, ledger: Ledger, node: PlainObjec
 
 /** Assemble the node-specific prompt card for display and reuse by the executing agent. */
 export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: PlainObject): string {
-  const prereqs = node.prerequisites ?? {};
+  const prereqs = (node.prerequisites ?? {}) as PlainObject;
+  const selection = node.resourceSelection && typeof node.resourceSelection === 'object' && !Array.isArray(node.resourceSelection)
+    ? node.resourceSelection as PlainObject : undefined;
+  const selectionSkills = Array.isArray(selection?.skills) ? selection.skills as (string | PlainObject)[] : undefined;
+  const selectionMcps = Array.isArray(selection?.mcp) ? selection.mcp as (string | PlainObject)[] : undefined;
+  const selectionTools = Array.isArray(selection?.tools) ? selection.tools as string[] : undefined;
+  const resourcesDisabled = selection?.mode === 'none';
   const inputs = inputArtifacts(context, ledger, node);
   const tasks = ledger.tasks.filter(task => task.nodeId === node.id);
   const taskIdToken = '__LM_SPEC_TASK_ID_PATTERN__';
@@ -68,35 +75,93 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     ...item,
     file: item.file.replaceAll(taskIdToken, '{taskId}'),
   }));
-  const skills = (prereqs.skills ?? []).map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean);
-  const mcpEntries = (prereqs.mcp ?? []).map((item: any) => typeof item === 'string'
+  const legacySkills = Array.isArray(prereqs.skills) ? prereqs.skills : [];
+  const legacyMcps = Array.isArray(prereqs.mcp) ? prereqs.mcp : [];
+  const skills = resourcesDisabled ? [] : selectionSkills ? selectionSkills.map(item => typeof item === 'string' ? item : item.name).filter(Boolean) : legacySkills.map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean);
+  const rawMcps = resourcesDisabled ? [] : selectionMcps ?? legacyMcps;
+  const mcpEntries = rawMcps.map((item: any) => typeof item === 'string'
     ? { server: item, required: false, tools: [], hostProvided: true }
     : { server: item.server, required: Boolean(item.required), tools: Array.isArray(item.tools) ? item.tools : [], hostProvided: false });
-  const tools: string[] = Array.isArray(prereqs.tools) ? prereqs.tools.filter((item: unknown): item is string => typeof item === 'string' && Boolean(item)) : [];
+  const tools: string[] = resourcesDisabled ? [] : selectionTools ?? (Array.isArray(prereqs.tools) ? prereqs.tools.filter((item: unknown): item is string => typeof item === 'string' && Boolean(item)) : []);
   const resourceInstructions = Array.isArray(node.resourceInstructions) ? node.resourceInstructions : [];
   const resourceInstruction = (name: string): string | undefined => {
     const entry = resourceInstructions.find((item: PlainObject) => item?.resource === name && typeof item.instructions === 'string');
-    return entry?.instructions;
+    if (entry) return entry.instructions;
+    const skill = selectionSkills?.find(item => typeof item !== 'string' && item.name === name);
+    const mcp = selectionMcps?.find(item => typeof item !== 'string' && item.server === name);
+    return (skill && typeof skill !== 'string' ? skill.instructions : mcp && typeof mcp !== 'string' ? mcp.instructions : undefined) as string | undefined;
   };
-  const resourceChoices = [
-    ...skills.map((name: string) => ({ kind: '技能', name, detail: resourceInstruction(name) })),
+  const legacyChoices = [
+    ...skills.map((name: string) => ({ id: `skill:${name}`, kind: '技能', name, detail: resourceInstruction(name) })),
     ...mcpEntries.filter((item: any) => typeof item.server === 'string' && item.server).map((item: any) => ({
-      kind: 'MCP', name: item.server,
+      id: `mcp:${item.server}`, kind: 'MCP', name: item.server,
       detail: [item.hostProvided ? '工具由宿主提供' : item.required ? '必需' : '可选', item.tools.length ? `工具：${item.tools.join('、')}` : '', resourceInstruction(item.server)].filter(Boolean).join('；'),
     })),
-    ...tools.map(name => ({ kind: '工具', name, detail: undefined })),
+    ...tools.map(name => ({ id: `tool:${name}`, kind: '工具', name, detail: undefined })),
   ];
+  const choiceById = new Map(legacyChoices.map(item => [item.id, item]));
+  const resourceChoices = Array.isArray(selection?.order)
+    ? (selection.order as string[]).map(id => choiceById.get(id)).filter(Boolean) as typeof legacyChoices
+    : legacyChoices;
   const mcps = mcpEntries.map((item: any) => item.hostProvided
     ? `- ${item.server}（工具由宿主提供）`
     : `- ${item.server}${item.required ? '（必需）' : '（可选）'}${item.tools.length ? `；工具：${item.tools.join('、')}` : ''}`);
-  const selectionLines = node.resourceSelection === true && resourceChoices.length ? [
+  const inputContext = nodeInputContext(ledger, node.id);
+  const currentAnswers = (ledger.nodes.find(item => item.id === node.id)?.inputAnswers ?? {}) as Record<string, unknown>;
+  const resourceInputDefinitions = selection ? (() => {
+    const byRef = new Map<string, PlainObject>([
+      ...(Array.isArray(selection.skills) ? selection.skills.map((item: any) => [
+        `skill:${typeof item === 'string' ? item : item.name}`, typeof item === 'string' ? { name: item } : item,
+      ] as const) : []),
+      ...(Array.isArray(selection.mcp) ? selection.mcp.map((item: any) => [
+        `mcp:${typeof item === 'string' ? item : item.server}`, typeof item === 'string' ? { server: item } : item,
+      ] as const) : []),
+    ]);
+    const resourceOrder = Array.isArray(selection.order) ? selection.order as string[] : [...byRef.keys()];
+    return resourceOrder.flatMap(ref => {
+      const resource = byRef.get(ref);
+      return (Array.isArray(resource?.inputs) ? resource.inputs as PlainObject[] : []).map(input => ({ ...input, whenResourceSelected: input.whenResourceSelected ?? ref }));
+    });
+  })() : [];
+  const configuredInputs = Array.isArray(node.userInputs) ? node.userInputs as PlainObject[] : [
+    ...(Array.isArray(selection?.inputs) ? selection.inputs as PlainObject[] : []),
+    ...resourceInputDefinitions,
+  ];
+  const selectionMode = selection?.mode ?? (node.resourceSelection === true ? 'choose' : 'all');
+  const hasResourceInput = selectionMode === 'choose' && resourceChoices.length > 0;
+  const hasQuestionInput = hasResourceInput || configuredInputs.length > 0;
+  const inputRequired = (item: PlainObject): boolean => {
+    if (item.required === false) return false;
+    if (typeof item.whenResourceSelected !== 'string') return true;
+    if (selectionMode === 'none') return false;
+    if (selectionMode === 'all') return true;
+    const selected = currentAnswers.resources;
+    return selected === undefined || (Array.isArray(selected) && (selected.includes('all') || selected.includes(item.whenResourceSelected)));
+  };
+  const missingQuestionInput = (hasResourceInput && currentAnswers.resources === undefined)
+    || configuredInputs.some((item: PlainObject) => inputRequired(item) && currentAnswers[item.id] === undefined);
+  const inputLines = hasQuestionInput ? [
     '',
-    '## 资源选择（先等用户选择）',
-    '请将下列选项展示在聊天窗，等待用户选择后再开始节点工作。“全部”和“都不选”是独占选项；具体资源可以多选。用户选“全部”时使用全部资源；选具体项时只读取或调用选中的资源；选“都不选”时不使用下列资源。选择不明确时先追问。用户回复前，不得读取技能文件、调用 MCP/工具或开始节点任务。',
-    '- [ ] 全部：使用下面列出的所有技能、MCP 和工具。',
-    ...resourceChoices.map(item => `- [ ] ${item.kind}：${item.name}${item.detail ? `（${item.detail}）` : ''}`),
-    '- [ ] 都不选：本阶段不读取或调用上述资源。',
+    `## 用户输入${missingQuestionInput ? '（开始前必须完成）' : ''}`,
+    ...(Object.keys(inputContext).length ? ['已收集的本节点及上游输入：', '```json', JSON.stringify(inputContext, null, 2), '```'] : []),
+    ...(missingQuestionInput ? [
+      '先收集本节点尚缺的输入，再继续当前节点。资源按 resourceSelection.order 顺序执行；先确定资源选择，再按 inputs 声明顺序询问适用的条件输入。宿主支持批量提问时也保持 inputs 配置顺序。优先使用当前会话实际提供的原生提问工具；不要根据 Agent 名称推测工具存在。没有可用工具，或工具不能准确表达字段类型/多选要求时，在聊天窗用普通文字提出同样的问题并等待用户回复。只使用当前会话实际提供的工具，不得声称已经弹框。用户回答前不要读取按选择才启用的技能、调用 MCP/工具或开始节点任务。',
+      `收到完整答案后，按下方 ID 整理成 JSON，并执行 node input 命令：lm-spec node input ${node.id} --design ${context.designId} --answers-json '{"<id>":"<value>","resources":["<resource-id>"]}'。命令成功后再继续这个节点；不可猜答案或跳过必填项。`,
+      ...(hasResourceInput ? [
+        '资源选择字段名为 resources，值为以下 ID 的字符串数组；all 和 none 是独占值。',
+        '只读取或调用用户所选资源；all 表示全部，none 表示不使用声明资源。',
+        '- all：使用全部声明资源。',
+        ...resourceChoices.map(item => `- ${item.id}：${item.kind} ${item.name}${item.detail ? `（${item.detail}）` : ''}`),
+        '- none：不使用声明资源。',
+      ] : []),
+      ...configuredInputs.flatMap((item: PlainObject) => [
+        `- ${item.id}（${item.label}，${item.type}${item.required === false ? '，可选' : typeof item.whenResourceSelected === 'string' ? `，仅当选择 ${item.whenResourceSelected} 时必填` : '，必填'}）${item.help ? `：${item.help}` : ''}`,
+        ...(Array.isArray(item.options) ? item.options.map((option: PlainObject) => `  - ${option.value}：${option.label}${option.description ? `（${option.description}）` : ''}`) : []),
+        ...(typeof item.placeholder === 'string' ? [`  - 输入提示：${item.placeholder}`] : []),
+      ]),
+    ] : ['必填输入已保存；按已确认值继续当前节点，不要重复询问。']),
   ] : [];
+  const selectionOrder = Array.isArray(selection?.order) ? (selection.order as string[]).map((id, index) => `- ${index + 1}. ${id}`) : [];
   const execution = (node.execution ?? {}) as PlainObject;
   const group = typeof execution.group === 'string' ? execution.group : undefined;
   const peers = group
@@ -121,8 +186,9 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
       ? ['', '## 来源要求', '```json', JSON.stringify(resolveStructured(context, node, node.sources ?? node.source), null, 2), '```']
       : []),
     ...(Array.isArray(node.commands) && node.commands.length ? ['', '## 必须执行的命令', ...node.commands.map((command: string) => `- ${command}`)] : []),
+    ...(selectionOrder.length ? ['', '## resourceSelection 的执行顺序', ...selectionOrder] : []),
     '',
-    ...(selectionLines.length ? selectionLines : [
+    ...(inputLines.length ? inputLines : [
       '',
       '## 可用资源',
       `- 技能：${skills.length ? skills.join('、') : '无声明'}`,

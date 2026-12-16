@@ -1,5 +1,6 @@
 import type { FlowDefinition, PlainObject } from '../project/config/index.js';
-import type { Ledger, NodeStatus, Task } from '../storage/ledger/types.js';
+import type { FlowNode, Ledger, NodeStatus, Task } from '../storage/ledger/types.js';
+import { missingNodeInputs } from '../nodes/user-inputs.js';
 
 export interface NodeView {
   id: string;
@@ -184,6 +185,13 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
   }
 
   const ordered = [...views.values()];
+  for (const view of ordered) {
+    if (view.status !== 'ready') continue;
+    const definition = definitions.get(view.id) ?? {};
+    const recorded = ledger.nodes.find(item => item.id === view.id);
+    const missing = missingNodeInputs({ ...definition, ...recorded } as FlowNode);
+    if (missing.length) view.hint = `开始前先收集必填输入：${missing.join('、')}；运行 lm-spec node prompt ${view.id}`;
+  }
   const waiting = ordered.filter(node => node.status === 'waiting');
   const blocked = ordered.filter(node => ['blocked', 'failed'].includes(node.status));
   const active = ordered.filter(node => ['ready', 'running'].includes(node.status));
@@ -212,7 +220,10 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
     if (definition.taskSplit === true) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再按计划运行 lm-spec task add ${node.id} --title "..."${typeof definition.taskTarget === 'string' ? `（任务归属 ${definition.taskTarget}）` : ''}`);
     else if (definition.taskExecution === true && !node.tasks.length) nextActions.push(`等待任务拆分节点登记 ${node.id} 的编码 task`);
     else if (definition.taskExecution === true) {
-      for (const task of node.tasks.filter(item => item.status === 'pending')) nextActions.push(`lm-spec task dispatch ${task.id}`);
+      const recorded = ledger.nodes.find(item => item.id === node.id);
+      const missing = missingNodeInputs({ ...definition, ...recorded } as FlowNode);
+      if (missing.length) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，收集必填输入（${missing.join('、')}）；再派发所属任务`);
+      else for (const task of node.tasks.filter(item => item.status === 'pending')) nextActions.push(`lm-spec task dispatch ${task.id}`);
     }
     else nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再执行阶段 ${node.id}，写入 outputs 后运行 lm-spec node complete ${node.id}`);
   }

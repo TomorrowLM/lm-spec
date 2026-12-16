@@ -575,14 +575,14 @@ export async function commandAgents(root: string, parsed: ParsedArgs): Promise<v
   if (id) {
     const found = registry.agents[id];
     if (!found) throw new Error(`宿主清单 ${registry.file} 中没有 ${id}；可用：${Object.keys(registry.agents).join('、')}`);
-    output({ file: registry.file, ...found });
+    output({ file: registry.file, ...found, liveAdapter: createAdapterSafe(id) });
     return;
   }
   output({
     file: registry.file,
-    agents: Object.values(registry.agents),
+    agents: Object.values(registry.agents).map(agent => ({ ...agent, liveAdapter: createAdapterSafe(agent.id) })),
     projectFallbacks: registry.projectFallbacks,
-    message: 'mcp config 按这里的 project/shared 决定写哪个文件，探测按同样位置读服务名。项目 .spec/agents.yaml 可覆盖，LM_SPEC_AGENTS 可指定其他文件。',
+    message: 'capabilities.host 记录宿主原生能力，capabilities.lmSpec 记录 lm-spec 已实现能力；liveAdapter 是当前代码实时适配器能力。MCP 配置位置仍由 project/shared 等字段决定。项目 .spec/agents.yaml 可覆盖，LM_SPEC_AGENTS 可指定其他文件。',
   });
 }
 

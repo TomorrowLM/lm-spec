@@ -3,7 +3,7 @@ import { evidencePath, nodeVariables, taskResultPath, type DesignContext } from 
 import { nodeOutputSpecs } from '../nodes/outputs.js';
 import { renderTemplate, resolveTemplate } from '../documents/templates/index.js';
 
-export async function taskBrief(context: DesignContext, node: PlainObject, task: PlainObject, designTitle?: string, executionId?: string): Promise<string> {
+export async function taskBrief(context: DesignContext, node: PlainObject, task: PlainObject, designTitle?: string, executionId?: string, inputAnswers: Record<string, Record<string, unknown>> = {}): Promise<string> {
   const variables = { nodeId: node.id, taskId: task.id, attempt: String(task.attempt ?? 1), nodeEvidence: evidencePath(context, node.id) };
   const specs = nodeOutputSpecs(context, node, variables);
   const prerequisites = node.prerequisites ?? {};
@@ -53,6 +53,7 @@ export async function taskBrief(context: DesignContext, node: PlainObject, task:
     ``,
     `## 必须先读取`,
     `- 上游产物：${inputs}`,
+    ...(Object.keys(inputAnswers).length ? ['', '## 已确认的用户输入', '以下回答来自节点输入账本，必须沿用；不要重复询问或自行替换。', '```json', JSON.stringify(inputAnswers, null, 2), '```'] : []),
     ...(Array.isArray(task.resources) && task.resources.length ? task.resources.map((item: string) => `- 附加资料：${item}`) : []),
     ``,
     `## 必须产出`,

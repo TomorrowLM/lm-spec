@@ -26,7 +26,6 @@ variables:
   build: pnpm build
 
 defaults:
-  executor: copilot
   # 首次执行计入总次数；缺少权限或资料时先阻塞，不自动反复返工。
   maxAttempts: 3
 
@@ -35,21 +34,31 @@ nodes:
   - id: p1-discovery
     name: 需求调研与现状分析
     type: agent
-    resourceSelection: true
-    prerequisites:
-      skills: [brainstorming]
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: brainstorming, instructions: 使用 brainstorming 技能梳理需求与待确认问题。 }
       mcp:
-        - { server: yunxiao, tools: [get_work_item, get_workitem_file], required: false }
-        - { server: figma, tools: [get_node], required: false }
+        - server: yunxiao
+          tools: [get_work_item, get_workitem_file]
+          required: false
+          instructions: 根据需求提供的工作项获取需求资料。
+          inputs:
+            - { id: yunxiaoWorkItemId, label: 云效工作项 ID, type: text, required: true, placeholder: 如 12345 }
+        - server: figma
+          tools: [get_node]
+          required: false
+          instructions: 设计稿本阶段只用于调研，不下载完整设计资源。
+          inputs:
+            - { id: figmaReference, label: Figma 设计稿地址或节点 ID, type: text, required: true, placeholder: 粘贴 Figma 文件或节点链接 }
       tools: [read, search]
-    resourceInstructions:
-      - { resource: brainstorming, instructions: 使用 brainstorming 技能梳理需求与待确认问题。 }
-      - { resource: yunxiao, instructions: 根据需求提供的工作项获取需求资料。 }
-      - { resource: figma, instructions: 设计稿本阶段只用于调研，不下载完整设计资源。 }
+      order: [skill:brainstorming, mcp:yunxiao, mcp:figma, tool:read, tool:search]
     instructions: |
       产出需求共识、范围取舍、待决策点与技术调研摘要。
       能从源码或既有文档确认的事实不反问用户。
       外部 PRD / 设计稿的技术细节与现行源码冲突时，列出偏差交下一步确认。
+      用户选择 yunxiao 时，使用 userInputs.yunxiaoWorkItemId 查询工作项；选择 figma 时，使用 userInputs.figmaReference 获取对应节点。未选择对应 MCP 时不询问该输入。
       截图本阶段只用于调研。
       本阶段不生成文档、不创建编码 task；整理调研结论与待确认问题后，
       执行 lm-spec node complete p1-discovery（本节点没有 outputs），再进入 Phase1 确认。
@@ -66,19 +75,19 @@ nodes:
   - id: p2-summary
     name: 技术方案要点
     type: agent
-    resourceSelection: true
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: api-contract, instructions: 核对影响方案的接口契约并汇总关键字段。 }
+        - { name: gitnexus, instructions: 评估现有代码影响范围并归纳技术重点。 }
+      mcp: []
+      tools: []
+      order: [skill:api-contract, skill:gitnexus]
     dependsOn: [p1-approval]
     inputs:
       - { node: p1-discovery, artifact: conversation }
       - { node: p1-approval, artifact: decision }
-    prerequisites:
-      skills: [api-contract, gitnexus]
-      mcp:
-        - { server: lm-swagger, tools: [get_swagger_mcp], required: false }
-    resourceInstructions:
-      - { resource: api-contract, instructions: 核对影响方案的接口契约并汇总关键字段。 }
-      - { resource: gitnexus, instructions: 评估现有代码影响范围并归纳技术重点。 }
-      - { resource: lm-swagger, instructions: 可用时查询接口并记录来源和结果。 }
     instructions: |
       基于已确认需求与现状，简要描述重点前端技术实现，覆盖路由、组件拆分、hooks/utils、类型常量、
       接口字段映射与状态展示映射；说明关键取舍、风险和待确认项。若涉及接口，简要记录已核实的接口来源
@@ -145,7 +154,13 @@ nodes:
   - id: p4-implement
     name: 计划确认与编码实现
     type: agent
-    resourceSelection: true
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills: [test-driven-development, gitnexus]
+      mcp: []
+      tools: []
+      order: [skill:test-driven-development, skill:gitnexus]
     taskExecution: true
     dependsOn: [p3-split]
     forbidParallel:
@@ -154,8 +169,6 @@ nodes:
       - 同时改动同一 API 契约的请求参数、响应类型与调用方
       - 同时改动共享样式、全局状态、鉴权、PWA、SSE 或构建配置
     mergeChecks: [组件导出, props 类型, 页面集成 import, 样式作用域]
-    prerequisites:
-      skills: [test-driven-development]
     instructions: |
       只执行 p3-split 已登记并归属本节点的 tasks；拆分方案和执行方式已在 p3 确认，不要再次询问、拆分或登记 task。
       dispatch 前确认 task 的依赖均已 reviewed，并遵守已登记的 write-scope 与 parallel 设置。
@@ -187,14 +200,18 @@ nodes:
     name: 自动化与浏览器验收
     type: agent
     execution: { mode: subagent, parallel: true, group: p5-checks }
-    resourceSelection: true
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills: [verification-before-completion, browser-verification, visual-workflow]
+      mcp: []
+      tools: []
+      order: [skill:verification-before-completion, skill:browser-verification, skill:visual-workflow]
     dependsOn: [p4-merge-check]
     inputs:
       - { node: p2-document, artifact: outputs }
       - { node: p4-implement, artifact: results }
       - { node: p4-merge-check, artifact: outputs }
-    prerequisites:
-      skills: [verification-before-completion, browser-verification, visual-workflow]
     instructions: |
       只以 spec 的「测试用例与验收清单」为验收输入，不临时扩展或猜测范围。
       禁止自行启动 dev server；服务已启动时复用现有服务与页面，不占新端口。
@@ -209,14 +226,18 @@ nodes:
     name: 代码审查
     type: agent
     execution: { mode: subagent, parallel: true, group: p5-checks }
-    resourceSelection: true
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills: [requesting-code-review]
+      mcp: []
+      tools: []
+      order: [skill:requesting-code-review]
     dependsOn: [p4-merge-check]
     inputs:
       - { node: p2-document, artifact: outputs }
       - { node: p4-implement, artifact: results }
       - { node: p4-merge-check, artifact: outputs }
-    prerequisites:
-      skills: [requesting-code-review]
     instructions: |
       Critical / Important 必须修复并重新执行受影响验收与 Delta Review。
       Minor 记录处理状态，不把未处理的写成无问题。

@@ -1,7 +1,8 @@
 import type { FlowDefinition, PlainObject } from './types.ts';
+import { resourceInputs } from './resource-inputs.js';
 
 const NODE_FIELD_ORDER = [
-  'id', 'name', 'type', 'execution', 'dependsOn', 'taskSplit', 'taskTarget', 'taskExecution', 'resourceSelection',
+  'id', 'name', 'type', 'execution', 'dependsOn', 'taskSplit', 'taskTarget', 'taskExecution', 'bugApproval', 'resourceSelection', 'userInputs',
   'commands', 'forbidParallel', 'mergeChecks', 'sources', 'source', 'confirmRequired', 'onReject',
   'inputs', 'prerequisites', 'resourceInstructions', 'instructions', 'prompt', 'outputs',
 ];
@@ -9,8 +10,10 @@ const NODE_FIELD_ORDER = [
 export function orderFlowNodeFields(flow: FlowDefinition): FlowDefinition {
   const nodes = flow.nodes.map(node => {
     const ordered: PlainObject = {};
-    for (const key of NODE_FIELD_ORDER) if (Object.hasOwn(node, key)) ordered[key] = node[key];
-    const extras = Object.keys(node).filter(key => !Object.hasOwn(ordered, key)).sort((a, b) => a.localeCompare(b));
+    const unifiedResources = node.resourceSelection && typeof node.resourceSelection === 'object';
+    const derivedFields = unifiedResources ? new Set(['prerequisites', 'resourceInstructions', 'userInputs']) : new Set<string>();
+    for (const key of NODE_FIELD_ORDER) if (Object.hasOwn(node, key) && !derivedFields.has(key)) ordered[key] = node[key];
+    const extras = Object.keys(node).filter(key => !Object.hasOwn(ordered, key) && !derivedFields.has(key)).sort((a, b) => a.localeCompare(b));
     for (const key of extras) ordered[key] = node[key];
     return ordered;
   });
@@ -45,7 +48,29 @@ export function filterFlow(flow: FlowDefinition, skills: Set<string>, mcps: Set<
     const resourceInstructions = Array.isArray(node.resourceInstructions)
       ? node.resourceInstructions.filter((item: PlainObject) => allowed.has(item.resource))
       : node.resourceInstructions;
-    return { ...node, prerequisites: next, ...(resourceInstructions !== undefined ? { resourceInstructions } : {}) };
+    const selection = node.resourceSelection && typeof node.resourceSelection === 'object' ? node.resourceSelection as PlainObject : undefined;
+    const selectedSkills = selection && Array.isArray(selection.skills) ? selection.skills.filter((item: any) => skills.has(typeof item === 'string' ? item : String(item?.name))) : undefined;
+    const selectedMcps = selection && Array.isArray(selection.mcp) ? selection.mcp.filter((item: any) => mcps.has(typeof item === 'string' ? item : String(item?.server))) : undefined;
+    const selectedTools = selection && Array.isArray(selection.tools) ? selection.tools : undefined;
+    const validOrderIds = new Set<string>([
+      ...(selectedSkills ?? []).map((item: any) => `skill:${typeof item === 'string' ? item : item.name}`),
+      ...(selectedMcps ?? []).map((item: any) => `mcp:${typeof item === 'string' ? item : item.server}`),
+      ...(selectedTools ?? []).map((name: string) => `tool:${name}`),
+    ]);
+    const selectionOrder = selection && Array.isArray(selection.order) ? selection.order.filter((id: string) => validOrderIds.has(id)) : undefined;
+    const resourceSelection = selection ? {
+      ...selection,
+      ...(selectedSkills ? { skills: selectedSkills } : {}),
+      ...(selectedMcps ? { mcp: selectedMcps } : {}),
+      ...(selectedTools ? { tools: selectedTools } : {}),
+      ...(selectionOrder ? { order: selectionOrder } : {}),
+    } : undefined;
+    return {
+      ...node,
+      prerequisites: next,
+      ...(resourceInstructions !== undefined ? { resourceInstructions } : {}),
+      ...(resourceSelection ? { resourceSelection, userInputs: resourceInputs(resourceSelection) } : {}),
+    };
   });
   return { ...flow, nodes };
 }

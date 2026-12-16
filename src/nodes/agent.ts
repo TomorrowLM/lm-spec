@@ -4,7 +4,7 @@ import type { AdapterOptions, DispatchRequest } from '../adapters/contract.js';
 import { runOperation } from '../runtime/client.js';
 import type { Task } from '../storage/ledger/types.js';
 
-export interface DispatchAgentDefaults { flow?: string; project?: string }
+export interface DispatchAgentDefaults { project?: string }
 
 /** Resolve the executor for a task, keeping the VS Code host hint distinct from Copilot identity. */
 export function selectDispatchAgent(task: Task, explicitAgent: string | undefined, host: HostKind, defaults: DispatchAgentDefaults = {}): string | undefined {
@@ -13,7 +13,7 @@ export function selectDispatchAgent(task: Task, explicitAgent: string | undefine
   const taskExecutor = task.execution?.agent === 'auto' ? undefined : configured(task.execution?.agent);
   const legacyExecutor = task.execution ? undefined : configured(task.executor);
   return configured(explicitAgent) ?? taskExecutor ?? hostExecutor ?? legacyExecutor
-    ?? configured(defaults.flow) ?? configured(defaults.project);
+    ?? configured(defaults.project);
 }
 
 export type AgentStartResult =

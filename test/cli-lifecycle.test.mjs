@@ -554,6 +554,47 @@ test('DSH 环境输出包含简报与技能正文的原生子代理任务包', a
   } finally { await rmAll(root); }
 });
 
+test('Codex 子代理派发输出原生交接包，保留 starting 直到宿主回报会话', async () => {
+  const root = await workspace();
+  try {
+    await mkdir(path.join(root, '.agents', 'skills', 'test-skill'), { recursive: true });
+    await writeFile(path.join(root, '.agents', 'skills', 'test-skill', 'SKILL.md'), '# TDD injection evidence\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'handoff.yaml'), [
+      'version: 1', 'name: handoff', 'title: Codex handoff test', 'nodes:',
+      '  - id: implementation', '    type: agent', '    taskSplit: true', '    resourceSelection:',
+      '      mode: all', '      skills: [test-skill]', '      mcp:', '        - { server: yunxiao, tools: [get_work_item], required: true, instructions: 查询云效任务 }',
+      '      tools: []', '      order: [skill:test-skill, mcp:yunxiao]', '      inputs: []',
+      '    instructions: Implement the task.', '',
+    ].join('\n'));
+    await writeFile(path.join(root, '.spec', 'config.yaml'), [
+      'version: 1', 'flows:', '  enabled: [standard, handoff]', '  default: handoff',
+      'output:', '  root: docs', '  features:', '    dir: features', '  changes:', '    dir: design',
+      'resources:', '  skills: [test-skill]', '  mcps: [yunxiao]', '  mcpMode: gateway',
+      'agents:', '  default: codex', '',
+    ].join('\n'));
+    await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\ninitialization:\n  skills: [test-skill]\n  mcps: [yunxiao]\n');
+    cli(root, 'task', 'start', 'demo', '--title', '示例', '--flow', 'handoff');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'implementation', '--title', '实现', '--mode', 'subagent', '--agent', 'codex');
+
+    const dispatched = cliEnv(root, { CODEX_THREAD_ID: 'parent-session' }, 'task', 'dispatch', 'task-0001', '--change', id);
+    assert.equal(dispatched.status, 0, dispatched.text);
+    assert.equal(dispatched.json.executor, 'codex-native-subagent');
+    assert.equal(dispatched.json.tool, 'codex-native-subagent');
+    assert.deepEqual(dispatched.json.skills.map(skill => skill.name), ['test-skill']);
+    assert.match(dispatched.json.arguments.prompt, /TDD injection evidence/);
+    assert.match(dispatched.json.arguments.prompt, /yunxiao.*get_work_item/);
+    assert.match(dispatched.json.instructions, /不要启动 codex exec/);
+
+    const status = cli(root, 'task', 'status', '--change', id);
+    assert.match(status.text, /Agent 状态：状态未知/);
+    const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.tasks[0].status, 'running');
+    assert.equal(ledger.tasks[0].runtimes[0].status, 'starting');
+    assert.equal(ledger.tasks[0].runtimes[0].sessionRef?.sessionId, undefined);
+  } finally { await cleanupWorkspace(root); }
+});
+
 test('内置流程的占位符全部可解析，产出路径按需求目录生成', async () => {
   const root = await workspace();
   try {
@@ -576,7 +617,7 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
       'output:', '  root: docs', '  features:', '    dir: features', '  changes:', '    dir: design',
       'agents:', '  default: copilot', '',
     ].join('\n'));
-    await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\ninitialization:\n  skills: [brainstorming]\n  mcps: [yunxiao, figma, lm-swagger]\n');
+    await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\ninitialization:\n  skills: [brainstorming, api-contract, gitnexus]\n  mcps: [yunxiao, figma]\n');
     const pageStart = cli(root, 'task', 'start', 'page', '--title', '订单页', '--flow', 'front-end');
     assert.ok(pageStart.json.next.some(action => action.includes('node prompt p1-discovery')));
     const id = await changeId(root);
@@ -584,7 +625,8 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     assert.equal(cli(root, 'task', 'confirm', 'p1-approval', '--note', '需求范围已确认', '--change', id).status, 0);
     const summaryPrompt = cli(root, 'node', 'prompt', 'p2-summary', '--change', id);
     assert.equal(summaryPrompt.status, 0, summaryPrompt.text);
-    assert.match(summaryPrompt.text, /lm-swagger/);
+    assert.match(summaryPrompt.text, /api-contract/);
+    assert.doesNotMatch(summaryPrompt.text, /lm-swagger/);
     assert.equal(cli(root, 'node', 'complete', 'p2-summary', '--change', id).status, 0);
     const pendingPrompt = cli(root, 'node', 'prompt', 'p3-split', '--change', id);
     assert.equal(pendingPrompt.status, 1, '未就绪节点不能生成执行输入');

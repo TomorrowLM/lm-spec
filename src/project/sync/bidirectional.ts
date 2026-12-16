@@ -154,9 +154,6 @@ export async function syncBidirectional(root: string, direction: 'config' | 'tem
           if (typeof instruction === 'string') instructions.push({ resource: item.server, instructions: instruction });
           return rest;
         });
-        prerequisites.set('skills', document.createNode(skillNames));
-        prerequisites.set('mcp', document.createNode(servers));
-        node.set('prerequisites', prerequisites);
         const allowed = new Set([...skillNames, ...servers.map((item: any) => typeof item === 'string' ? item : item.server)]);
         const applicable = new Map<string, string>();
         for (const item of instructions) if (item && typeof item.resource === 'string' && typeof item.instructions === 'string' && allowed.has(item.resource)) applicable.set(item.resource, item.instructions);
@@ -168,8 +165,33 @@ export async function syncBidirectional(root: string, direction: 'config' | 'tem
             configNormalized = true;
           }
         }
-        if (finalInstructions.length) node.set('resourceInstructions', document.createNode(finalInstructions));
-        else node.delete('resourceInstructions');
+        const selection = node.get('resourceSelection');
+        if (isMap(selection)) {
+          const instructionByName = new Map(finalInstructions.map(item => [item.resource, item.instructions]));
+          const selectedSkills = skillNames.map(name => ({ name, ...(instructionByName.has(name) ? { instructions: instructionByName.get(name) } : {}) }));
+          const selectedMcps = servers.map((entry: any) => {
+            const server = typeof entry === 'string' ? entry : entry.server;
+            return { ...(typeof entry === 'string' ? { server } : entry), ...(instructionByName.has(server) ? { instructions: instructionByName.get(server) } : {}) };
+          });
+          const existingTools = (selection.get('tools') as any)?.toJSON?.() ?? [];
+          const toolNames = Array.isArray(existingTools) ? existingTools : [];
+          const validOrder = new Set([...skillNames.map(name => `skill:${name}`), ...selectedMcps.map((item: any) => `mcp:${item.server}`), ...toolNames.map((name: string) => `tool:${name}`)]);
+          const existingOrder = (selection.get('order') as any)?.toJSON?.() ?? [];
+          const order = (Array.isArray(existingOrder) ? existingOrder.filter((id: string) => validOrder.has(id)) : []) as string[];
+          for (const id of [...skillNames.map(name => `skill:${name}`), ...selectedMcps.map((item: any) => `mcp:${item.server}`), ...toolNames.map((name: string) => `tool:${name}`)]) if (!order.includes(id)) order.push(id);
+          selection.set('skills', document.createNode(selectedSkills));
+          selection.set('mcp', document.createNode(selectedMcps));
+          selection.set('tools', document.createNode(toolNames));
+          selection.set('order', document.createNode(order));
+          node.delete('prerequisites');
+          node.delete('resourceInstructions');
+        } else {
+          prerequisites.set('skills', document.createNode(skillNames));
+          prerequisites.set('mcp', document.createNode(servers));
+          node.set('prerequisites', prerequisites);
+          if (finalInstructions.length) node.set('resourceInstructions', document.createNode(finalInstructions));
+          else node.delete('resourceInstructions');
+        }
       }
       for (const id of Object.keys(team[flow])) if (!found.has(id)) throw new Error(`流程 ${flow} 中不存在配置节点 ${id}`);
       files.push({ file, before, content: document.toString({ lineWidth: 120 }) });

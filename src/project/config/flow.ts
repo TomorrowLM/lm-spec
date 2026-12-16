@@ -2,6 +2,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { PlainObject, FlowDefinition } from './index.js';
 import { isPlain } from './merge.js';
+import { resourceInputs } from './resource-inputs.js';
 import { object, validName, projectPath, readYaml, packageRoot } from './common.js';
 
 export function resolveVariables<T>(value: T, projectVars: PlainObject = {}, flowVars: PlainObject = {}, configTree?: PlainObject): T {
@@ -86,7 +87,88 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
       if (execution.parallel === true && (execution.mode !== 'subagent' || !execution.group)) throw new Error(`节点 ${node.id} 设置 execution.parallel 时必须指定 mode: subagent 和 group`);
       if (execution.group !== undefined && execution.parallel !== true) throw new Error(`节点 ${node.id} 设置 execution.group 时必须设置 parallel: true`);
     }
-    if (node.resourceSelection !== undefined && typeof node.resourceSelection !== 'boolean') throw new Error(`节点 ${node.id} 的 resourceSelection 必须是布尔值`);
+    if (node.resourceSelection !== undefined && typeof node.resourceSelection !== 'boolean') {
+      const selection = object(node.resourceSelection, `节点 ${node.id} resourceSelection`);
+      if (Object.hasOwn(selection, 'steps')) throw new Error(`节点 ${node.id} 不支持 resourceSelection.steps；请使用 mode、skills、mcp、tools、order 和 inputs 分组配置`);
+      if (!['choose', 'all', 'none'].includes(selection.mode)) throw new Error(`节点 ${node.id} 的 resourceSelection.mode 只能是 choose、all 或 none`);
+      for (const key of ['skills', 'mcp', 'tools', 'order', 'inputs']) {
+        if (selection[key] !== undefined && !Array.isArray(selection[key])) throw new Error(`节点 ${node.id} 的 resourceSelection.${key} 必须是列表`);
+      }
+      const skills = (selection.skills ?? []) as unknown[];
+      const mcps = (selection.mcp ?? []) as unknown[];
+      const tools = (selection.tools ?? []) as unknown[];
+      const order = (selection.order ?? []) as unknown[];
+      const inputs = (selection.inputs ?? []) as unknown[];
+      const skillNames = skills.map((candidate, index) => {
+        const skill = typeof candidate === 'string' ? { name: candidate } : object(candidate, `节点 ${node.id} resourceSelection.skills[${index}]`);
+        if (typeof skill.name !== 'string' || !skill.name.trim()) throw new Error(`节点 ${node.id} resourceSelection.skills[${index}].name 必须是文本`);
+        return skill;
+      });
+      const mcpEntries = mcps.map((candidate, index) => {
+        const mcp = typeof candidate === 'string' ? { server: candidate } : object(candidate, `节点 ${node.id} resourceSelection.mcp[${index}]`);
+        if (typeof mcp.server !== 'string' || !mcp.server.trim()) throw new Error(`节点 ${node.id} resourceSelection.mcp[${index}].server 必须是文本`);
+        if (mcp.tools !== undefined && (!Array.isArray(mcp.tools) || mcp.tools.some((tool: unknown) => typeof tool !== 'string'))) throw new Error(`节点 ${node.id} resourceSelection.mcp[${index}].tools 必须是字符串列表`);
+        if (mcp.required !== undefined && typeof mcp.required !== 'boolean') throw new Error(`节点 ${node.id} resourceSelection.mcp[${index}].required 必须是布尔值`);
+        return mcp;
+      });
+      if (tools.some((tool: unknown) => typeof tool !== 'string' || !tool.trim())) throw new Error(`节点 ${node.id} resourceSelection.tools 必须只包含非空文本`);
+      if (order.some((item: unknown) => typeof item !== 'string')) throw new Error(`节点 ${node.id} resourceSelection.order 必须是字符串列表`);
+      const resourceRefs = [
+        ...skillNames.map(skill => `skill:${skill.name}`),
+        ...mcpEntries.map(mcp => `mcp:${mcp.server}`),
+        ...tools.map(tool => `tool:${tool}`),
+      ];
+      if (new Set(resourceRefs).size !== resourceRefs.length) throw new Error(`节点 ${node.id} resourceSelection 资源不能重复`);
+      if (resourceRefs.length && (order.length !== resourceRefs.length || new Set(order).size !== order.length || order.some(item => !resourceRefs.includes(item as string)))) throw new Error(`节点 ${node.id} resourceSelection.order 必须按顺序列出全部资源 ID`);
+      for (const [index, candidate] of skillNames.entries()) if (candidate.inputs !== undefined && !Array.isArray(candidate.inputs)) throw new Error(`节点 ${node.id} resourceSelection.skills[${index}].inputs 必须是列表`);
+      for (const [index, candidate] of mcpEntries.entries()) if (candidate.inputs !== undefined && !Array.isArray(candidate.inputs)) throw new Error(`节点 ${node.id} resourceSelection.mcp[${index}].inputs 必须是列表`);
+      const prerequisites: PlainObject = {
+        skills: skillNames.map(skill => skill.name),
+        mcp: mcpEntries.map(({ instructions: _instructions, inputs: _inputs, ...mcp }) => mcp),
+        tools,
+      };
+      const instructions: PlainObject[] = [];
+      for (const skill of skillNames) if (typeof skill.instructions === 'string') instructions.push({ resource: skill.name, instructions: skill.instructions });
+      for (const mcp of mcpEntries) if (typeof mcp.instructions === 'string') instructions.push({ resource: mcp.server, instructions: mcp.instructions });
+      node.prerequisites = prerequisites;
+      node.resourceInstructions = instructions;
+      node.userInputs = resourceInputs(selection);
+    }
+    if (node.userInputs !== undefined) {
+      if (!Array.isArray(node.userInputs)) throw new Error(`节点 ${node.id} 的 userInputs 必须是列表`);
+      const prerequisitesForInputs = object(node.prerequisites ?? {}, `节点 ${node.id} prerequisites`);
+      const declaredResourceRefs = new Set<string>([
+        ...(((prerequisitesForInputs.skills as string[] | undefined) ?? []).map(name => `skill:${name}`)),
+        ...(((prerequisitesForInputs.mcp as PlainObject[] | undefined) ?? []).map(item => `mcp:${item.server}`)),
+        ...(((prerequisitesForInputs.tools as string[] | undefined) ?? []).map(name => `tool:${name}`)),
+      ]);
+      const inputIds = new Set<string>();
+      for (const [index, candidateInput] of node.userInputs.entries()) {
+        const input = object(candidateInput, `节点 ${node.id} userInputs[${index}]`);
+        if (typeof input.id !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(input.id) || inputIds.has(input.id)) throw new Error(`节点 ${node.id} 的 userInputs[${index}].id 无效或重复`);
+        inputIds.add(input.id);
+        if (typeof input.label !== 'string' || !input.label.trim()) throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.label 必须是非空文本`);
+        if (!['text', 'select', 'multiSelect', 'confirm'].includes(input.type)) throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.type 只能是 text、select、multiSelect 或 confirm`);
+        if (input.required !== undefined && typeof input.required !== 'boolean') throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.required 必须是布尔值`);
+        if (input.type === 'select' || input.type === 'multiSelect') {
+          if (!Array.isArray(input.options) || input.options.length < 1) throw new Error(`节点 ${node.id} 的 userInputs.${input.id} 必须声明 options`);
+          const values = new Set<string>();
+          for (const candidateOption of input.options) {
+            const option = object(candidateOption, `节点 ${node.id} 的 userInputs.${input.id}.option`);
+            if (typeof option.value !== 'string' || !option.value.trim() || values.has(option.value)) throw new Error(`节点 ${node.id} 的 userInputs.${input.id} 选项值无效或重复`);
+            if (typeof option.label !== 'string' || !option.label.trim()) throw new Error(`节点 ${node.id} 的 userInputs.${input.id} 选项 label 必须是非空文本`);
+            if (option.description !== undefined && typeof option.description !== 'string') throw new Error(`节点 ${node.id} 的 userInputs.${input.id} 选项 description 必须是文本`);
+            values.add(option.value);
+          }
+        } else if (input.options !== undefined) throw new Error(`节点 ${node.id} 的 userInputs.${input.id} 只有 select/multiSelect 可以声明 options`);
+        for (const key of ['placeholder', 'help', 'whenResourceSelected']) if (input[key] !== undefined && typeof input[key] !== 'string') throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.${key} 必须是文本`);
+        if (typeof input.whenResourceSelected === 'string' && !declaredResourceRefs.has(input.whenResourceSelected)) throw new Error(`节点 ${node.id} 的输入 ${input.id} 引用了未声明资源：${input.whenResourceSelected}`);
+      }
+      const selectionMode = typeof node.resourceSelection === 'object' ? node.resourceSelection.mode : node.resourceSelection === true ? 'choose' : undefined;
+      if (node.userInputs.length && selectionMode === 'choose' && inputIds.has('resources')) throw new Error(`节点 ${node.id} 的 userInputs.id 不能使用保留值 resources`);
+    }
+    if (node.bugApproval !== undefined && typeof node.bugApproval !== 'boolean') throw new Error(`节点 ${node.id} 的 bugApproval 必须是布尔值`);
+    if (node.bugApproval === true && node.type !== 'approval') throw new Error(`节点 ${node.id} 声明 bugApproval 时必须是 approval 类型`);
     if (node.taskSplit !== undefined && typeof node.taskSplit !== 'boolean') throw new Error(`节点 ${node.id} 的 taskSplit 必须是布尔值`);
     if (node.executionModeRequired !== undefined && typeof node.executionModeRequired !== 'boolean') throw new Error(`节点 ${node.id} 的 executionModeRequired 必须是布尔值`);
     if (node.executionModeRequired === true && node.taskSplit !== true) throw new Error(`节点 ${node.id} 设置 executionModeRequired 时必须声明 taskSplit: true`);

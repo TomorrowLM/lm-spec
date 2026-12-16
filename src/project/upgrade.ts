@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
 import { configDocument, projectDocument } from './init/config-document.js';
+import { validTemplateId } from '../documents/templates/index.js';
 import { loadFlow, loadProjectConfig, packageRoot, projectPath, readYaml, resolveVariables, type PlainObject } from './config/index.js';
 import { deepMerge, isPlain } from './config/merge.js';
 import { LEGACY_PROJECT_SETTINGS_PATH, PROJECT_SETTINGS_PATH, mergeProjectSettings } from './config/project-settings.js';
@@ -76,6 +77,13 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
     } else {
       // 自定义流程由项目维护；只读取其模板引用，不覆盖流程文件。
       flow = await loadFlow(root, name, project.config.variables ?? {}, project.config);
+    }
+    if (flow.requiredTemplates !== undefined) {
+      if (!Array.isArray(flow.requiredTemplates)) throw new Error(`流程 ${name} 的 requiredTemplates 必须是模板 ID 列表`);
+      for (const template of flow.requiredTemplates) {
+        validTemplateId(template, `流程 ${name} 的 requiredTemplates`);
+        templateNames.add(template);
+      }
     }
     for (const node of flow.nodes ?? []) {
       for (const output of node.outputs ?? []) {

@@ -64,6 +64,6 @@ test('初始化向导不选择 profile，并将用户级 MCP 补齐到所有 VS 
     assert.deepEqual(config.resources.mcps, ['lm-swagger']);
     assert.ok(JSON.parse(await readFile(path.join(appdata, 'Code', 'User', 'mcp.json'), 'utf8')).servers['lm-swagger']);
     assert.ok(JSON.parse(await readFile(path.join(otherProfile, 'mcp.json'), 'utf8')).servers['lm-swagger']);
-    assert.match(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'), /server: lm-swagger/);
+    assert.doesNotMatch(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'), /server: lm-swagger/);
   } finally { await rm(temp, { recursive: true, force: true }); }
 });

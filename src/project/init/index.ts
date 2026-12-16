@@ -279,13 +279,20 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   return state;
 }
 
-/** 收集所选流程引用的模板 ID，并包含该流程的返工模板。 */
+/** 收集所选流程声明的 requiredTemplates、节点 outputs 模板与返工模板。 */
 async function selectedFlowTemplateIds(root: string, flows: string[], projectVars: PlainObject): Promise<string[]> {
   const names = new Set<string>();
   for (const flowName of flows) {
     const reworkTemplate = `${flowName}/rework`;
     if (isBuiltinTemplate(reworkTemplate)) names.add(reworkTemplate);
     const flow = await loadFlow(root, flowName, projectVars);
+    if (flow.requiredTemplates !== undefined) {
+      if (!Array.isArray(flow.requiredTemplates)) throw new Error(`流程 ${flowName} 的 requiredTemplates 必须是模板 ID 列表`);
+      for (const template of flow.requiredTemplates) {
+        validTemplateId(template, `流程 ${flowName} 的 requiredTemplates`);
+        names.add(template);
+      }
+    }
     for (const node of flow.nodes) {
       if (node.outputs === undefined) continue;
       if (!Array.isArray(node.outputs)) throw new Error(`流程 ${flowName} 节点 ${node.id} 的 outputs 必须是列表`);

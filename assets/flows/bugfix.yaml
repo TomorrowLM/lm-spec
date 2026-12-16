@@ -1,0 +1,110 @@
+# 以云效 Bug 为入口的轻量修复流程；每个 Bug 只维护一份记录文档。
+version: 1
+name: bugfix
+title: Bug 修复
+requiredTemplates: [bugfix/bug-record]
+
+classify:
+  default: lightweight
+
+defaults:
+  maxAttempts: 3
+
+nodes:
+  - id: bug-analysis
+    name: Bug 获取与分析
+    type: agent
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: mcp-exe, instructions: 按云效工作项读取技能获取完整 Bug 内容、元信息和附件。 }
+        - { name: gitnexus, instructions: 使用 GitNexus 追踪相关代码和影响范围，辅助定位根因。 }
+      mcp:
+        - server: yunxiao
+          tools: [get_work_item, get_workitem_file]
+          required: true
+          instructions: 从云效读取用户指定的 Bug 工作项及其附件。
+          inputs:
+            - { id: workItemIds, label: 云效工作项 ID（多个用逗号分隔）, type: text, placeholder: "例如 12345,12346" }
+      order: [skill:mcp-exe, mcp:yunxiao, skill:gitnexus]
+    instructions: |
+      支持一次处理多个 Bug。使用已保存的 userInputs.workItemIds，按逗号分隔后逐条获取完整内容、验收描述和附件；不要凭标题猜测或重复询问。
+      获取 Bug 需要云效 MCP，分析代码需要 GitNexus；资源选择时使用「全部」或同时选中这两项，缺少任一项就暂停并说明缺失，不能凭记忆补造。
+      对每条候选 Bug 使用 GitNexus 分析相关符号、调用链和影响面，并回到源码核实。
+      判断是否为可复现的产品缺陷，排除重复项、误用、环境问题或需求变更；尚不能确认的事实标明待核实。
+      对判定为真实缺陷的条目执行 `lm-spec bug add --source-id <云效ID> --title "<标题>" [--url "<工作项地址>"]`，
+      然后把完整需求、复现信息、源码依据和分析结论写入各自的 `{designDir}/bugfix/<bugId>.md`。
+      每个 Bug 单独一份文档；不要另建汇总报告、分析报告或任务计划文档。暂不能判定为 Bug 的条目说明原因，不登记修复任务。
+      本节点只分析和登记待确认 Bug，不修改代码、不创建 task。整理完后执行 lm-spec node complete bug-analysis。
+
+  - id: bug-approval
+    name: 确认 Bug 判断
+    type: approval
+    bugApproval: true
+    dependsOn: [bug-analysis]
+    inputs:
+      - { node: bug-analysis, artifact: conversation }
+    prompt: 请逐条确认本批次登记的 Bug 是否属于需要修复的真实缺陷；确认后才进入任务拆分。
+
+  - id: fix-split
+    name: 修复任务拆分
+    type: agent
+    taskSplit: true
+    taskTarget: fix-implementation
+    executionModeRequired: true
+    dependsOn: [bug-approval]
+    inputs:
+      - { node: bug-approval, artifact: decision }
+    instructions: |
+      只为已确认的 Bug 登记最少量的可执行修复 task。task 描述保持简短，写明目标、范围和验收条件；
+      详细根因、TDD、验证证据与 review 均写回对应 Bug 文档，不复制到 task 或另建计划文档。
+      一个 task 可以通过 `--bugs bug-0001,bug-0002` 关联多个 Bug；一个 Bug 也可关联多个 task。ID 使用 bug add 返回的实际值。
+      每个 task 选择执行方式并登记到本节点，归属 fix-implementation：
+      `lm-spec task add fix-split --title "简短修复目标" --bugs BUG-001 --mode inline`
+      或 `--mode subagent`；按实际依赖、资源、修改范围和无冲突情况填写 `--depends-on`、`--resource`、`--write-scope`、`--parallel`。
+      不为每个 Bug 机械创建一个 task；只有修改边界或验收目标需要独立执行时才拆开。完成登记后在聊天窗汇报 Bug 与 task 关联，再执行 lm-spec node complete fix-split。
+
+  - id: fix-implementation
+    name: 修复实现
+    type: agent
+    taskExecution: true
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: test-driven-development, instructions: 对修复行为先建立失败证据，再做最小修复并复测。 }
+      mcp: []
+      order: [skill:test-driven-development]
+    dependsOn: [fix-split]
+    inputs:
+      - { node: bug-approval, artifact: decision }
+    instructions: |
+      只执行 fix-split 已登记并归属本节点的 task，遵守任务范围、依赖和并行声明。
+      对每个关联 Bug 按 TDD 修复：先在 Bug 文档记录能复现问题的测试或检查及失败结果，再实现最小修改并记录通过结果。
+      将具体改动、测试命令和红绿证据写到对应 `{designDir}/bugfix/<bugId>.md` 的实现与 TDD 章节。
+      task 结果文件只写简短完成摘要和关联 Bug 文档路径，不重复详细证据。完成后按任务简报提交 task；主 Agent 负责 review。
+      本节点状态由所属 task 的 review 结果推导，不执行 node complete。
+
+  - id: fix-validation
+    name: 修复验证与总结
+    type: agent
+    dependsOn: [fix-implementation]
+    resourceSelection:
+      mode: choose
+      inputs:
+        - { id: validationMode, label: 验证方式, type: select, options: [{ value: automatic, label: 自动浏览器验证, description: 使用 browser-verification 检查页面交互。 }, { value: manual, label: 手动验证, description: 由用户按验收步骤操作并提供结果。 }] }
+      skills:
+        - { name: browser-verification, instructions: 选择此技能表示自动浏览器验证；选择“都不选”表示手动验证。仅在用户选择后读取并遵循该技能。 }
+      mcp: []
+      order: [skill:browser-verification]
+    inputs:
+      - { node: bug-approval, artifact: decision }
+      - { node: fix-implementation, artifact: results }
+    instructions: |
+      按已保存的 userInputs.validationMode 执行。automatic 表示自动浏览器验证，manual 表示手动验证；不要重复询问或改写用户选择。
+      仅当 Bug 涉及可访问的页面交互时执行自动浏览器验证。如果用户选 automatic 但当前环境没有 browser-verification 技能，暂停说明并等待用户补齐技能或重新选择 manual。
+      用户选择前不要读取 browser-verification 技能、操作浏览器或开始验证。若问题不涉及浏览器页面，说明原因并采用用户选定的验证方式；
+      页面或服务不可用时不要自行启动服务，记录为未验证或阻塞，不推断为通过。
+      对每个已确认 Bug 核对修复结果、验收条件、TDD 红绿证据和任务 review；把验证方式、步骤、命令/页面证据、结论及限制写入同一份 `{designDir}/bugfix/<bugId>.md`。
+      不创建额外验证报告或汇总文档。在聊天窗逐条给出 Bug 结论和证据位置，写入完成后执行 lm-spec node complete fix-validation。

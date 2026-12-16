@@ -1,5 +1,9 @@
 # lm-spec 执行宿主（Agent）信息
-# 记录每个宿主把 MCP 配在哪、用什么格式，以及探测时该读哪些位置。
+# capabilities.host 记录宿主原生能力；capabilities.lmSpec 记录 lm-spec 适配器已接通的能力。
+# operations 是适配器主动调用的操作；hooks 是宿主生命周期事件及 lm-spec 的事件接入情况。
+# implementationEvidence 单独列出实现代码位置，不作为能力值；`lm-spec view agents` 还会显示适配器实时能力。
+# 能力状态：布尔值表示支持/不支持；conditional 表示有条件可用；unverified 表示尚未核实。
+# MCP 配置部分记录每个宿主把 MCP 配在哪、用什么格式，以及探测时该读哪些位置。
 # mcp config 按这里决定写哪个文件，probe 按这里决定读哪些文件，两处共用同一份事实。
 #
 # 路径占位符：{home} 用户主目录，{appData} 漫游应用数据目录，{root} 项目工作区，{profile} DSH profile 名。
@@ -18,6 +22,77 @@ agents:
     profilePath: "{appData}/Code/User/profiles/{profile}/mcp.json"
     probeGlob: "{appData}/Code/User/profiles/*/mcp.json"
     note: 写入后可能需要重载 VS Code 窗口才生效。
+    # 以下字段注释定义通用结构；Codex、DSH、Cursor 中的同名字段含义相同。
+    capabilities:
+      # 宿主产品原生提供的能力，不代表 lm-spec 已接通。
+      host:
+        # 宿主与用户交互的能力。
+        interaction:
+          # 宿主提供的原生提问 UI 或 API。
+          native:
+            # true/false 表示支持/不支持；conditional 表示有条件可用；unverified 表示尚未核实。
+            status: conditional
+            # 原生提问方法或 API 名称。
+            methods: [vscode/askQuestion, window.showInputBox, window.showQuickPick]
+            # 方法的适用条件、限制或尚未接通的环节。
+            limits: ["vscode/askQuestion 目前见于 VS Code Local harness 的 prompt-file 文档", "window.showInputBox/showQuickPick 是扩展 API，需扩展实现，Agent 本身不能直接调用"]
+            # 支持上述能力声明的文档链接。
+            evidence: ["https://code.visualstudio.com/docs/agent-customization/prompt-files#reference-files"]
+          # 无法使用原生提问时，是否可在普通聊天中提问并等待回答。
+          conversationalFallback: true
+        # 宿主生命周期 hooks；status 表示支持状态，events 列出事件名，limitations 说明限制。
+        hooks:
+          status: conditional
+          events: [agentStop]
+          limitations: [受 Copilot hooks 策略与运行环境控制]
+      # lm-spec 适配器实际实现并接通的能力。
+      lmSpec:
+        # 是否注册该宿主适配器；true 不代表所有操作均受支持。
+        adapterRegistered: true
+        # 适配器主动执行的宿主操作，不是宿主主动触发的 hooks。
+        operations:
+          start: true          # 启动任务
+          queryStatus: false   # 查询宿主真实运行状态
+          readResult: false    # 从宿主读取执行结果
+          cancel: false        # 取消宿主中的执行
+          resume: false        # 续接原宿主会话
+        # 宿主会话标识与续接身份校验能力。
+        session:
+          sessionId: false       # 是否能取得稳定的宿主会话 ID
+          verifiedResume: false  # 是否能确认续接的是原会话
+          # 有此字段时表示续接前校验工作区必须匹配。
+        subagent:
+          nativeHandoff: false  # 是否支持宿主原生子代理委派
+          startsChat: true      # 是否可启动一个新聊天来执行任务
+        # 资源如何传递给 Agent，以及 MCP 工具是否经实际核实。
+        resources:
+          skills:
+            transport: attached_files  # 技能传输方式
+            contentIncluded: true      # 是否包含技能正文
+          mcp:
+            transport: declaration_and_context_file  # MCP 声明和上下文的传递方式
+            toolAvailabilityVerified: false          # 是否确认宿主实际提供对应工具
+        # 任务账本与 Agent 的集成能力；hostStatusQuery 表示是否能查询宿主真实状态。
+        taskLedger:
+          progressReport: true     # Agent 是否能报告任务进度
+          structuredSubmit: true   # Agent 是否能按结构提交结果
+          hostStatusQuery: false   # 是否能从宿主查询真实运行状态
+        # 原生提问桥接、聊天兜底及回答保存方式。
+        interaction:
+          nativeBridge: false                    # lm-spec 是否已接通宿主原生提问 API
+          promptFallback: true                   # 是否可退回普通聊天提问
+          answerPersistedBy: "lm-spec node input" # 用户回答写入账本的机制
+        # lm-spec 实际接入的宿主 hooks；handledEvents 列出已处理事件。
+        hooks:
+          integrated: true # 是否已订阅并处理宿主 hooks
+          handledEvents: [agentStop]
+    # 能力声明对应的实现代码位置，仅供核查，不参与能力判断；子字段按实现领域归类。
+    implementationEvidence:
+      adapter: [src/adapters/copilot/adapter.ts]
+      resourceInjection: [src/adapters/copilot/adapter.ts, src/tasks/brief.ts]
+      taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts]
+      userInputCollection: [src/nodes/prompt.ts, src/nodes/user-inputs.ts, src/cli/commands/node.ts]
+      hooks: [src/adapters/copilot/hooks/stop.ts]
 
   codex:
     display: Codex
@@ -26,6 +101,62 @@ agents:
     shared: "{home}/.codex/config.toml"
     tomlSection: mcp_servers
     note: 只有用户级配置；服务段写作 [mcp_servers.<名>]。
+    # capabilities 字段含义见 Copilot 的 schema 注释；这里填写 Codex 的实际值。
+    capabilities:
+      host:
+        interaction:
+          native:
+            status: conditional
+            methods: [request_user_input]
+            limits: ["仅根会话可调用", "受当前 Codex 协作模式和宿主可用工具限制"]
+          conversationalFallback: true
+        subagent:
+          native:
+            status: conditional # Codex 原生子代理由当前主会话调用，CLI 只准备交接包
+            methods: [当前主会话可用的原生子代理委派工具]
+            limits: ["lm-spec CLI 只生成交接包；是否能启动取决于当前 Codex 主会话提供的工具"]
+        hooks:
+          status: unverified
+          events: []
+          limitations: []
+      lmSpec:
+        adapterRegistered: true
+        operations:
+          start: true
+          queryStatus: false
+          readResult: false
+          cancel: false
+          resume: true
+        session:
+          sessionId: true
+          verifiedResume: true
+          workspaceMustMatch: true
+        subagent:
+          nativeHandoff: true # 适配器输出交接包，不直接启动子代理
+          startsIndependentExecution: false
+        resources:
+          skills:
+            transport: prompt_content
+            contentIncluded: true
+          mcp:
+            transport: prompt_declaration
+            toolAvailabilityVerified: false
+        taskLedger:
+          progressReport: true
+          structuredSubmit: true
+          hostStatusQuery: false
+        interaction:
+          nativeBridge: false
+          promptFallback: true
+          answerPersistedBy: "lm-spec node input"
+        hooks:
+          integrated: false
+          handledEvents: []
+    implementationEvidence:
+      adapter: [src/adapters/codex/adapter.ts]
+      resourceInjection: [src/adapters/codex/adapter.ts, src/tasks/brief.ts]
+      taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts]
+      userInputCollection: [src/nodes/prompt.ts, src/nodes/user-inputs.ts, src/cli/commands/node.ts]
 
   dsh:
     display: DeepSeek Harness
@@ -37,6 +168,58 @@ agents:
     # 探测时扫描全部 profile，不只看默认那个。
     probeGlob: "{home}/.dsh/profiles/*/cordis.patch.yml"
     note: 只有用户级配置；cordis.yml 由 bundle 组合，改动应写 cordis.patch.yml。支持热替换。
+    # capabilities 字段含义见 Copilot 的 schema 注释；这里填写 DSH 的实际值。
+    capabilities:
+      host:
+        interaction:
+          native:
+            status: true
+            methods: [ctx.userQuestions.ask, ask_user_question]
+            limits: ["仅普通会话根 Agent 可提问；委派子代理不能直接提问"]
+          conversationalFallback: true
+        hooks:
+          status: unverified
+          events: []
+          limitations: []
+      lmSpec:
+        adapterRegistered: true
+        operations:
+          start: true
+          queryStatus: true
+          readResult: true
+          cancel: false
+          resume: true
+        session:
+          sessionId: true
+          verifiedResume: true
+          workspaceMustMatch: true
+        subagent:
+          nativeHandoff: true
+          method: lm_spec_start_subagent
+          liveStatusReport: true
+        resources:
+          skills:
+            transport: subagent_handoff
+            contentIncluded: true
+          mcp:
+            transport: subagent_handoff
+            toolAvailabilityVerified: false
+        taskLedger:
+          progressReport: true
+          structuredSubmit: true
+          hostStatusQuery: true
+        interaction:
+          nativeBridge: false
+          promptFallback: true
+          answerPersistedBy: "lm-spec node input"
+        hooks:
+          integrated: false
+          handledEvents: []
+    implementationEvidence:
+      adapter: [src/adapters/dsh/adapter.ts, src/adapters/dsh/hooks/subagent-handoff.ts]
+      resourceInjection: [src/adapters/dsh/hooks/subagent-handoff.ts, src/tasks/brief.ts]
+      taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts, src/tasks/status.ts]
+      userInputCollection: [src/nodes/prompt.ts, src/nodes/user-inputs.ts, src/cli/commands/node.ts]
 
   cursor:
     display: Cursor
@@ -45,6 +228,49 @@ agents:
     project: "{root}/.cursor/mcp.json"
     shared: "{home}/.cursor/mcp.json"
     note: 位置按通用 mcpServers 约定，未在本机实测。
+    # capabilities 字段含义见 Copilot 的 schema 注释；这里填写 Cursor 的实际值。
+    capabilities:
+      host:
+        interaction:
+          native:
+            status: unverified
+            methods: []
+          conversationalFallback: unverified
+        hooks:
+          status: unverified
+          events: []
+          limitations: []
+      lmSpec:
+        adapterRegistered: false
+        operations:
+          start: false
+          queryStatus: false
+          readResult: false
+          cancel: false
+          resume: false
+        subagent:
+          nativeHandoff: false
+        resources:
+          skills:
+            transport: unsupported
+          mcp:
+            transport: mcp_configuration_only
+        taskLedger:
+          progressReport: false
+          structuredSubmit: false
+          hostStatusQuery: false
+        interaction:
+          nativeBridge: false
+          promptFallback: false
+          answerPersistedBy: unsupported
+        hooks:
+          integrated: false
+          handledEvents: []
+    implementationEvidence:
+      adapter: []
+      resourceInjection: []
+      taskProgressAndSubmit: []
+      userInputCollection: []
 
 # 与宿主无关的通用项目级位置：任何宿主都可能读，探测时一并纳入。
 projectFallbacks:

@@ -45,6 +45,38 @@ test('内置宿主清单登记四个宿主，且只写锚点路径不写本机�
     assert.equal(agentDefinition(registry, 'codex').tomlSection, 'mcp_servers');
     assert.equal(agentDefinition(registry, 'dsh').defaultProfile, 'headless');
     assert.equal(registry.projectFallbacks[0].path, '{root}/.mcp.json');
+    const copilot = agentDefinition(registry, 'copilot').capabilities;
+    const codex = agentDefinition(registry, 'codex').capabilities;
+    const dsh = agentDefinition(registry, 'dsh').capabilities;
+    const cursor = agentDefinition(registry, 'cursor').capabilities;
+    assert.equal(copilot.lmSpec.adapterRegistered, true);
+    assert.equal(copilot.lmSpec.operations.resume, false);
+    assert.equal(copilot.lmSpec.interaction.nativeBridge, false);
+    assert.equal(copilot.host.hooks.status, 'conditional');
+    assert.deepEqual(copilot.host.hooks.events, ['agentStop']);
+    assert.equal(copilot.lmSpec.hooks.integrated, true);
+    assert.deepEqual(copilot.lmSpec.hooks.handledEvents, ['agentStop']);
+    assert.equal(copilot.lmSpec.codeEvidence, undefined, '实现证据不应和 lm-spec 能力混在一起');
+    assert.ok(agentDefinition(registry, 'copilot').implementationEvidence);
+    assert.equal(codex.lmSpec.operations.resume, true);
+    assert.equal(codex.lmSpec.operations.queryStatus, false);
+    assert.equal(codex.host.subagent.native.status, 'conditional');
+    assert.equal(codex.lmSpec.subagent.nativeHandoff, true);
+    assert.equal(codex.lmSpec.subagent.startsIndependentExecution, false);
+    assert.equal(dsh.lmSpec.operations.queryStatus, true);
+    assert.equal(dsh.lmSpec.subagent.nativeHandoff, true);
+    assert.equal(cursor.lmSpec.adapterRegistered, false);
+    const packageRoot = path.resolve(path.dirname(registry.file), '..');
+    for (const agent of Object.values(registry.agents)) {
+      assert.ok(agent.capabilities.host.hooks, `${agent.id} 必须声明宿主 hooks 能力`);
+      assert.equal(typeof agent.capabilities.lmSpec.hooks.integrated, 'boolean', `${agent.id} 必须声明 lm-spec hooks 接入状态`);
+      assert.ok(Array.isArray(agent.capabilities.lmSpec.hooks.handledEvents), `${agent.id} 必须列出 lm-spec 处理的 hooks 事件`);
+      const evidence = agent.implementationEvidence;
+      assert.ok(evidence, `${agent.id} 必须有实现证据清单`);
+      for (const files of Object.values(evidence)) {
+        for (const file of files) await readFile(path.join(packageRoot, file), 'utf8');
+      }
+    }
     // 清单要在别人机器上直接可用，出现本机路径就会指向无效位置。
     const raw = await readFile(registry.file, 'utf8');
     for (const fragment of ['D:/', 'D:\\', 'C:/', 'C:\\', '/Users/', '12032']) {
@@ -205,6 +237,42 @@ test('清单校验拒绝写死路径、未知锚点与缺字段的宿主定义',
     await assert.rejects(() => loadAgents(project), /必须声明 probeGlob/);
     await writeFile(file, 'version: 1\nagents: {}\nprojectFallbacks:\n  - path: "{root}/.mcp.json"\n    format: json\n');
     await assert.rejects(() => loadAgents(project), /必须声明 container/);
+  } finally {
+    restore(previous);
+    await cleanupWorkspace(root);
+  }
+});
+
+test('清单校验 host hooks、lmSpec hooks 与实现证据结构', async () => {
+  const { root, project, previous } = await sandbox();
+  const file = path.join(project, '.spec', 'agents.yaml');
+  const entry = capabilities => [
+    'version: 1', 'agents:', '  x:', '    format: json', '    container: mcpServers', '    project: "{root}/.x/mcp.json"',
+    '    capabilities:', ...capabilities.split('\n').map(line => `      ${line}`), '',
+  ].join('\n');
+  try {
+    await writeFile(file, entry('host:\n  hooks:\n    status: unknown'), 'utf8');
+    await assert.rejects(() => loadAgents(project), /hooks.status/);
+
+    await writeFile(file, entry('lmSpec:\n  hooks:\n    integrated: "yes"'), 'utf8');
+    await assert.rejects(() => loadAgents(project), /hooks.integrated/);
+
+    await writeFile(file, [
+      'version: 1', 'agents:', '  x:', '    format: json', '    container: mcpServers', '    project: "{root}/.x/mcp.json"',
+      '    implementationEvidence:', '      hooks: src/adapters/copilot/hooks/stop.ts', '',
+    ].join('\n'), 'utf8');
+    await assert.rejects(() => loadAgents(project), /implementationEvidence.hooks/);
+
+    await writeFile(file, [
+      'version: 1', 'agents:', '  x:', '    format: json', '    container: mcpServers', '    project: "{root}/.x/mcp.json"',
+      '    capabilities:', '      host:', '        hooks:', '          status: conditional', '          events: [agentStop]', '          limitations: [仅结束事件触发]',
+      '      lmSpec:', '        hooks:', '          integrated: true', '          handledEvents: [agentStop]',
+      '    implementationEvidence:', '      hooks: [src/adapters/copilot/hooks/stop.ts]', '',
+    ].join('\n'), 'utf8');
+    const agent = agentDefinition(await loadAgents(project), 'x');
+    assert.deepEqual(agent.capabilities.host.hooks.events, ['agentStop']);
+    assert.equal(agent.capabilities.lmSpec.hooks.integrated, true);
+    assert.deepEqual(agent.implementationEvidence.hooks, ['src/adapters/copilot/hooks/stop.ts']);
   } finally {
     restore(previous);
     await cleanupWorkspace(root);

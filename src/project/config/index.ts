@@ -8,6 +8,7 @@ export type { FeatureMode, FlowDefinition, PlainObject, ProjectConfig, UserConfi
 export { filterFlow, orderFlowNodeFields, resourceSet } from './flow-resources.js';
 
 import { deepMerge, isPlain } from './merge.js';
+import { resourceInputs } from './resource-inputs.js';
 export { deepMerge } from './merge.js';
 import { LEGACY_PROJECT_SETTINGS_PATH, PROJECT_SETTINGS_PATH, mergeProjectSettings } from './project-settings.js';
 
@@ -151,6 +152,38 @@ export function applyNodeResources(flow: FlowDefinition, name: string, config: P
         return { ...(isPlain(previous) ? previous : {}), ...entry };
       });
     }
-    return { ...node, prerequisites: next, resourceInstructions: instructions };
+    const selection = isPlain(node.resourceSelection) ? node.resourceSelection : undefined;
+    let resourceSelection = node.resourceSelection;
+    if (selection) {
+      const activeSkills = new Set(selection.mode === 'none' ? [] : Array.isArray(next.skills) ? next.skills as string[] : []);
+      const activeMcpEntries = selection.mode === 'none' ? [] : Array.isArray(next.mcp) ? next.mcp as any[] : [];
+      const activeMcps = new Set(activeMcpEntries.map(item => typeof item === 'string' ? item : item.server));
+      const activeTools = new Set(selection.mode === 'none' ? [] : Array.isArray(next.tools) ? next.tools as string[] : []);
+      const instructionMap = new Map(instructions.map(item => [item.resource, item.instructions]));
+      const skills = (Array.isArray(selection.skills) ? selection.skills : []).filter((item: any) => activeSkills.has(typeof item === 'string' ? item : item.name)).map((item: any) => {
+        const name = typeof item === 'string' ? item : item.name;
+        const instruction = instructionMap.get(name);
+        return typeof item === 'string' ? { name, ...(instruction ? { instructions: instruction } : {}) } : { ...item, ...(instruction ? { instructions: instruction } : {}) };
+      });
+      const presentSkills = new Set(skills.map((item: any) => item.name));
+      for (const name of activeSkills) if (!presentSkills.has(name)) skills.push({ name, ...(instructionMap.has(name) ? { instructions: instructionMap.get(name) } : {}) });
+      const mcp = (Array.isArray(selection.mcp) ? selection.mcp : []).filter((item: any) => activeMcps.has(typeof item === 'string' ? item : item.server)).map((item: any) => {
+        const server = typeof item === 'string' ? item : item.server;
+        const current = activeMcpEntries.find((entry: any) => (typeof entry === 'string' ? entry : entry.server) === server);
+        const instruction = instructionMap.get(server);
+        return { ...(typeof item === 'string' ? { server } : item), ...(typeof current === 'object' && current ? current : {}), ...(instruction ? { instructions: instruction } : {}) };
+      });
+      const presentMcps = new Set(mcp.map((item: any) => item.server));
+      for (const entry of activeMcpEntries) {
+        const server = typeof entry === 'string' ? entry : entry.server;
+        if (!presentMcps.has(server)) mcp.push({ ...(typeof entry === 'string' ? { server } : entry), ...(instructionMap.has(server) ? { instructions: instructionMap.get(server) } : {}) });
+      }
+      const tools = [...activeTools];
+      const validOrder = new Set([...skills.map((item: any) => `skill:${item.name}`), ...mcp.map((item: any) => `mcp:${item.server}`), ...tools.map(name => `tool:${name}`)]);
+      const order = (Array.isArray(selection.order) ? selection.order.filter((id: string) => validOrder.has(id)) : []) as string[];
+      for (const id of [...skills.map((item: any) => `skill:${item.name}`), ...mcp.map((item: any) => `mcp:${item.server}`), ...tools.map(name => `tool:${name}`)]) if (!order.includes(id)) order.push(id);
+      resourceSelection = { ...selection, skills, mcp, tools, order };
+    }
+    return { ...node, prerequisites: next, resourceInstructions: instructions, resourceSelection, ...(selection ? { userInputs: resourceInputs(resourceSelection as PlainObject) } : {}) };
   }) };
 }

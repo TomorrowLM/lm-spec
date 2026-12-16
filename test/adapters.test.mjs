@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createCodexAdapter, createCopilotAdapter, createDshAdapter, detectHost } from '../src/adapters/index.ts';
 import { launchCopilot, resolveCodeCommand } from '../src/adapters/copilot/launcher.ts';
+import { launchCodex } from '../src/adapters/codex/launcher.ts';
 import { DshJsonlSessionHook } from '../src/adapters/dsh/hooks/jsonl-session.ts';
 
 test('Copilot CLI 环境变量可覆盖项目配置的 command', () => {
@@ -30,6 +31,17 @@ test('Copilot CLI 已启动后立即以非零状态退出时报告启动失败',
       workspaceRoot: process.cwd(),
     }),
     /退出码 7/,
+  );
+});
+
+test('Codex CLI 启动握手失败或立即异常退出时不报告启动成功', async () => {
+  await assert.rejects(
+    () => launchCodex({ command: path.join(process.cwd(), 'missing-codex-cli'), args: [], workspaceRoot: process.cwd() }),
+    /无法启动 Codex CLI|异常退出/,
+  );
+  await assert.rejects(
+    () => launchCodex({ command: process.execPath, args: ['-e', 'process.exit(7)'], workspaceRoot: process.cwd() }),
+    /异常退出.*7/,
   );
 });
 
@@ -128,6 +140,28 @@ test('Codex 仅在 thread.started 回报相同 thread_id 时确认恢复', async
   });
   assert.equal(workspaceBlocked.status, 'blocked');
   assert.equal(launchCount, 0);
+});
+
+test('Codex 子代理交接包包含完整技能与 MCP 信息，且不启动嵌套 CLI', async () => {
+  let launches = 0;
+  const adapter = createCodexAdapter({ launch: async () => { launches++; throw new Error('不得启动嵌套 Codex'); } });
+  const handoff = await adapter.prepareSubagentHandoff({
+    workspaceRoot: 'D:/workspace', prompt: '执行任务并回写账本', taskId: 'task-1', designId: 'demo', runId: 'run-1',
+    label: '实现计数器', brief: '简报全文', files: ['D:/workspace/brief.md'],
+    resourceContext: {
+      mcpMode: 'gateway', resources: [],
+      skills: [{ name: 'test-driven-development', path: 'C:/skills/tdd/SKILL.md', content: '先写失败测试，再实现' }],
+      mcps: [{ server: 'yunxiao', tools: ['get_work_item'], required: true, instructions: '查询任务资料' }],
+      missingSkills: ['gitnexus'],
+    },
+  });
+  assert.equal(handoff.status, 'handoff');
+  assert.equal(handoff.tool, 'codex-native-subagent');
+  assert.match(handoff.arguments.prompt, /先写失败测试，再实现/);
+  assert.match(handoff.arguments.prompt, /yunxiao__get_work_item/);
+  assert.match(handoff.instructions, /不要启动 codex exec/);
+  assert.match(handoff.instructions, /gitnexus/);
+  assert.equal(launches, 0);
 });
 
 test('宿主检测将 VS Code Agent 视为线索而非直接认定 Copilot', () => {

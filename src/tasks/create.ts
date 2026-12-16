@@ -13,7 +13,7 @@ import { taskBrief } from './brief.js';
 export interface PreparedTaskNode { node: PlainObject; planner: PlainObject; ledger: Ledger; ledgerPath: string }
 export interface TaskCreationInput {
   nodeId: string; title: string; id?: string; dependsOn: string[]; resources: string[];
-  writeScope: string[]; agent: string; manual: boolean; mode?: 'inline' | 'subagent'; parallel: boolean;
+  writeScope: string[]; agent: string; manual: boolean; mode?: 'inline' | 'subagent'; parallel: boolean; bugIds?: string[];
 }
 
 /** Ensure the selected flow node is ready before accepting a new task. */
@@ -35,13 +35,20 @@ export async function prepareTaskNode(root: string, context: DesignContext, node
 /** Create the editable task brief and register the task in the ledger. */
 export async function createTask(root: string, context: DesignContext, prepared: PreparedTaskNode, input: TaskCreationInput): Promise<{ message: string; taskFile: string; resultFile: string; ledgerRevision: number }> {
   if (prepared.planner.executionModeRequired === true && !input.mode) throw new Error(`节点 ${prepared.planner.id} 必须显式使用 --mode inline|subagent 选择执行方式`);
+  const bugIds = input.bugIds ?? [];
+  if (new Set(bugIds).size !== bugIds.length) throw new Error('--bugs 中不能重复指定 Bug ID');
+  for (const bugId of bugIds) {
+    const bug = prepared.ledger.bugs?.find(item => item.id === bugId);
+    if (!bug) throw new Error(`Bug 不存在：${bugId}`);
+    if (bug.status !== 'confirmed') throw new Error(`Bug ${bugId} 尚未确认，不能登记修复任务`);
+  }
   const taskId = input.id ?? nextTaskId(prepared.ledger);
   validName(taskId, '任务 ID');
   const resultFile = taskResultPath(context, taskId, 1);
   const taskFile = path.posix.join(context.designRef, context.config.output.design.tasksDir ?? 'tasks', `${taskId}.md`);
   const taskAbsolute = await projectPath(root, taskFile);
   await mkdir(path.dirname(taskAbsolute), { recursive: true });
-  const taskDraft = { id: taskId, title: input.title, resultFile, attempt: 1, execution: {} };
+  const taskDraft = { id: taskId, title: input.title, bugIds, resultFile, attempt: 1, execution: {} };
   await writeFile(taskAbsolute, await taskBrief(context, prepared.node, taskDraft, prepared.ledger.title), { encoding: 'utf8', flag: 'wx' });
   const created = await runOperation(root, prepared.ledgerPath, {
     type: 'addTask',
@@ -49,7 +56,7 @@ export async function createTask(root: string, context: DesignContext, prepared:
       id: taskId, nodeId: prepared.node.id, title: input.title, dependsOn: input.dependsOn,
       resultFile, resources: input.resources, writeScope: input.writeScope, task: taskFile,
       execution: { mode: input.mode ?? (input.manual ? 'inline' : 'subagent'), agent: input.agent, parallel: input.parallel },
-    },
+    }, bugIds,
   });
   return { message: `任务已登记：${taskId}`, taskFile, resultFile, ledgerRevision: created.revision };
 }

@@ -24,6 +24,11 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 显式并行并等
   const implement = flow.nodes.find(node => node.id === 'p4-implement')
   const verify = flow.nodes.find(node => node.id === 'p5-verify')
   const review = flow.nodes.find(node => node.id === 'p5-review')
+  const discovery = flow.nodes.find(node => node.id === 'p1-discovery')
+
+  assert.deepEqual(discovery.resourceSelection.mcp[0].inputs.map(input => input.id), ['yunxiaoWorkItemId'])
+  assert.deepEqual(discovery.resourceSelection.mcp[1].inputs.map(input => input.id), ['figmaReference'])
+  assert.deepEqual(discovery.userInputs.map(input => input.whenResourceSelected), ['mcp:yunxiao', 'mcp:figma'])
 
   assert.equal(summary.outputs, undefined)
   assert.match(summary.instructions, /不生成文档/)
@@ -45,6 +50,8 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 显式并行并等
 
   assert.equal(implement.taskExecution, true)
   assert.equal(implement.taskSplit, undefined)
+  assert.deepEqual(implement.resourceSelection.skills, ['test-driven-development', 'gitnexus'])
+  assert.deepEqual(implement.resourceSelection.order, ['skill:test-driven-development', 'skill:gitnexus'])
   assert.doesNotMatch(implement.instructions, /请用户选择|task add/)
   assert.match(implement.instructions, /只执行.*已登记/)
   assert.equal(implement.outputs[0].template, 'front-end/task-result')
@@ -58,7 +65,10 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 显式并行并等
   assert.deepEqual(flow.nodes.find(node => node.id === 'p5-approval').dependsOn, ['p5-verify', 'p5-review'])
 
   const ledger = {
-    nodes: flow.nodes.map(node => ({ id: node.id, type: node.type, status: 'pending', dependsOn: node.dependsOn ?? [] })),
+    nodes: flow.nodes.map(node => ({
+      id: node.id, type: node.type, status: 'pending', dependsOn: node.dependsOn ?? [],
+      ...(['p5-verify', 'p5-review'].includes(node.id) ? { inputAnswers: { resources: [] } } : {}),
+    })),
     tasks: [], mergedApprovals: [], mergeWindow: [],
   }
   const statuses = new Map(deriveFlowView(ledger, flow).nodes.map(node => [node.id, node.status]))

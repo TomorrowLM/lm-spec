@@ -81,7 +81,7 @@ test('初始化建立基线，随后可把团队配置的修改同步到流程',
     const update = await sync(root, 'config');
     assert.equal(update.status, 0, update.stderr);
     const flow = parse(await readFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'utf8'));
-    assert.deepEqual(flow.nodes.find(item => item.id === 'discovery').prerequisites.skills, ['brainstorming']);
+    assert.deepEqual(flow.nodes.find(item => item.id === 'discovery').resourceSelection.skills.map(skill => typeof skill === 'string' ? skill : skill.name), ['brainstorming']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

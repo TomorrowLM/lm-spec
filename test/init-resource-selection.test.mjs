@@ -43,9 +43,11 @@ test('明确选择的资源写入团队默认；流程源声明保持解耦', as
     await applyInit(project, preview);
     const flow = parse(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
     const summary = flow.nodes.find(node => node.id === 'p2-summary');
-    assert.ok(summary.prerequisites.skills.includes('api-contract'), '源流程保留团队资源声明');
+    assert.ok(summary.resourceSelection.skills.some(skill => (typeof skill === 'string' ? skill : skill.name) === 'api-contract'), '源流程保留团队资源声明');
+    assert.equal(flow.nodes.find(node => node.id === 'p1-discovery').resourceSelection.mcp.find(item => item.server === 'yunxiao').inputs[0].id, 'yunxiaoWorkItemId', '资源输入保存在对应 MCP 项');
     const effectiveFlow = parse(await readFile(path.join(project, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8'));
     assert.ok(effectiveFlow.nodes.some(node => node.id === 'p2-document'), '初始化生成可执行流程缓存');
+    assert.equal(effectiveFlow.nodes.find(node => node.id === 'p1-discovery').resourceSelection.mcp.find(item => item.server === 'yunxiao').inputs[0].id, 'yunxiaoWorkItemId', '缓存保留 MCP 专属输入');
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
     assert.deepEqual(teamConfig.resources.skills, ['brainstorming']);
     assert.deepEqual(teamConfig.resources.mcps, ['yunxiao']);
@@ -60,7 +62,7 @@ test('明确选择的资源写入团队默认；流程源声明保持解耦', as
     assert.ok(!swaggerPreview.removed.some(item => item.name === 'lm-swagger'));
     await applyInit(swaggerProject, swaggerPreview);
     const swaggerFlow = parse(await readFile(path.join(swaggerProject, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8'));
-    assert.equal(swaggerFlow.nodes.find(node => node.id === 'p2-summary').prerequisites.mcp[0].server, 'lm-swagger');
+    assert.equal(swaggerFlow.nodes.find(node => node.id === 'p2-summary').resourceSelection.mcp.find(item => item.server === 'lm-swagger').server, 'lm-swagger');
 
     const original = 'name: custom\nvariables: { skill: api-contract, server: swagger }\nnodes:\n  - id: a\n    type: agent\n    prerequisites:\n      skills: ["{flow.skill}"]\n      mcp: ["{flow.server}"]\n';
     const existingFlow = path.join(existing, '.spec', 'flows', 'custom.yaml');

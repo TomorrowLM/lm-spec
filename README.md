@@ -71,18 +71,28 @@ lm-spec init
 
 流程节点在每个 `outputs[]` 中显式填写完整模板 ID。所有内置模板都按流程命名空间存放，例如 `standard/requirements`、`standard/evidence` 和 `front-end/feature-design`；内置文件放在 `assets/templates/<流程>/<模板名>.md`，项目定制副本默认从 `.spec/templates/<流程>/<模板名>.md` 读取，也可由 `.spec/project.yaml` 的 `templates.dir` 改写。项目文件只覆盖同 ID 模板，不跨流程回退。初始化时只复制所选流程引用的模板；可用 `lm-spec template front-end/feature-design` 查看指定骨架。
 
-某些节点只会按任务需要使用部分技能或 MCP 时，可在流程节点设置 `resourceSelection: true`。节点输入卡会要求 Agent 在聊天窗展示“全部”、各项资源和“都不选”，等用户选择后再执行；未设置该字段时沿用默认行为，读取全部已声明资源。资源选项来自该节点的 `prerequisites`，不会更改项目安装清单。
+节点的技能、MCP、工具、执行顺序及用户输入统一写在 `resourceSelection` 下。`mode` 可设为 `choose`（询问用户）、`all`（使用全部声明资源）或 `none`（不启用资源）；`skills`、`mcp`、`tools` 分别声明资源，`order` 用 `skill:<name>`、`mcp:<server>`、`tool:<name>` 指定执行顺序。资源专属说明和输入放在对应技能或 MCP 项内；`resourceSelection.inputs` 只放与具体资源无关的通用输入。旧流程的 `prerequisites`、`resourceInstructions` 和 `userInputs` 仍可读取；新格式不使用 `steps`。
 
 ```yaml
 - id: p1-discovery
   type: agent
-  resourceSelection: true
-  prerequisites:
+  resourceSelection:
+    mode: choose
     skills: [brainstorming]
     mcp:
-      - { server: yunxiao, tools: [get_work_item, get_workitem_file], required: false }
-      - { server: figma, tools: [get_node], required: false }
+      - server: yunxiao
+        tools: [get_work_item, get_workitem_file]
+        required: false
+        inputs:
+          - { id: workItemId, label: 云效工作项 ID, type: text, required: false }
+      - server: figma
+        tools: [get_node]
+        required: false
+        inputs:
+          - { id: figmaReference, label: Figma 设计稿地址或节点 ID, type: text, required: true }
     tools: [read, search]
+    order: [skill:brainstorming, mcp:yunxiao, mcp:figma, tool:read, tool:search]
+    inputs: []
 ```
 
 ## 团队配置与个人配置

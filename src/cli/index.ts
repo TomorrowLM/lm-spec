@@ -33,8 +33,8 @@ import { registerProject } from '../project/workbench/registry.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from './shared.js';
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
-import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskReset, commandTaskConfigure, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
-import { commandNodeComplete, commandNodePrompt } from './commands/node.js';
+import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskReset, commandTaskConfigure, commandBugAdd, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
+import { commandNodeComplete, commandNodeInput, commandNodePrompt } from './commands/node.js';
 import { commandUpgrade } from './commands/user.js';
 import { commandFlowActiveTasks, commandFlowWait } from './commands/flow.js';
 import { commandChangeGlobal, commandChangeUser } from './commands/change.js';
@@ -188,14 +188,20 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'lm-spec task reset <taskId[,taskId...]> --note "原因" [--design <slug>]',
     'lm-spec task configure --task-scopes "taskId=绝对路径;taskId=绝对路径" --mode subagent --parallel --note "原因" [--design <slug>]',
     'lm-spec task progress <taskId> --message "..." [--source agent|host] [--host-status running|completed|failed|unknown] [--tool "..."] [--run-id <id>] [--session-id <id>] [--design <slug>]',
-    'lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent] [--manual] [--parallel --write-scope path,...]',
+    'lm-spec task add <node> --title "..." [--id task-x] [--bugs BUG-001,BUG-002] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent] [--manual] [--parallel --write-scope path,...]',
     'lm-spec task list [--status <state>]',
     'lm-spec task show <taskId>',
     '',
     'taskSplit 节点可按 taskTarget 将编码 task 登记到 taskExecution 节点；普通 agent/check 阶段用 node complete 登记 outputs；execution.mode 选择 agent 节点执行方式，execution.parallel/group 标记同依赖的子代理并行组。',
   ],
+  bug: [
+    'lm-spec bug add --source-id <云效工作项ID> --title "..." [--url <工作项地址>] [--design <slug>]',
+    '',
+    '仅用于 bugfix 流程；按 bugfix/bug-record 模板创建单 Bug 文档，并登记到需求 tasks.json 的 bugs 列表。',
+  ],
   node: [
     'lm-spec node prompt <node> [--design <slug>]   输出就绪节点输入卡，执行前原文展示到聊天窗',
+    'lm-spec node input <node> --answers-json <JSON> [--design <slug>]   校验并保存聊天窗收集的节点输入',
     'lm-spec node complete <node> [--design <slug>]   校验已声明的 outputs 并登记阶段完成',
   ],
   feature: [
@@ -272,11 +278,18 @@ export async function main(argv: string[]): Promise<void> {
     await handler(root, parsed);
     return;
   }
+  if (name === 'bug') {
+    const sub = parsed.positional.shift();
+    if (sub !== 'add') throw new Error('bug 需要 add');
+    await commandBugAdd(root, parsed);
+    return;
+  }
   if (name === 'node') {
     const sub = parsed.positional.shift();
     if (sub === 'prompt') await commandNodePrompt(root, parsed);
+    else if (sub === 'input') await commandNodeInput(root, parsed);
     else if (sub === 'complete') await commandNodeComplete(root, parsed);
-    else throw new Error('node 需要 prompt|complete');
+    else throw new Error('node 需要 prompt|input|complete');
     return;
   }
   if (name === 'flow') {

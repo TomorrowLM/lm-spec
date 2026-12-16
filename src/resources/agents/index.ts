@@ -26,6 +26,10 @@ export interface AgentDefinition {
   probeGlob?: string;
   profilePath?: string;
   note?: string;
+  /** Host-native capabilities and capabilities integrated by the lm-spec adapter. */
+  capabilities?: PlainObject;
+  /** Source files supporting the declared lm-spec integrations. */
+  implementationEvidence?: PlainObject;
 }
 
 export interface ProjectFallback {
@@ -48,6 +52,71 @@ function object(value: unknown, label: string): PlainObject {
 
 function optionalText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+const CAPABILITY_STATES = ['conditional', 'unverified'];
+
+function validateCapabilityState(value: unknown, label: string): void {
+  if (typeof value !== 'boolean' && !(typeof value === 'string' && CAPABILITY_STATES.includes(value))) {
+    throw new Error(`${label} 必须是 true、false、conditional 或 unverified`);
+  }
+}
+
+function validateStringList(value: unknown, label: string): void {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.trim())) throw new Error(`${label} 必须是字符串列表，且每个元素都不能为空`);
+}
+
+function validateCapabilities(id: string, value: unknown): PlainObject {
+  const capabilities = object(value, `宿主 ${id} capabilities`);
+  if (capabilities.host !== undefined) {
+    const host = object(capabilities.host, `宿主 ${id} capabilities.host`);
+    if (host.interaction !== undefined) {
+      const interaction = object(host.interaction, `宿主 ${id} capabilities.host.interaction`);
+      if (interaction.native !== undefined) {
+        const native = object(interaction.native, `宿主 ${id} capabilities.host.interaction.native`);
+        if (native.status !== undefined) validateCapabilityState(native.status, `宿主 ${id} host.interaction.native.status`);
+        for (const key of ['methods', 'limits', 'evidence']) if (native[key] !== undefined) validateStringList(native[key], `宿主 ${id} host.interaction.native.${key}`);
+      }
+      if (interaction.conversationalFallback !== undefined) validateCapabilityState(interaction.conversationalFallback, `宿主 ${id} host.interaction.conversationalFallback`);
+    }
+    if (host.subagent !== undefined) {
+      const subagent = object(host.subagent, `宿主 ${id} capabilities.host.subagent`);
+      if (subagent.native !== undefined) {
+        const native = object(subagent.native, `宿主 ${id} capabilities.host.subagent.native`);
+        if (native.status !== undefined) validateCapabilityState(native.status, `宿主 ${id} host.subagent.native.status`);
+        for (const key of ['methods', 'limits', 'evidence']) if (native[key] !== undefined) validateStringList(native[key], `宿主 ${id} host.subagent.native.${key}`);
+      }
+    }
+    if (host.hooks !== undefined) {
+      const hooks = object(host.hooks, `宿主 ${id} capabilities.host.hooks`);
+      if (hooks.status !== undefined) validateCapabilityState(hooks.status, `宿主 ${id} host.hooks.status`);
+      for (const key of ['events', 'limitations']) if (hooks[key] !== undefined) validateStringList(hooks[key], `宿主 ${id} host.hooks.${key}`);
+    }
+  }
+  if (capabilities.lmSpec !== undefined) {
+    const lmSpec = object(capabilities.lmSpec, `宿主 ${id} capabilities.lmSpec`);
+    if (lmSpec.adapterRegistered !== undefined && typeof lmSpec.adapterRegistered !== 'boolean') throw new Error(`宿主 ${id} lmSpec.adapterRegistered 必须是布尔值`);
+    if (lmSpec.operations !== undefined) {
+      const operations = object(lmSpec.operations, `宿主 ${id} capabilities.lmSpec.operations`);
+      for (const operation of ['start', 'queryStatus', 'readResult', 'cancel', 'resume']) {
+        if (operations[operation] !== undefined && typeof operations[operation] !== 'boolean') throw new Error(`宿主 ${id} lmSpec.operations.${operation} 必须是布尔值`);
+      }
+    }
+    if (lmSpec.hooks !== undefined) {
+      const hooks = object(lmSpec.hooks, `宿主 ${id} capabilities.lmSpec.hooks`);
+      if (hooks.integrated !== undefined && typeof hooks.integrated !== 'boolean') throw new Error(`宿主 ${id} lmSpec.hooks.integrated 必须是布尔值`);
+      if (hooks.handledEvents !== undefined) validateStringList(hooks.handledEvents, `宿主 ${id} lmSpec.hooks.handledEvents`);
+    }
+    if (lmSpec.codeEvidence !== undefined) throw new Error(`宿主 ${id} 的实现证据应放在 implementationEvidence，不能放在 lmSpec.codeEvidence`);
+  }
+  return capabilities;
+}
+
+function validateImplementationEvidence(id: string, value: unknown): PlainObject | undefined {
+  if (value === undefined) return undefined;
+  const evidence = object(value, `宿主 ${id} implementationEvidence`);
+  for (const [category, files] of Object.entries(evidence)) validateStringList(files, `宿主 ${id} implementationEvidence.${category}`);
+  return evidence;
 }
 
 const FORMATS: AgentFormat[] = ['json', 'toml', 'dsh-patch'];
@@ -86,6 +155,8 @@ function parseRegistry(raw: string, file: string): AgentRegistry {
     // 按 profile 分目录的宿主必须给出扫描模板，否则探测会把 {profile} 展开成空串，指向不存在的位置。
     const probeGlob = item.probeGlob === undefined ? undefined : pathTemplate(item.probeGlob, `宿主 ${id} 的 probeGlob`);
     const profilePath = item.profilePath === undefined ? undefined : pathTemplate(item.profilePath, `宿主 ${id} 的 profilePath`);
+    const capabilities = item.capabilities === undefined ? undefined : validateCapabilities(id, item.capabilities);
+    const implementationEvidence = validateImplementationEvidence(id, item.implementationEvidence);
     if (profilePath && (!profilePath.includes('{profile}') || !probeGlob)) throw new Error(`宿主 ${id} 的 profilePath 必须包含 {profile} 且声明 probeGlob`);
     if (!probeGlob && [project, shared].some(template => template?.includes('{profile}'))) {
       throw new Error(`宿主 ${id} 的位置使用了 {{profile}}，必须声明 probeGlob 说明探测时扫描哪些 profile`);
@@ -103,6 +174,8 @@ function parseRegistry(raw: string, file: string): AgentRegistry {
       ...(probeGlob ? { probeGlob } : {}),
       ...(profilePath ? { profilePath } : {}),
       ...(optionalText(item.note) ? { note: optionalText(item.note)! } : {}),
+      ...(capabilities ? { capabilities } : {}),
+      ...(implementationEvidence ? { implementationEvidence } : {}),
     };
   }
   const projectFallbacks: ProjectFallback[] = [];

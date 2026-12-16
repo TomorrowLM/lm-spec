@@ -1,5 +1,8 @@
 export type TaskStatus = 'pending' | 'running' | 'blocked' | 'completed' | 'failed' | 'rework_requested' | 'reviewed';
 export type NodeStatus = 'pending' | 'ready' | 'running' | 'waiting' | 'completed' | 'reviewed' | 'confirmed' | 'rejected' | 'blocked' | 'failed';
+export type BugStatus = 'pending_confirmation' | 'confirmed' | 'rejected';
+export interface BugRecord { id: string; source: 'yunxiao'; sourceId: string; title: string; sourceUrl?: string; status: BugStatus; file: string; taskIds: string[]; createdAt: string; }
+export interface BugInput { id: string; source: 'yunxiao'; sourceId: string; title: string; sourceUrl?: string; file: string; }
 export interface FlowNode {
   id: string;
   type: string;
@@ -9,6 +12,16 @@ export interface FlowNode {
   taskTarget?: string;
   /** Node whose status is derived from its implementation tasks. */
   taskExecution?: boolean;
+  /** Approval node confirms or rejects every pending bug in the design ledger. */
+  bugApproval?: boolean;
+  /** Ordered resource and input configuration; boolean remains for legacy flows. */
+  resourceSelection?: boolean | ResourceSelectionConfig;
+  prerequisites?: Record<string, unknown>;
+  /** 用户输入项定义，由 node input 写入的答案与流程配置分开保存。 */
+  userInputs?: UserInputDefinition[];
+  /** 资源选择和 userInputs 统一保存在此映射中。 */
+  inputAnswers?: Record<string, unknown>;
+  inputAnswersAt?: string;
   dependsOn?: string[];
   status?: NodeStatus;
   /** 确认节点的人工结论与时间，仅由 confirm 写入，作为审计依据。 */
@@ -21,6 +34,25 @@ export interface FlowNode {
   /** 非 task 阶段通过 node complete 登记的输出证据。 */
   completedOutputs?: string[];
   completedAt?: string;
+}
+export interface ResourceSelectionConfig {
+  mode: 'choose' | 'all' | 'none';
+  skills: (string | { name: string; instructions?: string; inputs?: UserInputDefinition[] })[];
+  mcp: (string | { server: string; tools?: string[]; required?: boolean; instructions?: string; inputs?: UserInputDefinition[] })[];
+  tools?: string[];
+  order: string[];
+  inputs: UserInputDefinition[];
+}
+export interface UserInputOption { value: string; label: string; description?: string; }
+export interface UserInputDefinition {
+  id: string;
+  label: string;
+  type: 'text' | 'select' | 'multiSelect' | 'confirm';
+  required?: boolean;
+  whenResourceSelected?: string;
+  options?: UserInputOption[];
+  placeholder?: string;
+  help?: string;
 }
 export interface Verdict { status: 'succeeded' | 'blocked' | 'failed'; summary: string; reason: string; artifacts?: string[]; }
 export interface SessionRef { kind: string; sessionId?: string; [key: string]: unknown; }
@@ -51,12 +83,15 @@ export interface Ledger {
   /** 允许把上述确认点延后到同一次评审的节点集合（合并窗口）。 */
   mergeWindow?: string[];
   nodes: FlowNode[];
+  /** Bug records are optional for compatibility with existing design ledgers. */
+  bugs?: BugRecord[];
   tasks: Task[];
 }
 
 export type Operation =
   | { type: 'status' }
-  | { type: 'addTask'; task: TaskInput }
+  | { type: 'addBug'; bug: BugInput }
+  | { type: 'addTask'; task: TaskInput; bugIds?: string[] }
   | { type: 'resetTasks'; taskIds: string[]; note: string }
   | { type: 'configureTasks'; tasks: { taskId: string; mode: 'inline' | 'subagent'; parallel: boolean; writeScope: string[] }[]; note: string }
   | { type: 'dispatchIntent'; taskId: string; runId?: string }
@@ -69,6 +104,7 @@ export type Operation =
   | { type: 'block'; taskId: string; reason: string }
   | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }
   | { type: 'completeNode'; nodeId: string; outputs: string[] }
+  | { type: 'setNodeInputs'; nodeId: string; answers: Record<string, unknown>; definition?: Pick<FlowNode, 'userInputs' | 'resourceSelection' | 'prerequisites'> }
   | { type: 'docApplied'; nodeId: string; targets: string[] }
   | { type: 'syncNodes'; statuses: Record<string, NodeStatus> };
 

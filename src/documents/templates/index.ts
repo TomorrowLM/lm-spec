@@ -10,6 +10,7 @@ import { packageRoot, projectPath, type PlainObject } from '../../project/config
 export const BUILTIN_FLOW_TEMPLATE_NAMES = [
   'standard/requirements', 'standard/design', 'standard/plan', 'standard/design-plan',
   'standard/task-result', 'standard/evidence', 'standard/feature', 'standard/rework', 'standard/delivery',
+  'bugfix/bug-record',
   'front-end/feature-design', 'front-end/implementation-plan', 'front-end/task-result', 'front-end/evidence', 'front-end/feature', 'front-end/rework',
 ] as const;
 export const BUILTIN_TEMPLATES = [...BUILTIN_FLOW_TEMPLATE_NAMES] as const;

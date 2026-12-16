@@ -1,4 +1,4 @@
-import type { AgentAdapter, AdapterKind, AdapterOperation, AdapterCapabilities, BlockedOutcome, DispatchRequest, ResumeRequest, AdapterOutcome } from '../contract.ts';
+import type { AgentAdapter, AdapterKind, AdapterOperation, AdapterCapabilities, BlockedOutcome, DispatchRequest, ResumeRequest, AdapterOutcome, SubagentHandoffRequest, SubagentHandoffResult } from '../contract.ts';
 import { delay, sameWorkspace, text, withTimeout } from '../shared/process.ts';
 import { codexOptions, type CodexAdapterOptions } from './options.ts';
 import { launchCodex } from './launcher.ts';
@@ -21,6 +21,37 @@ export function createCodexAdapter(options: CodexAdapterOptions = codexOptions()
   };
   return {
     kind, capabilities, supports: operation => capabilities[operation], guard,
+    async prepareSubagentHandoff(request: SubagentHandoffRequest): Promise<SubagentHandoffResult> {
+      const sections = [request.prompt, `\n工作区：${request.workspaceRoot}`, `任务简报：\n${request.brief}`];
+      for (const resource of request.resourceContext.resources) if (resource.content !== undefined) sections.push(`\n附加资料 ${resource.path}：\n${resource.content}`);
+      for (const skill of request.resourceContext.skills) if (skill.content !== undefined) sections.push(`\n技能 ${skill.name}（${skill.path}）完整指令：\n${skill.content}`);
+      if (request.resourceContext.mcps.length) {
+        sections.push(`\n节点声明的 MCP 工具（${request.resourceContext.mcpMode} 模式）：`);
+        for (const mcp of request.resourceContext.mcps) {
+          const tools = (mcp.tools ?? []).map(tool => request.resourceContext.mcpMode === 'gateway' ? `${mcp.server}__${tool}` : tool);
+          sections.push(`- ${mcp.server}${tools.length ? `：${tools.join('、')}` : ''}${mcp.required ? '（必需）' : ''}${mcp.instructions ? `\n  使用说明：${mcp.instructions}` : ''}`);
+        }
+        sections.push('只能使用当前 Codex 子代理会话实际提供的 MCP 工具；不可用时按 blocked 提交，不得伪称已调用。');
+      }
+      const missing = request.resourceContext.missingSkills.length
+        ? `子代理工作区未找到技能：${request.resourceContext.missingSkills.join('、')}；不得声称已读取，必要时按 blocked 回报。`
+        : '';
+      return {
+        status: 'handoff', adapter: kind, tool: 'codex-native-subagent',
+        arguments: { prompt: sections.join('\n'), label: request.label, taskId: request.taskId, designId: request.designId, runId: request.runId, workspaceRoot: request.workspaceRoot, files: request.files ?? [] },
+        instructions: [
+          '在当前 Codex 主会话使用宿主提供的原生子代理委派能力启动此任务，并将 arguments.prompt、workspaceRoot 和 files 原样交给子代理；不要启动 codex exec 嵌套会话。',
+          `子代理启动后，使用 lm-spec --cwd "${request.workspaceRoot}" task progress ${request.taskId} --design ${request.designId} --run-id ${request.runId} --source host --session-id <子代理会话 ID> --host-status running --message "Codex 子代理已启动" 记录实际会话。`,
+          '子代理必须按简报报告进度并调用 task submit；宿主会话状态不能代替 submit 或主 Agent review。无法启动或能力缺失时，按 blocked 回报，不要把任务留在 running。',
+          missing,
+        ].filter(Boolean).join('\n'),
+        metadata: {
+          skills: request.resourceContext.skills.map(item => ({ name: item.name, path: item.path })),
+          mcps: request.resourceContext.mcps.map(item => ({ server: item.server, tools: item.tools ?? [], required: item.required ?? false })),
+          missingSkills: request.resourceContext.missingSkills,
+        },
+      };
+    },
     async start(request: DispatchRequest): Promise<AdapterOutcome> {
       const resourceContext = request.resourceContext;
       const sections = [request.prompt];

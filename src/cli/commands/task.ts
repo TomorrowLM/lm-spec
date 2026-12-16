@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../../tasks/state.js';
 import { readLedger } from '../../storage/ledger/index.js';
@@ -33,10 +33,12 @@ import { createTuiIO } from '../wizard/tui.js';
 import { applyClean, previewClean, type CleanPreview } from '../../project/clean/index.js';
 import { decideApproval } from '../../nodes/approval.js';
 import { advanceDocumentNodes } from '../../nodes/document.js';
+import { assertNodeInputsComplete, nodeInputContext } from '../../nodes/user-inputs.js';
 import { selectDispatchAgent, startAgentTask } from '../../nodes/agent.js';
 import { checkDeclaredOutputs } from '../../nodes/check.js';
 import { resolveReworkContext, resumeOriginalSession, reworkWorkspaceMismatch } from '../../tasks/rework.js';
 import { createTask, prepareTaskNode } from '../../tasks/create.js';
+import { nextBugId } from '../../tasks/id.js';
 import { taskWorkspaceRoot } from '../../tasks/workspace.js';
 import { taskStatusView } from '../../tasks/status.js';
 import { buildSubagentHandoffRequest } from '../../tasks/handoff.js';
@@ -51,7 +53,8 @@ export async function commandStart(root: string, parsed: ParsedArgs): Promise<vo
   const flow = flagValue(parsed.flags, 'flow') ?? base.config.flows.default;
   const context = await createDesignContext(root, slug, flow, flagValue(parsed.flags, 'date'));
   const nodes: FlowNode[] = context.flow.nodes.map(node => ({ id: node.id, type: node.type, taskSplit: node.taskSplit === true,
-    ...(typeof node.taskTarget === 'string' ? { taskTarget: node.taskTarget } : {}), taskExecution: node.taskExecution === true, dependsOn: node.dependsOn ?? [] }));
+    ...(typeof node.taskTarget === 'string' ? { taskTarget: node.taskTarget } : {}), taskExecution: node.taskExecution === true,
+    ...(node.bugApproval === true ? { bugApproval: true } : {}), dependsOn: node.dependsOn ?? [] }));
   const relative = await ledgerPath(context);
   const title = flagValue(parsed.flags, 'title') ?? slug;
   const requested = flagValue(parsed.flags, 'level');
@@ -60,7 +63,7 @@ export async function commandStart(root: string, parsed: ParsedArgs): Promise<vo
   const level = requested ?? judged.level;
   const levelSource = requested ? '命令行显式指定' : judged.source;
   await mkdir(context.designDir, { recursive: true });
-  for (const dir of [context.config.output.design.tasksDir ?? 'tasks', 'results', 'reworks', 'evidence', 'assets']) await mkdir(await projectPath(root, path.posix.join(context.designRef, dir)), { recursive: true });
+  for (const dir of [context.config.output.design.tasksDir ?? 'tasks', 'results', 'reworks', 'evidence', 'assets', ...(context.flowName === 'bugfix' ? ['bugfix'] : [])]) await mkdir(await projectPath(root, path.posix.join(context.designRef, dir)), { recursive: true });
   const plan = mergePlan(context.flow, level);
   const ledger = await runOperation(root, relative, { type: 'initialize', designId: context.designId, flow: context.flowName, nodes, level, title, ...plan });
   const entryRelative = path.posix.join(context.designRef, context.config.output.design.entry ?? 'index.md');
@@ -131,6 +134,7 @@ export async function commandTaskAdd(root: string, parsed: ParsedArgs): Promise<
   const prepared = await prepareTaskNode(root, context, nodeId);
   const title = requireValue(parsed.flags, 'title', 'task add');
   const dependsOn = (flagValue(parsed.flags, 'depends-on') ?? '').split(',').map(item => item.trim()).filter(Boolean);
+  const bugIds = (flagValue(parsed.flags, 'bugs') ?? '').split(',').map(item => item.trim()).filter(Boolean);
   const resources = (flagValue(parsed.flags, 'resource') ?? '').split(',').map(item => item.trim()).filter(Boolean);
   const writeScope = (flagValue(parsed.flags, 'write-scope') ?? '').split(',').map(item => item.trim()).filter(Boolean);
   const mode = flagValue(parsed.flags, 'mode');
@@ -138,7 +142,42 @@ export async function commandTaskAdd(root: string, parsed: ParsedArgs): Promise<
   if (mode && hasFlag(parsed.flags, 'manual')) throw new Error('--mode 与 --manual 不能同时使用');
   await registerActiveTaskProject(root);
   output(await createTask(root, context, prepared, { nodeId, title, id: flagValue(parsed.flags, 'id'), dependsOn, resources, writeScope,
-    agent: flagValue(parsed.flags, 'agent') ?? 'auto', manual: hasFlag(parsed.flags, 'manual'), mode: mode as 'inline' | 'subagent' | undefined, parallel: hasFlag(parsed.flags, 'parallel') }));
+    bugIds, agent: flagValue(parsed.flags, 'agent') ?? 'auto', manual: hasFlag(parsed.flags, 'manual'), mode: mode as 'inline' | 'subagent' | undefined, parallel: hasFlag(parsed.flags, 'parallel') }));
+}
+
+export async function commandBugAdd(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'bug add');
+  if (context.flowName !== 'bugfix') throw new Error('bug add 仅适用于 bugfix 流程');
+  const sourceId = requireValue(parsed.flags, 'source-id', 'bug add');
+  const title = requireValue(parsed.flags, 'title', 'bug add');
+  const sourceUrl = flagValue(parsed.flags, 'url');
+  const relative = await ledgerPath(context);
+  const ledgerFile = await projectPath(root, relative);
+  const ledger = await readLedger(ledgerFile);
+  const existing = ledger.bugs?.find(bug => bug.source === 'yunxiao' && bug.sourceId === sourceId);
+  if (existing) throw new Error(`云效工作项 ${sourceId} 已登记为 ${existing.id}`);
+
+  const template = await resolveTemplate(root, context.templatesDir, 'bugfix/bug-record');
+  if (!template) throw new Error(`缺少 Bug 模板：${context.templatesDir}/bugfix/bug-record.md`);
+  const bugId = nextBugId(ledger);
+  const bugFile = path.posix.join(context.designRef, 'bugfix', `${bugId}.md`);
+  const absoluteBugFile = await projectPath(root, bugFile);
+  await mkdir(path.dirname(absoluteBugFile), { recursive: true });
+  const rendered = renderTemplate(template.content, {
+    ...nodeVariables(context), bugId, bugTitle: title, sourceId, sourceUrl: sourceUrl ?? '', date: today(),
+  });
+  await writeFile(absoluteBugFile, rendered.text, { encoding: 'utf8', flag: 'wx' });
+  try {
+    const updated = await runOperation(root, relative, {
+      type: 'addBug', bug: { id: bugId, source: 'yunxiao', sourceId, title, ...(sourceUrl ? { sourceUrl } : {}), file: bugFile },
+    });
+    output({ message: `Bug 已登记：${bugId}`, designId: context.designId, revision: updated.revision, bug: updated.bugs?.find(item => item.id === bugId), file: bugFile });
+  } catch (error) {
+    // 运行进程可能已写入账本但响应中断；只清理没有账本记录的孤立文件。
+    const latest = await readLedger(ledgerFile).catch(() => undefined);
+    if (!latest?.bugs?.some(item => item.id === bugId)) await rm(absoluteBugFile, { force: true });
+    throw error;
+  }
 }
 
 export async function commandTaskList(root: string, parsed: ParsedArgs): Promise<void> {
@@ -224,7 +263,7 @@ export async function commandTaskShow(root: string, parsed: ParsedArgs): Promise
   const { ledger } = await currentLedger(root, context);
   const task = ledger.tasks.find(item => item.id === taskId);
   if (!task) throw new Error(`任务不存在：${taskId}`);
-  const content = task.task ? await readFile(await projectPath(root, task.task), 'utf8') : await taskBrief(context, context.flow.nodes.find(node => node.id === task.nodeId)!, task as unknown as PlainObject, ledger.title);
+  const content = task.task ? await readFile(await projectPath(root, task.task), 'utf8') : await taskBrief(context, context.flow.nodes.find(node => node.id === task.nodeId)!, task as unknown as PlainObject, ledger.title, undefined, nodeInputContext(ledger, task.nodeId));
   output({ task, brief: content });
 }
 
@@ -236,7 +275,7 @@ export function adapterOptions(context: DesignContext, kind: string): PlainObjec
 }
 
 function requireDispatchAgent(kind: string | undefined): asserts kind is string {
-  if (!kind) throw new Error(`无法确认当前 Agent，请配置流程 defaults.executor 或项目 agents.default，或使用 --agent 指定：${adapterKinds().join('、')}`);
+  if (!kind) throw new Error(`无法确认当前 Agent，请为任务配置具体 execution.agent、配置项目 agents.default，或使用 --agent 指定：${adapterKinds().join('、')}`);
   if (!hasAdapter(kind)) throw new Error(`没有注册 Agent 适配器 ${kind}；可用适配器：${adapterKinds().join('、')}`);
 }
 
@@ -250,11 +289,11 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   await registerActiveTaskProject(root);
   const node = context.flow.nodes.find(item => item.id === pendingTask.nodeId);
   if (!node) throw new Error(`任务 ${taskId} 关联的流程节点不存在：${pendingTask.nodeId}`);
+  try { assertNodeInputsComplete(current, pendingTask.nodeId); }
+  catch (error: any) { throw new Error(`${error.message}；先运行 lm-spec node prompt ${node.id} --design ${context.designId}，收集并保存答案后再派发`); }
   const inline = pendingTask.execution?.mode === 'inline' || hasFlag(parsed.flags, 'manual');
-  const flowDefaults = context.flow.defaults as PlainObject | undefined;
   const agents = context.config.agents as PlainObject | undefined;
   const kind = selectDispatchAgent(pendingTask, flagValue(parsed.flags, 'agent'), detectHost().host, {
-    flow: typeof flowDefaults?.executor === 'string' ? flowDefaults.executor : undefined,
     project: typeof agents?.default === 'string' ? agents.default : undefined,
   });
   // Copilot 的聊天上下文应落在任务仓库；账本仍由下方显式 --cwd 指向 lm-spec 项目。
@@ -270,7 +309,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const briefRelative = task.task ?? path.posix.join(context.designRef, 'briefs', `${taskId}.md`);
   const briefAbsolute = await projectPath(root, briefRelative);
   await mkdir(path.dirname(briefAbsolute), { recursive: true });
-  if (!task.task) await writeFile(briefAbsolute, await taskBrief(context, node, task as unknown as PlainObject, ledger.title, runId), 'utf8');
+  if (!task.task) await writeFile(briefAbsolute, await taskBrief(context, node, task as unknown as PlainObject, ledger.title, runId, nodeInputContext(ledger, task.nodeId)), 'utf8');
   // Copilot 已切到目标仓库，简报和附加资料改用绝对路径确保仍能读取 Portal 下的文件。
   const filePaths = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) || path.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
   const files = filePaths.map(item => path.isAbsolute(item) ? item : path.resolve(root, item));

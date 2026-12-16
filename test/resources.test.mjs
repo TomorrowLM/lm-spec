@@ -92,19 +92,22 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     const parsed = parse(written);
     // 只核对声明位置：classify 关键词与说明正文里出现的同名词不是资源声明，应原样保留。
     for (const node of parsed.nodes) {
-      for (const skill of node.prerequisites?.skills ?? []) assert.ok(!preview.removed.some(item => item.kind === 'skill' && item.name === skill), `技能 ${skill} 应已剔除`);
-      for (const mcp of node.prerequisites?.mcp ?? []) {
+      for (const skill of node.resourceSelection?.skills ?? []) {
+        const name = typeof skill === 'string' ? skill : skill.name;
+        assert.ok(!preview.removed.some(item => item.kind === 'skill' && item.name === name), `技能 ${name} 应已剔除`);
+      }
+      for (const mcp of node.resourceSelection?.mcp ?? []) {
         const server = typeof mcp === 'string' ? mcp : mcp.server;
         assert.ok(!preview.removed.some(item => item.kind === 'mcp' && item.name === server), `MCP ${server} 应已剔除`);
       }
     }
     assert.deepEqual(parsed.classify.full.find(item => item.name === 'api_contract').keywords, ['接口', 'API', 'api', '契约', 'swagger'], 'classify 关键词不应被剔除波及');
     const discovery = parsed.nodes.find(node => node.id === 'p1-discovery');
-    assert.deepEqual(discovery.prerequisites.skills, ['brainstorming']);
-    assert.deepEqual(discovery.prerequisites.mcp.map(item => item.server), ['yunxiao']);
+    assert.deepEqual(discovery.resourceSelection.skills.map(skill => typeof skill === 'string' ? skill : skill.name), ['brainstorming']);
+    assert.deepEqual(discovery.resourceSelection.mcp.map(mcp => typeof mcp === 'string' ? mcp : mcp.server), ['yunxiao']);
     const cachedSummary = parsed.nodes.find(node => node.id === 'p2-summary');
-    assert.deepEqual(cachedSummary.prerequisites.skills, []);
-    assert.deepEqual(cachedSummary.prerequisites.mcp.map(item => item.server), ['lm-swagger'], '内置 Swagger MCP 仍然可用');
+    assert.deepEqual(cachedSummary.resourceSelection.skills.map(skill => typeof skill === 'string' ? skill : skill.name), []);
+    assert.deepEqual(cachedSummary.resourceSelection.mcp.map(mcp => typeof mcp === 'string' ? mcp : mcp.server), ['lm-swagger'], '内置 Swagger MCP 仍然可用');
     const sourceFlow = await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8');
     assert.ok(sourceFlow.includes('#'), '流程源文件原样保留注释');
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
