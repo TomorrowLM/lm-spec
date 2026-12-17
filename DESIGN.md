@@ -6,7 +6,7 @@
 
 ## 0. 一句话说明
 
-`lm-spec` 用一套 YAML 可定制的流程，把「需求调研 → 技术方案 → 实施计划 → 人工确认 → 编码 → 测试验收 → 功能说明同步」串成可查询、可恢复、可审计的闭环，并把多 Agent 任务编排能力内置到 CLI，不依赖 MCP。
+`lm-spec` 用一套 YAML 可定制的流程，把「需求调研 → 技术方案 → 实施计划 → 人工确认 → 编码 → 测试验收 → 项目地图同步」串成可查询、可恢复、可审计的闭环，并把多 Agent 任务编排能力内置到 CLI，不依赖 MCP。
 
 ## 1. 背景与目标
 
@@ -26,7 +26,7 @@
 3. 通过 YAML 定制场景：流程节点、依赖、前置技能/MCP/工具、输出目录与文件命名格式。
 4. 把任务编排能力内置进 CLI：任务账本、状态、结果、返工、审查由 CLI 管理，`tasks.json` 不再要求 MCP 在线。
 5. 支持两类执行宿主：Copilot（VS Code 子聊天）与 DSH（首版 headless CLI）。
-6. 长期功能说明与单次需求过程文档双轨维护，需求完成后同步回功能说明。
+6. 长期项目地图与单次需求过程文档双轨维护，需求完成后同步回项目地图。
 
 ### 1.3 非目标（首版明确不做）
 
@@ -49,12 +49,12 @@
 | 4 | 复杂度处理 | 按任务复杂度分级 | 完整需求走全部门禁，小改动走精简记录，避免流程成本压过收益 |
 | 5 | 使用方式 | AI 主导，人也可用 CLI | 自然语言驱动为主，命令行保证可核查与可恢复 |
 | 6 | CLI 定位 | 项目文档开发用 | `init` 提供 `AGENTS.md` 管理段、内置流程、技能和文档模板，由用户选择并确认 |
-| 7 | 文档组织 | 双轨：长期功能说明 + 单次需求过程 | 需求完成后需要沉淀「现在系统是什么样」，而不只留下过程记录 |
+| 7 | 文档组织 | 双轨：长期项目地图 + 单次需求过程 | 需求完成后需要沉淀「现在系统是什么样」，而不只留下过程记录 |
 | 8 | 任务编排 | 内置到 CLI | `tasks.json` 由 CLI 管理，去掉 MCP 强依赖 |
 | 9 | Copilot 多窗口 | 可由 CLI 实现 | CLI 直接调用 `code chat`，与原 MCP 的启动方式等价 |
 | 10 | DSH | CLI 管理账本与流程；宿主插件提供子代理完成通知 | 参考 `dsh-task-orchestrator` 的会话能力，但 `tasks.json` 仍是唯一任务状态源 |
 | 11 | 确认节奏 | 按复杂度合并确认 | 重要内容仍逐一确认，但不让需求、拆分、执行方式反复问同一件事 |
-| 12 | 功能说明更新 | 自动整理 + 展示变更 + 用户确认 | 减少人工遗漏，同时保留人类决定权 |
+| 12 | 项目地图更新 | 自动整理 + 展示变更 + 用户确认 | 减少人工遗漏，同时保留人类决定权 |
 | 13 | 审查归属 | 统一由主 Agent 审查后才 `reviewed` | 子 Agent 自报完成只代表交付结果，不代表验收通过 |
 | 14 | MCP 前置 | YAML 声明要求，`init` / `setup` / `doctor` 核对 Agent 配置中的服务名；缺失时可按指定宿主与位置写入配置 | setup 只写配置、不连接服务验证工具；本机不可用项不进入 user 可用清单和执行缓存，团队流程声明保留 |
 | 15 | 定制方式 | 内置默认 + 项目覆盖 | 开箱可用，定制内容归项目所有；升级保留定制并提示内置模板变化 |
@@ -69,8 +69,8 @@
 | 23 | 流程资源维护 | 团队直接维护 `.spec/flows/*.yaml` 与 `.spec/config.yaml` 的 `flowResources` 节点映射；不再提供两边互相同步的命令 | setup 只准备本机状态和缓存，不覆盖团队模板或配置 |
 | 24 | 初始化与资源记录 | `.spec/config.yaml` 保存团队默认流程与资源要求，`.spec/project.yaml` 保存项目输出约定，`.spec/user.yaml` 保存本机选择和真实可用资源 | user 不进 Git；缺失资源不进入执行缓存，但团队流程模板保留声明；不保存个人身份信息或 MCP 凭据 |
 | 25 | 公共变量 | 支持项目级及流程级变量，使用不同前缀引用 | 在多个流程或同一流程中复用配置，避免同名歧义 |
-| 26 | 文档根目录 | 初始化时配置项目生成文档的统一根目录 | 需求、功能说明及验收等文档按该目录组织 |
-| 27 | 功能说明组织模式 | 初始化时由用户选择按页面或按模块组织，团队默认写入 `config.yaml`，个人可在 `user.yaml` 覆盖 | 适应页面项目和后端、插件、桌面工具等不同项目 |
+| 26 | 文档根目录 | 初始化时配置项目生成文档的统一根目录 | 需求、项目地图及验收等文档按该目录组织 |
+| 27 | 项目地图组织 | 固定按业务能力维护入口、术语、能力说明和跨能力场景，路径由项目输出配置决定 | 同一结构适用于前端、后端、插件和桌面工具，不依赖源码目录模式 |
 
 ## 3. 技术架构
 
@@ -134,7 +134,7 @@ flowchart TB
 | 编排协调 | 从账本与流程定义生成节点/任务快照；确定性地判断是否有可继续动作，不替主 Agent 做需求判断 |
 | 编排等待器 | 主 Agent 通过 CLI 调用 `flow wait`；等待器持续轮询账本，忽略只改变进度文字和时间戳的心跳；默认不超时，可显式设置等待上限；CLI 将等待原因、状态快照和 `nextActions` 返回给主 Agent，不主动推送或决定下一步 |
 | 公共生命周期事件 | `hooks/` 定义事件类型、订阅与分发；账本持久化成功后发布节点、任务和流程事件，订阅失败不回滚账本 |
-| 文档管理 | 创建需求目录、维护功能说明、记录验收证据、提供文档定位与互链 |
+| 文档管理 | 创建需求目录、维护项目地图、记录验收证据、提供文档定位与互链 |
 | 流程中控 | 由 CLI 命令逻辑与 `controller/`、`orchestration/` 协作，判断依赖、汇总状态并返回 `nextActions`；主 Agent 决定下一条命令，不自动派发 |
 | 任务管理 | 创建任务、维护状态、关联任务规格与结果文件、记录审查与返工 |
 | 节点执行器 | 执行文档处理、人工确认、检查、Agent 任务等具体工作，只返回结果 |
@@ -182,7 +182,7 @@ src/
 │   └── waiter.ts             # 无通知 API 时持续轮询账本；超时可选
 ├── documents/
 │   ├── design/               # 需求上下文与文档路径
-│   ├── features/             # 长期功能说明
+│   ├── guide/                # 项目地图文档
 │   └── templates/            # 文档模板渲染
 ├── mcp/
 │   ├── config/               # MCP 配置解析与写入
@@ -218,7 +218,7 @@ flowchart TB
     State -->|等待确认：由用户确认| Approval["确认节点<br/>确认或拒绝"]
     State -->|编码节点：按已登记 task 执行| Tasks["任务管理<br/>依赖、并行范围与运行记录"]
     State -->|执行中或未确认：观察状态| Observe["等待与状态查询"]
-    State -->|文档节点就绪| DocNode["功能说明<br/>preview / 确认 / apply"]
+    State -->|文档节点就绪| DocNode["项目地图<br/>guide preview / 确认 / apply"]
 
     Phase --> PhaseMode{"阶段执行方式"}
     PhaseMode -->|inline| PhaseInline["主 Agent 执行阶段"]
@@ -280,7 +280,7 @@ flowchart TB
 | 中控 / 节点 / 适配器分层、状态 JSON 思路 | `dsh-task-orchestrator` 拓扑编排方案 | 作为架构参考，不直接复用其 Web 侧栏 |
 | DSH 执行入口 | 本机 `dsh 0.2.2-rc.3` 的 `headless` profile | 作为首版 DSH 适配器基础 |
 | 分级分流、评审闸门、拆分闸门 | `spec-driven-dev`、`.archived/page-development-workflow` | 借鉴理念，规则集按个人场景重定义 |
-| 跨进程锁、任务 `dependsOn`、审批节点、功能说明 preview/apply | 现有实现均无 | 新设计 |
+| 跨进程锁、任务 `dependsOn`、审批节点、项目地图 preview/apply | 现有实现均无 | 新设计 |
 | 结构化结论与「自报成功但摘要为空即未完成」 | `dsh-task-orchestrator` `src/host.ts` 的 `outputSchema` 与结果校验 | 纳入 `submit` 协议，并追加结果文件非空校验 |
 
 `dsh-task-orchestrator` 的判定属于「执行者自报 + 格式校验」，没有独立审查层，也没有人工确认节点（仅支持主会话与子代理两类节点）。`lm-spec` 保留它的结构化结论思路，但在此之上增加主 Agent 审查与 `approval` 节点。
@@ -294,7 +294,7 @@ flowchart TB
 1. 检查已有 `AGENTS.md`、项目配置、技能与模板，展示可用的内置默认模板。
 2. 用户先选择内置模板（例如 `front-end`），再从模板建议的流程、技能及 MCP 中选择要接入的资源。
 3. 汇总「流程声明 + 用户选择」的技能与 MCP，逐项探测本机是否可用；预览输出 `resources`（查过哪些位置）和 `actions`（需要用户做什么）。本次推荐资源写入团队 `config.yaml`，本机实际可用资源写入个人 `user.yaml`；缺失资源不删团队节点声明。
-4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，选择功能说明按页面或按模块组织，并选择 `AGENTS.md` 处理方式。实验期只有两种选择：注入 lm-spec 管理指引（已有文件注入标记段，不存在时创建）或不注入（完全不改文件）；不提供沿用、创建整份模板等其他处理方式。init 总会把包内公共技能 `lm-spec` 覆盖写入公共技能目录；该技能不保存项目配置快照，运行时读取当前项目的合并缓存。普通技能安装仍遵守已有文件不覆盖。注入把标记段放在 `AGENTS.md` 文件开头（长文档末尾的指引容易被模型忽略，CLI 自举引导须最先被读到），用户原有内容整体保留在标记段之后；标记内不覆盖用户内容，重复注入不重复追加，已有标记段位置不动；已存在文件通过预览合并确认后才改写。
+4. 根据选择生成候选流程、配置及文档内容；用户指定项目文档统一根目录，并选择 `AGENTS.md` 处理方式。项目地图固定按业务能力组织，不再选择页面或模块模式。实验期只有两种选择：注入 lm-spec 管理指引（已有文件注入标记段，不存在时创建）或不注入（完全不改文件）；不提供沿用、创建整份模板等其他处理方式。init 总会把包内公共技能 `lm-spec` 覆盖写入公共技能目录；该技能不保存项目配置快照，运行时读取当前项目的合并缓存。普通技能安装仍遵守已有文件不覆盖。注入把标记段放在 `AGENTS.md` 文件开头，用户原有内容保留，重复注入不重复追加；已存在文件通过预览合并确认后才改写。
 5. 展示拟生成内容、目标路径和沿用的已有文件，等待用户确认；确认后写入团队推荐配置、节点资源索引与个人本机资源清单。`config.yaml` 保存本次选择的推荐资源，`user.yaml` 保存本机探测可用的技能和 MCP；已有新格式个人配置保留其他字段，仅更新 `resources.skills/mcps`。
 6. 建立所需的缺失文档目录，探测可用执行宿主（VS Code CLI、`dsh`），并报告初始化结果和未接入项。
 
@@ -358,13 +358,13 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 本机资源过滤只发生在 `.spec/.cache/flow/<name>.yaml`：源流程文件保留团队节点定义，`.spec/config.yaml` 的 `flowResources` 记录团队节点资源要求，不代表每台电脑都已安装。`.spec/user.yaml` 中的个人可用清单作为缓存过滤依据；资源缺失时 `doctor` 提示运行 `setup` 补齐本机资源。
 
-`init` 根据本次向导选择生成或更新团队 `.spec/config.yaml`、项目 `.spec/project.yaml`，并把所选流程复制到 `.spec/flows/`；已有同名流程副本、文档模板与公共技能不覆盖。个人 Agent、MCP 目标、安装位置、个人流程选择和本机可用资源写入 `.spec/user.yaml`，个人已有设置保留。选择注入时，`AGENTS.md` 的用户内容保留，lm-spec 管理段按幂等规则维护；选择不注入时完全不改该文件。后续直接编辑团队配置与流程模板；不再提供 `update template/config` 或 `sync-baseline` 双向同步机制。`setup` 只更新本机设置、资源状态和缓存，不回写团队配置。`doctor` 检查配置有效性、`features.mode`、页面源码根目录、团队与个人清单、流程声明的资源及适配器能力，并在 `resources` 字段给出实际查过的位置；本机缺少资源报告 error 级 L06，提示运行 `setup`；`--fix` 未实现。
+`init` 根据本次向导选择生成或更新团队 `.spec/config.yaml`、项目 `.spec/project.yaml`，并把所选流程复制到 `.spec/flows/`；已有同名流程副本、文档模板与公共技能不覆盖。个人 Agent、MCP 目标、安装位置、个人流程选择和本机可用资源写入 `.spec/user.yaml`，个人已有设置保留。选择注入时，`AGENTS.md` 的用户内容保留，lm-spec 管理段按幂等规则维护；选择不注入时完全不改该文件。后续直接编辑团队配置与流程模板；不再提供 `update template/config` 或 `sync-baseline` 双向同步机制。`setup` 只更新本机设置、资源状态和缓存，不回写团队配置。`doctor` 检查配置有效性、团队与个人清单、流程声明的资源及适配器能力，并在 `resources` 字段给出实际查过的位置；本机缺少资源报告 error 级 L06，提示运行 `setup`；`--fix` 未实现。
 
 如果项目已有配置，初始化保留原内容，不静默改动默认流程或资源选择；用户的新选择与已有配置冲突时，报告未应用的内容。非交互场景应由调用方明确提供选择和确认，无法确定时暂停并提示，不把预选项当作已确认。
 
-内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent、流程、功能说明模式与文档目录、`AGENTS.md` 是否注入、技能和 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`init` 会把所选内置流程 YAML 复制到 `.spec/flows/`；同名项目流程保留。`AGENTS.md` 只提供注入与不注入两项；资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 写入本机 `user.yaml`；节点级依赖仍以 `.spec/config.yaml` 的 `flowResources` 和流程节点声明为准。非交互参数方式见 §8。
+内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent、流程、文档根目录、`AGENTS.md` 是否注入、技能和 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`init` 会把所选内置流程 YAML 复制到 `.spec/flows/`；同名项目流程保留。`AGENTS.md` 只提供注入与不注入两项；资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 写入本机 `user.yaml`；节点级依赖仍以 `.spec/config.yaml` 的 `flowResources` 和流程节点声明为准。非交互参数方式见 §8。
 
-流程 YAML 的占位符直接引用**合并配置树**：整个 YAML 就是变量空间，`{output.root}`、`{output.features.dir}`、`{agents.default}` 等带点路径按层取值，无需预注册变量；用户改配置后自动跟随。`{project.*}` 读项目 `variables`，`{flow.*}` 读本流程 `variables`（其值先按配置树解析）。例如 front-end 的页面注册表默认 `pageRegistry: "{output.root}/{output.features.dir}/pages.yaml"`——`features.dir` 改成 `pages` 后自动指向 `docs/pages/pages.yaml`，不写死路径。dispatch 简报的 instructions 同样展开这些路径占位符。
+流程 YAML 的占位符直接引用**合并配置树**：整个 YAML 就是变量空间，`{output.root}`、`{output.guide.dir}`、`{agents.default}` 等带点路径按层取值，无需预注册变量；用户改配置后自动跟随。`{project.*}` 读项目 `variables`，`{flow.*}` 读本流程 `variables`（其值先按配置树解析）。项目地图的 README、术语表、能力和场景路径由 `output.guide` 配置直接确定，不维护单独的页面注册表。dispatch 简报的 instructions 同样展开这些路径占位符。
 
 向导采用「有序步骤 + 游标 + 答案缓存」的导航模型，支持撤回到任意已答步骤并改答案。真实终端（stdin 与 stdout 均为 TTY）下自绘单屏界面：顶部常驻「步骤 N/总数 · 标题」进度，屏上只画当前步、不再堆叠历史步骤；`←` 回上一步、`→` 或 Enter 确认前进、`↑↓` 选择、空格切换多选、Esc 取消整个向导。非 TTY（管道、CI、测试）下退回文本行输入，在任意提问处输入 `back` 回上一步、`goto N` 跳到第 N 步、`steps` 查看步骤进度，其余回答方式与文本模式一致。回退会把目标步及其之后的答案级联作废并重问，条件步骤（如仅在「两种流程都要」时出现的默认流程）依当前答案重新判定是否激活。一旦执行到写盘步骤（安装技能、写入 MCP 配置），即置为提交点，此后禁止回退到该步之前并给出提示，已写入的不会自动回滚；最后的初始化预览与确认仍在提交点之后。导航引擎（游标、级联失效、提交闸门、进度渲染）与终端 IO 解耦，按键解析和帧渲染为纯函数，均可脱离终端单测。
 
@@ -417,15 +417,15 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 │   ├── agents.yaml                  # 可选：整份覆盖内置宿主清单（见 §4.2）
 │   ├── catalog.yaml                 # 可选：整份覆盖内置资源清单（见 §4.1）
 │   ├── runtime.lock                 # 运行进程持有时写入，记录 pid、token 与 reclaimed
-│   ├── feature-preview.json         # feature preview 与 apply 之间的待确认状态
+│   ├── guide-preview.json           # guide preview 与 apply 之间的待确认状态
 │   ├── flows/                       # 项目定制的同名流程；init 剔除缺失资源时也写在这里
-│   └── templates/                   # 项目定制的同名文档模板（init 默认复制六个）
-└── docs/                            # 文档根目录及模块模式示例，可配置
-    ├── features/
-    │   ├── README.md
-    │   └── <模块>/
-    │       ├── README.md
-    │       └── <功能>.md
+│   └── templates/                   # 项目定制模板；init 按所选流程的 requiredTemplates 复制
+└── docs/                            # 文档根目录，可配置
+    ├── guide/                       # 项目业务与代码地图
+    │   ├── README.md                # 项目概览与能力地图
+    │   ├── glossary.md              # 跨能力共享术语
+    │   ├── capabilities/            # 按能力拆分
+    │   └── scenarios/               # 跨能力端到端场景
     └── design/
         └── <日期>-<需求>-design/
             ├── index.md
@@ -437,27 +437,25 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
             └── evidence/
 ```
 
-### 4.4 两类文档的区别
+### 4.4 项目地图与需求文档
 
 | 位置 | 回答的问题 | 更新时机 |
 | --- | --- | --- |
-| 功能说明目录（默认示例 `docs/features/`） | 系统现在有哪些功能、行为、规则和限制 | 需求验收后，经确认同步 |
+| 项目地图（默认示例 `docs/guide/`） | 项目有哪些业务/技术能力、关键状态和代码入口 | 需求验收后，经确认同步 |
 | 需求文档目录（默认示例 `docs/design/`） | 这次需求为什么做、怎么设计、怎么执行、怎么验收 | 需求进行中持续写入 |
 
-需求目录内部遵循**单一事实源**：范围、总体方案和验收标准放在 `index.md`；任务要求放在 `tasks/`，调度和状态保存在 `tasks.json`；原始证据在 `evidence/`；`results/<taskId>.md` 写结论与指针。功能说明正文经 `feature preview --content` 直传，不落中间素材文件；必须走 `--file` 时用完即删。
+需求目录内部遵循**单一事实源**：范围、总体方案和验收标准放在 `index.md`；任务要求放在 `tasks/`，调度和状态保存在 `tasks.json`；原始证据在 `evidence/`；`results/<taskId>.md` 写结论与指针。项目地图用于帮助开发者或 Agent 快速理解业务规则、状态流转和代码位置，不与某一次需求的过程文档混用。
 
-功能说明的组织模式在初始化时由用户选择，路径都相对于配置的功能说明根目录：
+项目地图统一采用业务能力划分，不按前端页面目录或源码模块机械生成：
 
-| 模式 | 组织方式 | 适用示例 |
-| --- | --- | --- |
-| `page` | 按页面源码的相对目录组织页面说明；页面源码根目录由项目配置 | 页面应用中的 `orders/detail/index` 对应 `orders/detail/index.md` |
-| `module` | 按业务或能力模块，再按功能组织；模块可有 `README.md` 索引 | 后端订单导出、插件预览搜索、桌面工具音量监测 |
+| 文件 | 内容 |
+| --- | --- |
+| `guide/README.md` | 项目概览、能力摘要、主要代码入口及能力/设计文档链接 |
+| `guide/glossary.md` | 多个能力共用且容易混淆的术语与状态定义 |
+| `guide/capabilities/<name>.md` | 单项能力的职责、参与者、场景、业务规则和代码入口 |
+| `guide/scenarios/<name>.md` | 需要串联多个能力的端到端业务场景 |
 
-初始化时可调研项目的页面目录、路由及现有文档，或业务模块、插件和工具的组织方式，向用户展示推荐模式及依据。例如页面和路由是主要组织单位时可推荐 `page`；后端、插件、桌面工具等按业务或能力组织时可推荐 `module`。混合项目或现有目录无法支持明确判断时，展示两种方式供用户选择；目录存在与否只作为线索，不作为自动定论。最终选择由用户确认并写入 `.spec/config.yaml` 的团队默认，个人可在 `user.yaml` 覆盖；未确认时不以预选项或猜测代替。
-
-页面模式参考 `writing-doc` 的页面路径镜像规则；页面源码目录不是路由，路由与页面的关系应结合实际项目确认。页面注册表与功能说明是不同资料：注册表位置与条目格式由 `output.features.registry` 配置（file 相对 featuresDir，entry 为骨架），front-end 流程通过 `{flow.pageRegistry}` 引用解析后的完整路径，随用户配置动态跟随，不写死 `docs/pages`。模块模式按能力边界判断归属，不按源码文件数量机械拆分。
-
-用户确认项目模式后，根据现有索引、页面或模块职责建议目标文件，归属不明确时展示候选并确认；一次需求可以影响多个说明。更新现有文件前仍展示差异并经用户确认。模式切换不自动迁移或覆盖旧文档，迁移方式待另行设计。
+能力和场景文档按实际需要添加业务流程图、状态机图或时序图：流程图说明业务步骤和分支，状态机说明对象状态及转换条件，时序图说明参与者或系统间的调用顺序。图不强制重复；简单场景用表格即可。目标文件由 `.spec/project.yaml` 的 `output.guide` 配置决定，写入经 `guide preview` 展示差异、用户确认后由 `guide apply` 完成。文档目标不再由 `page`/`module` 模式推导，也不维护 `pages.yaml` 页面注册表。
 
 ## 5. 配置模型
 
@@ -467,8 +465,8 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 | 文件 | 记录内容 |
 | --- | --- |
-| `.spec/config.yaml` | 团队默认启用流程、默认流程、推荐 Agent、功能说明模式、项目资源要求、节点资源映射 |
-| `.spec/project.yaml` | 项目输出根目录、features/design 路径与命名、文档模板目录、公共变量 |
+| `.spec/config.yaml` | 团队默认启用流程、默认流程、推荐 Agent、项目资源要求、节点资源映射 |
+| `.spec/project.yaml` | 项目输出根目录、guide/design 路径与命名、文档模板目录、公共变量 |
 | `.spec/user.yaml` | 本机 Agent 及其偏好、个人启用流程、技能安装位置、MCP 接入模式和目标、本机实际可用资源 |
 
 有效配置按 `.spec/config.yaml` → `.spec/project.yaml` → `.spec/user.yaml` 合并；对象递归合并，数组与标量整体替换。升级时，旧 `config.yaml` 的输出配置、旧 `.spec/variables.yaml` 和当前 `.spec/project.yaml` 按此顺序合并，当前项目文件优先；成功写入规范化的 `project.yaml` 后删除旧文件。原始 `.spec/flows/<name>.yaml` 按项目版本优先于包内同名流程；文档模板按项目同 ID 文件优先于包内版本。
@@ -482,7 +480,6 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 version: 2
 flows: { enabled: [standard, front-end], default: standard }
 agents: { recommended: copilot }
-features: { mode: page }
 resources:
   skills: [brainstorming]
   mcps: [lm-swagger]
@@ -498,7 +495,12 @@ version: 1
 variables: { projectLabel: sample }
 output:
   root: docs
-  features: { dir: features, pageSourceRoot: src/pages }
+  guide:
+    dir: guide
+    readme: README.md
+    glossary: glossary.md
+    capability: "capabilities/{capability}.md"
+    scenario: "scenarios/{scenario}.md"
   design: { dir: design, folder: "{date}-{slug}-design" }
 templates: { dir: .spec/templates }
 
@@ -531,15 +533,13 @@ Agent 不自己合并两层配置，也不按原始流程推断可用资源；CL
 
 ### 5.2 `config.yaml`
 
-团队公共配置描述默认启用的流程、推荐 Agent、功能说明模式和资源要求，不保存个人实际选择或文档输出位置。
+团队公共配置描述默认启用的流程、推荐 Agent 和资源要求，不保存个人实际选择或项目文档输出位置。
 
 ```yaml
 version: 2
 flows:
   enabled: [standard]
   default: standard # 必须包含在 enabled 中
-features:
-  mode: module
 resources:
   skills: [brainstorming, api-contract]
   mcps: [lm-swagger]
@@ -555,7 +555,7 @@ flowResources:
 
 ### 5.2.1 `project.yaml`
 
-项目共享变量和文件路径配置单独保存在 `.spec/project.yaml`，用于决定文档根目录、功能说明位置、需求目录命名及项目模板目录。该文件进 Git，所有成员按相同路径约定工作；流程切换不会改写它。
+项目共享变量和文件路径配置单独保存在 `.spec/project.yaml`，用于决定文档根目录、项目地图位置、需求目录命名及项目模板目录。该文件进 Git，所有成员按相同路径约定工作；流程切换不会改写它。
 
 `variables` 只放项目自定义变量；`output` 与 `templates` 是同级顶层字段，不要把整份项目配置再次放进 `variables`。`upgrade` 会把旧文件中的重复层压平，删除已废弃的 `output.design.specDir`，写入 `.spec/project.yaml` 后移除 `.spec/variables.yaml`。
 
@@ -565,20 +565,12 @@ variables:
   projectLabel: example-project
 output:
   root: docs
-  features:
-    dir: features
-    overview: README.md
-    pageSourceRoot: src/pages
-    page: "{pagePath}/index.md"
-    module: "{module}/README.md"
-    feature: "{module}/{feature}.md"
-    registry:
-      file: pages.yaml
-      entry:
-        title: "{pageTitle}"
-        path: "{routePath}"
-        description: "{description}"
-        design: [{ title: "{designTitle}", path: "{designDir}" }]
+  guide:
+    dir: guide
+    readme: README.md
+    glossary: glossary.md
+    capability: "capabilities/{capability}.md"
+    scenario: "scenarios/{scenario}.md"
   design:
     dir: design
     folder: "{date}-{slug}-design"
@@ -592,9 +584,7 @@ templates:
   dir: .spec/templates
 ```
 
-`output.root` 是生成项目文档的统一根目录；`features.dir` 和 `design.dir` 相对该根目录。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.design.folder` 必须是单个目录名。旧 `config.yaml` 中的 `output`、`variables` 和 `templates`，以及旧 `.spec/variables.yaml`，会在 `lm-spec upgrade` 时去重迁移到 `.spec/project.yaml`；成功后移除旧文件。
-
-生效配置的 `features.mode` 决定功能说明的归属方式，不自动决定使用哪种研发流程。选择 `page` 时依据 `project.yaml` 中的页面源码根目录和项目实际页面路径定位；选择 `module` 时按确认后的模块和功能名称定位。缺少有效模式时应提示确认，不得猜测。两个取值已实现；非标准项目可按实际目录覆盖 `output.features` 的命名模板。
+`output.root` 是生成项目文档的统一根目录；`guide.dir` 和 `design.dir` 相对该根目录。`guide.readme`、`guide.glossary`、`guide.capability`、`guide.scenario` 分别配置地图入口、共享术语、单能力说明和跨能力场景的文件名或命名格式。流程通过 `{output.root}/{output.guide.dir}/{output.guide.readme}` 等配置路径定位输出。所有路径都经工作区内校验（含符号链接逃逸检查），越界即报错；`output.design.folder` 必须是单个目录名。旧项目运行 `lm-spec upgrade` 后，旧 `features` 与 `output.features` 字段会从生效配置中移除，不再用于生成页面/模块文档。
 
 支持在项目配置和流程文件中定义公共变量，`{project.x}` 与 `{flow.x}` 的解析已实现（加载流程时替换，未定义变量直接报错，不支持嵌套引用）：
 
@@ -621,11 +611,11 @@ nodes:
 
 YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的跨配置变量替换由 `lm-spec` 实现，并非 YAML 自带功能。支持的数据类型、嵌套引用和循环依赖的处理仍待详细设计。
 
-流程模板里的文件地址统一放在 `outputs[].file`，路径由 `output` 配置字段组成，例如 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`。生成 `.spec/.cache/flow` 时，CLI 会把这些字段展开为当前项目的有效路径；`{date}`、`{slug}`、`{taskId}`、`{nodeId}` 等只有需求或任务确定后才能得出的值会保留到执行时展开。输出声明不得使用 `{designDir}`、`{featuresDir}` 等 CLI 运行期别名。`output.features.document` 默认由 `features.mode` 从 `output.features.page` 或 `output.features.module` 推导，项目可显式覆盖。
+流程模板里的文件地址统一放在 `outputs[].file`，路径由 `output` 配置字段组成，例如 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}` 或 `{output.root}/{output.guide.dir}/{output.guide.readme}`。生成 `.spec/.cache/flow` 时，CLI 会把这些字段展开为当前项目的有效路径；`{date}`、`{slug}`、`{taskId}`、`{nodeId}` 等只有需求或任务确定后才能得出的值会保留到执行时展开。输出声明不得使用 CLI 运行期路径别名。
 
-运行期变量包括：`{date}`、`{slug}`、`{module}`、`{feature}`、`{pagePath}`、`{taskId}`、`{nodeId}`、`{attempt}`。指令文本可使用 `{designDir}`、`{entryFile}`、`{tasksDir}`、`{nodeEvidence}` 等 CLI 运行期变量；它们由当前需求上下文生成，不用于 `outputs[].file`。输出文件名、目录和根路径均从 `output` 配置字段取得。未定义的运行期占位符会报错，不静默保留字面量。
+运行期变量包括：`{date}`、`{slug}`、`{taskId}`、`{nodeId}`、`{attempt}`。指令文本可使用 `{designDir}`、`{entryFile}`、`{tasksDir}`、`{nodeEvidence}` 等 CLI 运行期变量；它们由当前需求上下文生成，不用于 `outputs[].file`。输出文件名、目录和根路径均从 `output` 配置字段取得。未定义的运行期占位符会报错，不静默保留字面量。
 
-需要贴近 OpenSpec 布局时，可将 `output.root` 设为 `openspec`、`output.design.dir` 设为 `changes`、`output.design.folder` 设为 `{slug}` 并启用归档配置；功能说明也会相对于同一根目录组织。
+需要贴近 OpenSpec 布局时，可将 `output.root` 设为 `openspec`、`output.design.dir` 设为 `changes`、`output.design.folder` 设为 `{slug}` 并启用归档配置；项目地图也会相对于同一根目录组织。
 
 ### 5.3 流程 YAML
 
@@ -696,7 +686,7 @@ nodes:
     dependsOn: [implementation]
 
   - id: feature-sync
-    name: 功能说明同步
+    name: 项目地图同步
     type: doc
     dependsOn: [verification]
 ```
@@ -708,11 +698,11 @@ nodes:
 | `agent` | `taskSplit`、`taskTarget`、`taskExecution`、`executor`、`prerequisites`、`instructions`、`outputs`、`batches`、`forbidParallel`、`mergeChecks`、`sources`、`maxAttempts`、`onFail` | 普通阶段与任务规划阶段用 `node complete`；`taskExecution: true` 节点由 task 状态推进 | 普通阶段声明的 outputs 均存在且非空才 `completed`；无 outputs 的阶段可直接完成；执行节点按 task 状态聚合 |
 | `approval` | `prompt`、`onReject` | `confirm` 或 `reject` | 人工决定，无自动通过路径 |
 | `check` | `commands`、`outputs` | 执行声明的命令并写入 outputs，再用 `node complete` | 声明的 outputs 均存在且非空；CLI 不代为执行 `commands`，也不读取退出码 |
-| `doc` | `outputs`、`source`、`confirmRequired` | `feature preview` 后由你确认 `feature apply` | 确认后才写入功能说明；未确认不写入，实际写入路径记入账本 |
+| `doc` | `outputs`、`source`、`confirmRequired` | `guide preview` 后由你确认 `guide apply` | 确认后才写入项目地图；只有写入声明的输出路径才推进节点 |
 
 `agent` 不自动等于编码任务。只有流程节点显式声明 `taskSplit: true` 才允许 `task add`；配置 `taskTarget` 后，任务写入指定执行节点，拆分计划节点本身仍可用 `node complete` 完成。`taskExecution: true` 的 agent 节点根据所属 task 状态推进。未配置 `taskTarget` 的旧流程继续把 taskSplit 节点自身作为任务执行节点。调研、方案、验收、审查等普通 agent 阶段直接执行并用 `node complete` 登记；节点可不声明 outputs。`check` 节点也不创建 task：执行者运行 `commands`、填写 `outputs` 后调用 `node complete`。CLI 校验所有已声明的输出文件存在且非空，但不代为执行命令，也不读取退出码。
 
-四类节点按用途选择推进路径：声明 `taskSplit: true` 的 agent 阶段可登记 task；task 归属 `taskTarget` 或旧式 taskSplit 自身；`taskExecution: true` 节点走 task 生命周期。普通 `agent` 与 `check` 阶段走 `node complete`；`approval` 走 `confirm` / `reject`；`doc` 走 `feature preview` / `apply`。未声明 `taskSplit: true` 的节点调用 `task add` 会被拒绝。
+四类节点按用途选择推进路径：声明 `taskSplit: true` 的 agent 阶段可登记 task；task 归属 `taskTarget` 或旧式 taskSplit 自身；`taskExecution: true` 节点走 task 生命周期。普通 `agent` 与 `check` 阶段走 `node complete`；`approval` 走 `confirm` / `reject`；`doc` 走 `guide preview` / `apply`。未声明 `taskSplit: true` 的节点调用 `task add` 会被拒绝。
 
 通用字段：
 
@@ -743,7 +733,7 @@ nodes:
 | 按计划登记实现任务 | 自动拆分未实现：需由主 Agent 按计划逐条 `task add` |
 | `forbidParallel` | 未实现：声明保留在 YAML 中，派发前不做资源冲突检查 |
 | `onFail` | 未实现：失败与阻塞一律交主 Agent 判断，不触发自动返工 |
-| `confirmRequired` / `source` | 未实现自动校验：`doc` 节点的落库仍由 `feature preview` / `apply` 的确认把关；实际写入文件记入账本 |
+| `confirmRequired` / `source` | `guide preview` / `apply` 负责确认写入；实际写入仅在目标匹配节点声明的输出时记入账本并推进 |
 
 未实现的字段仍可写在 YAML 中作为团队约定，但 CLI 不会据此阻断，不能视为已生效的门禁。
 
@@ -758,7 +748,7 @@ nodes:
 
 通用模板不预设执行宿主、技能、MCP 或项目验证命令；初始化时根据用户选择生成项目使用的流程。两个模板都可以单独启用，配置示例不代表初始化时自动选择。轻量确认合并（`classify.lightweight.mergeApprovals`）与返工回流（`maxAttempts`、迭代记录、返工文档）已实现并有测试；自动任务拆分尚未实现，需由主 Agent 按计划逐条 `task add`。
 
-通用流程通过 `outputs[].file` 声明需求文档、实施计划、任务结果与验收证据，并使用 `inputs` 将这些产物与确认、执行及后续节点关联；功能说明文件由 `feature apply` 根据当前页面或模块配置确定，实际写入地址记入账本。轻量路径的确认合并已实现（组内确认点一起进入待确认，`confirm` 可一次传多个）；产物裁剪规则仍待设计。
+通用流程通过 `outputs[].file` 声明需求文档、实施计划、任务结果、验收证据和项目地图入口，并使用 `inputs` 将这些产物与确认、执行及后续节点关联。能力、术语和场景文档按 `output.guide` 的命名格式定位；README 写入路径作为 doc 节点的门禁输出。轻量路径的确认合并已实现（组内确认点一起进入待确认，`confirm` 可一次传多个）；产物裁剪规则仍待设计。
 
 页面流程按六阶段展开，包含 13 个节点、4 个 approval 确认闸门：
 
@@ -818,17 +808,19 @@ MCP 的「声明」与「获取」分离：
 | `standard/design` / `standard/plan` | 通用技术方案 / 实施计划骨架 | `lm-spec template standard/design` / `standard/plan` |
 | `standard/design-plan` | 通用流程合并的方案与计划文档 | `standard.yaml` 的方案节点输出 |
 | `standard/task-result` | 通用编码 task 的实现与验证结果 | `standard.yaml` 的实现 task 输出 |
-| `standard/feature` | 通用流程的功能说明 | `standard.yaml` 的功能说明输出 |
+| `guide/README` | 项目地图入口与能力索引 | 两个内置流程的项目地图输出 |
+| `guide/glossary` | 跨能力共享术语模板 | `lm-spec template guide/glossary` |
+| `guide/capability` | 单能力业务与代码说明模板 | `lm-spec template guide/capability` |
+| `guide/scenario` | 跨能力端到端场景模板 | `lm-spec template guide/scenario` |
 | `standard/rework` | 通用流程的返工要求 | `review --rework` 按当前流程生成 |
 | `standard/delivery` | 通用流程的交付摘要 | `standard.yaml` 的收尾输出 |
 | `standard/evidence` | 通用流程的节点验收证据 | `standard.yaml` 的 `outputs[].template` |
 | `front-end/feature-design` | 前端需求与重点技术实现方案骨架 | `front-end.yaml` 的 p2 与 p3 文档输出 |
 | `front-end/task-result` | 前端编码 task 的实现与验证结果 | `front-end.yaml` 的 p4 编码 task 输出 |
 | `front-end/evidence` | 前端流程的节点验收证据 | `front-end.yaml` 的 `outputs[].template` |
-| `front-end/feature` | 前端流程的功能说明 | `front-end.yaml` 的功能说明输出 |
 | `front-end/rework` | 前端流程的返工要求 | `review --rework` 按当前流程生成 |
 
-流程模板彼此独立；相同用途的模板（如两个流程的 `evidence`、`feature` 和 `rework`）是不同文件，可以各自演进。前端流程每个已声明的 `outputs[]` 都指定模板 ID；p1 调研节点不声明 outputs，因此不生成文档。项目模板默认从 `.spec/templates/<流程>/<模板名>.md` 按完整 ID 查找，`config.yaml` 的 `templates.dir` 可整体改写该根目录；项目同 ID 文件优先于包内模板，不会回退到其他流程。
+流程模板彼此独立；相同用途的流程模板（如 `evidence`、`rework`）可以各自演进。项目地图使用 `guide/*` 通用模板，与具体研发流程解耦。项目模板默认从 `.spec/templates/<模板 ID>.md` 查找，`config.yaml` 的 `templates.dir` 可整体改写该根目录；项目同 ID 文件优先于包内模板，不会回退到其他流程。
 
 `outputs[].template` 写的是完整模板 ID，不会按当前流程名称猜测模板。模板 ID 对应 `assets/templates/<flow>/<name>.md`，项目覆盖文件对应 `templates.dir/<flow>/<name>.md`（默认 `.spec/templates/<flow>/<name>.md`）。解析只匹配完整 ID：先项目同 ID 文件，再包内同 ID 文件；不会回退到全局或另一个流程的模板。两处都没有时，简报标明模板缺失并保留节点说明的执行方式。
 
@@ -838,7 +830,7 @@ MCP 的「声明」与「获取」分离：
 
 1. **节点产出**：`dispatch` 按节点声明的完整模板 ID 读取骨架，把套用了变量的内容写进任务简报「产出文档骨架」一节；简报同时报告模板来源与未替换的占位符。
 2. **中控写入**：`review --rework` 按当前流程生成返工文档，使用 `<flow>/rework` 模板。
-3. **按需取用**：证据、功能说明等模板不由命令自动生成，用完整 ID（如 `standard/evidence`、`front-end/feature`）运行 `lm-spec template <模板ID> [--var k=v,...] [--json]` 取得骨架后重定向到目标文件。
+3. **按需取用**：证据等模板不由命令自动生成；项目地图模板可通过完整 ID（如 `guide/capability`）运行 `lm-spec template <模板ID> [--var k=v,...] [--json]` 查看或取得骨架。
 
 渲染只替换已知变量（`title`、`designId`、`flow`、`nodeId`、`nodeName`、`taskId`、`taskTitle`、`attempt`、`resultFile`、`nextResultFile`、`reviewNote`、`designDir`、`date` 及项目变量），未知占位符原样保留并在输出中列出名称，避免静默留空。
 
@@ -886,10 +878,10 @@ flowchart TB
     Done --> More{"还有待执行任务？"}
     More -->|"有"| Ready
     More -->|"无"| Verify["验证与审查阶段<br/>写入 outputs 后 node complete"]
-    Verify --> Feature["整理功能说明变更<br/>preview 展示"]
-    Feature --> FeatureGate{"确认写入？"}
-    FeatureGate -->|"确认"| Apply["apply 写入功能说明"]
-    FeatureGate -->|"未确认"| Feature
+    Verify --> GuideDoc["整理项目地图变更<br/>guide preview 展示"]
+    GuideDoc --> GuideGate{"确认写入？"}
+    GuideGate -->|"确认"| Apply["guide apply 写入项目地图"]
+    GuideGate -->|"未确认"| GuideDoc
     Apply --> Delivery["交付与收尾<br/>归档按项目配置"]
 ```
 
@@ -906,23 +898,23 @@ flowchart TB
 
 ### 6.3 确认节奏
 
-1. 需要人决定的内容仍然要确认：需求边界、技术方案、功能说明变更、推送或发布等不可逆动作。
+1. 需要人决定的内容仍然要确认：需求边界、技术方案、项目地图变更、推送或发布等不可逆动作。
 2. 可以合并的确认合并成一次：轻量路径下需求、方案、拆分与执行方式一起评审。
 3. 能从源码、既有文档或已确认结论得到的事实，不反问用户。
 4. 需求范围或已确认方案发生实质变化时，回到对应阶段重新确认，不按旧计划继续执行。
 
 轻量路径的合并方式：`task start` 把 `classify.lightweight.mergeApprovals` 中的确认点记为 `mergedApprovals`，并把它们及其祖先节点记为 `mergeWindow`。窗口内的节点在建任务与派发时跳过组内确认点，因此需求、方案、计划可以连续产出；等到组内所有确认点的非依赖产物就绪，这些确认点一起转为 `waiting`，`next` 只给一条 `lm-spec task confirm a,b`。窗口外的节点（例如实现任务）仍要求确认点 `confirmed`，HARD-GATE 不因合并而放宽。`reject` 一次只能拒绝一个确认点。
 
-### 6.4 功能说明同步
+### 6.4 项目地图同步
 
-验收通过后：
+验收通过后按流程 doc 节点同步项目地图：
 
-1. `lm-spec feature preview` 根据本次需求的结果文档，整理功能说明的增改内容并展示差异。
-2. 用户确认后 `lm-spec feature apply` 写入配置的功能说明目录（示例为 `docs/features/`）。
-3. 未经确认不改功能说明；只验证了部分范围时，功能说明只写已验证部分。
-4. 写入成功后，当前需求处于 `ready` 的 `doc` 节点记入 `appliedTargets` 并转为 `reviewed`，输出中的 `advancedNodes` 列出被推进的节点；后续状态推导不会把它重置。`doc` 节点不派发任务，这是它唯一的完成路径。
+1. 根据本次需求的结果更新受影响的能力、术语或场景文档。
+2. 使用 `lm-spec guide preview --target <相对 guide 目录路径> --content "..."` 展示差异；确认后运行 `lm-spec guide apply`。
+3. 未经确认不改项目地图；README 只保留能力摘要、代码入口和链接，并在相关能力条目中关联设计文档。
+4. 最后应用流程 doc 节点声明的 README 输出。CLI 记录实际目标到 `appliedTargets` 并推进节点；其他 guide 文件已写入也不会单独推进流程。
 
-没有需求上下文（例如单独维护功能说明）时只写文件；无法推进节点时在 `note` 中说明原因，不静默失败。
+没有需求上下文（例如单独维护项目地图）时只写文件；没有待完成 doc 节点或写入目标与节点输出不匹配时，在 `note` 中说明，流程状态不变化。
 
 ## 7. 状态模型与账本
 
@@ -976,7 +968,7 @@ flowchart TB
     AGG -->|"有任务阻塞或失败"| BLOCK["节点 blocked 或 failed"]
 ```
 
-例如，列表 task 已 `reviewed`，详情 task 仍为 `running`，则编码节点为 `running`。`completed` 表示 task 结果已提交；所属 task 全部达到 `reviewed` 才能使编码节点达到 `reviewed`。普通阶段节点由 `node complete` 在校验 outputs 文件存在且非空后记为 `completed`。确认节点使用 `waiting`、`confirmed` 或 `rejected` 等门禁状态，不创建编码 task；`doc` 节点通过确认写入功能说明推进。
+例如，列表 task 已 `reviewed`，详情 task 仍为 `running`，则编码节点为 `running`。`completed` 表示 task 结果已提交；所属 task 全部达到 `reviewed` 才能使编码节点达到 `reviewed`。普通阶段节点由 `node complete` 在校验 outputs 文件存在且非空后记为 `completed`。确认节点使用 `waiting`、`confirmed` 或 `rejected` 等门禁状态，不创建编码 task；`doc` 节点通过确认写入项目地图推进。
 
 #### 修改范围和并行
 
@@ -1106,8 +1098,8 @@ lm-spec task submit <taskId> --verdict verdict.json --result results/task-3f2a.m
 ```bash
 # 初始化与运维
 lm-spec init                                                  # 交互终端进入初始化向导
-lm-spec init --flows a,b --default-flow a --features-mode page|module \
-             --docs-root docs [--page-source-root src/pages] [--skills x,y] [--mcps a,b] \
+lm-spec init --flows a,b --default-flow a \
+             --docs-root docs [--skills x,y] [--mcps a,b] \
              [--skill-install project|shared|skip] \
              [--templates copy|skip] \
              [--agents copilot,dsh] [--gitnexus-index yes|no] [--gitnexus-download yes|no] \
@@ -1157,10 +1149,9 @@ lm-spec task review <taskId> --pass|--rework --note "..." [--actor main]
 lm-spec task rework <taskId> [--result <file>]                 # 续接原会话，否则 blocked
 lm-spec task resume <taskId> --note "..."                      # blocked 补齐条件后回到 running
 
-# 文档同步
-lm-spec feature preview --module <m> [--feature <f>] --content "..." | --file <f>
-lm-spec feature preview --page <pagePath> --content "..."
-lm-spec feature apply
+# 项目地图同步
+lm-spec guide preview --target <相对 guide 目录路径> --content "..." | --file <f>
+lm-spec guide apply
 lm-spec task archive                                         # 输出归档目标路径与计划，不自动移动文件
 ```
 
@@ -1192,8 +1183,8 @@ lm-spec task archive                                         # 输出归档目�
 实现任务            pending     依赖 方案和计划确认
 验证与验收          pending     依赖 实现任务
 主 Agent 审查       pending     依赖 验证与验收
-功能说明同步        pending     依赖 主 Agent 审查
-交付与收尾          pending     依赖 功能说明同步
+项目地图同步        pending     依赖 主 Agent 审查
+交付与收尾          pending     依赖 项目地图同步
 
 下一步：
   lm-spec task confirm discovery-approval --note "结论"
@@ -1325,13 +1316,13 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 `L06` 在 `doctor` 与 `check` 中含义不同：`doctor` 在初始化后核对默认 `lm-spec` 技能、生效配置资源清单和流程节点声明的资源是否真实存在，并在 `resources` 返回技能、MCP 状态与探测位置；缺失为 error 并让退出码非 0；`check` 在需求交付前根据账本中 `blocked` 任务的诊断判断必需 MCP 是否在执行中缺失，仍为 warn。
 
-`L07`（功能说明有变更但未 `feature apply`）与 `L08`（验收证据未覆盖方案声明的测试项）尚未实现：账本目前没有功能说明变更与测试项覆盖的记录字段，需要先在 `feature apply` 与验收节点写入可核对的记录，再据此判定。在此之前这两条不作为已实现能力声明。
+`L07`（项目地图有变更但尚未应用）与 `L08`（验收证据未覆盖方案声明的测试项）尚未实现：账本目前没有项目地图变更与测试项覆盖的记录字段，需要先在 `guide apply` 与验收节点写入可核对的记录，再据此判定。在此之前这两条不作为已实现能力声明。
 
 ## 11. 首版范围与路线
 
 | 版本 | 范围 |
 | --- | --- |
-| 首版 | 已实现：`init` / `setup` / `change user` / `change global` / `upgrade` / `doctor` / `skill` / `catalog` / `agents` / `mcp config` / `template`、三层配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、流程状态快照与可选超时的持续等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、功能说明定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
+| 首版 | 已实现：`init` / `setup` / `change user` / `change global` / `upgrade` / `doctor` / `skill` / `catalog` / `agents` / `mcp config` / `template`、三层配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、流程状态快照与可选超时的持续等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、项目地图定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
 | v1.x+ | DSH 可视化界面接入；更多适配器（Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；`inputs` 产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
 
 ## 12. 待核实事项
@@ -1364,7 +1355,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 | --- | --- |
 | 变更 / 需求 | 一次从调研到交付的研发单元，对应配置的需求文档目录下的一个目录 |
 | 文档模板 | 定义某类文档结构的 Markdown 骨架，随 `outputs[].template` 或命令使用；项目同 ID 文件覆盖内置版本 |
-| 功能说明 | 配置的功能说明目录下描述系统当前行为的长期文档 |
+| 项目地图 | 配置的项目地图目录下描述系统当前行为的长期文档 |
 | 节点 | 流程中的一个阶段，例如需求调研、方案确认、编码实现 |
 | 任务 | 节点内可派发、可回写结果、可审查的执行单元 |
 | 账本 | `tasks.json`，节点与任务状态的唯一权威记录 |

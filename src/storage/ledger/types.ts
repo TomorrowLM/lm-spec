@@ -29,7 +29,7 @@ export interface FlowNode {
   /** 给出结论的执行者，仅作记录，不做身份认证。 */
   decidedBy?: string;
   decidedAt?: string;
-  /** doc 节点经确认写入的功能说明文件，作为完成依据。 */
+  /** doc 节点经确认写入的项目地图文件，作为完成依据。 */
   appliedTargets?: string[];
   /** 非 task 阶段通过 node complete 登记的输出证据。 */
   completedOutputs?: string[];

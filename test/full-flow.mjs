@@ -21,7 +21,7 @@ function expectOk(label, ...args) {
   return result;
 }
 
-expectOk('init', 'init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'page', '--page-source-root', 'src/pages', '--docs-root', 'docs');
+expectOk('init', 'init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--docs-root', 'docs');
 const started = expectOk('start', 'task', 'start', 'demo', '--title', '订单导出');
 const changeId = started.json?.message?.match(/需求已创建：(\S+)/)?.[1] ?? (await readdir(path.join(root, 'docs', 'design')))[0];
 const changeDir = path.join(root, 'docs', 'design', changeId);
@@ -40,7 +40,7 @@ async function completeNode(nodeId, outputs) {
 const entry = `docs/design/${changeId}/index.md`;
 const plan = `docs/design/${changeId}/spec/implementation-plan.md`;
 
-// module 模式已改为 page，功能说明用 --page；这里保留 standard 的模块写法用于对比。
+// 项目地图按业务能力组织；流程模板仍可按页面或模块业务拆分任务。
 await completeNode('discovery', [entry]);
 expectOk('confirm 需求', 'task', 'confirm', 'discovery-approval', '--note', '范围与验收标准已确认');
 await completeNode('design-and-plan', [entry]);
@@ -57,10 +57,10 @@ expectOk('submit implementation', 'task', 'submit', standardTaskId, '--status', 
 expectOk('review implementation', 'task', 'review', standardTaskId, '--pass', '--note', '通过');
 await completeNode('verification', [`docs/design/${changeId}/evidence/verification.md`]);
 await completeNode('review', [`docs/design/${changeId}/evidence/review.md`]);
-// doc 节点不派任务：经 feature preview / apply 确认后落库并推进。
-expectOk('feature preview', 'feature', 'preview', '--page', 'orders/export', '--content', '# 订单导出\n\n支持按条件导出订单。\n');
-const appliedFeature = expectOk('feature apply', 'feature', 'apply');
-console.log(`feature apply => ${JSON.stringify(appliedFeature.json)}`);
+// doc 节点不派任务：确认并应用项目地图 README 后推进。
+expectOk('guide preview', 'guide', 'preview', '--target', 'README.md', '--content', '# 项目能力地图\n\n- [订单导出](capabilities/orders-export.md)\n');
+const appliedGuide = expectOk('guide apply', 'guide', 'apply');
+console.log(`guide apply => ${JSON.stringify(appliedGuide.json)}`);
 await completeNode('delivery', [entry]);
 
 const status = run('task', 'status');
@@ -103,8 +103,8 @@ if (pageId) {
   await writePageOutput(`${pageRef}/evidence/p5-review.md`, '代码审查');
   expectOk('page complete p5-review', 'node', 'complete', 'p5-review', '--change', pageId);
   expectOk('page confirm p5-approval', 'task', 'confirm', 'p5-approval', '--note', '验收与审查通过', '--change', pageId);
-  expectOk('page feature preview', 'feature', 'preview', '--page', 'orders/list', '--content', '# 订单列表页\n\n展示与筛选。\n', '--change', pageId);
-  expectOk('page feature apply', 'feature', 'apply', '--change', pageId);
+  expectOk('page guide preview', 'guide', 'preview', '--target', 'README.md', '--content', '# 项目能力地图\n\n- [订单列表](capabilities/orders-list.md)\n', '--change', pageId);
+  expectOk('page guide apply', 'guide', 'apply', '--change', pageId);
   expectOk('page confirm delivery', 'task', 'confirm', 'p6-delivery', '--note', '交付确认', '--change', pageId);
   const pageCheck = run('task', 'check', '--change', pageId);
   console.log(`\npage check exit=${pageCheck.status} flowStatus=${pageCheck.json?.flowStatus}`);

@@ -13,7 +13,6 @@ import { runtimeEndpoint } from '../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/outputs.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../project/init/index.js';
-import { applyFeature, previewFeature, type FeaturePreview } from '../documents/features/index.js';
 import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../resources/skills/index.js';
 import { probeResources } from '../resources/probe.js';
 import { type ResourceProbe } from '../resources/types.js';
@@ -33,7 +32,7 @@ import { registerProject } from '../project/workbench/registry.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from './shared.js';
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
-import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskReset, commandTaskConfigure, commandBugAdd, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandFeature, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
+import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskReset, commandTaskConfigure, commandBugAdd, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandGuide, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
 import { commandNodeComplete, commandNodeInput, commandNodePrompt } from './commands/node.js';
 import { commandUpgrade } from './commands/user.js';
 import { commandFlowActiveTasks, commandFlowWait } from './commands/flow.js';
@@ -77,7 +76,7 @@ const COMMANDS: Record<string, (root: string, parsed: ParsedArgs) => Promise<voi
   clean: commandClean,
   setup: commandSetup,
   credentials: commandCredentials,
-  feature: commandFeature,
+  guide: commandGuide,
   template: commandTemplate,
 };
 
@@ -95,8 +94,8 @@ const COMMAND_USAGE: Record<string, string[]> = {
   login: ['lm-spec login <服务名>'],
   init: [
     'lm-spec init              交互终端中启动初始化向导；非交互默认直接初始化',
-    'lm-spec init --flows a,b --default-flow a --features-mode page|module --docs-root docs',
-    '             [--page-source-root src/pages] [--skills x,y] [--mcps a,b]',
+    'lm-spec init --flows a,b --default-flow a --docs-root docs',
+    '             [--skills x,y] [--mcps a,b]',
     '             [--skill-install project|shared|skip]',
     '             [--agents-md inject|skip] [--templates copy|skip] [--preview]',
     '             [--gitnexus-index yes|no] [--gitnexus-download yes|no] [--gitnexus-storage <项目内相对路径>] [--interactive]',
@@ -131,7 +130,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'list 只列每个服务的键名与来源（file/env/missing），绝不回显值。',
     '凭据全项目共用，不进 Git；网关读取顺序为凭据文件 → 进程环境变量兜底。LM_SPEC_HOME 可重定向目录（测试用）。',
   ],
-  doctor: ['lm-spec doctor [--web | --json]', '', '检查配置、功能说明模式、默认 lm-spec 技能、生效配置 resources.skills/mcps 与流程节点声明的资源是否真实存在（L06 error）、flowResources 是否漏登记（L06 warn）、旧单层格式是否需迁移，与两个适配器的能力声明；resources 列出技能、MCP 状态及实际查过的位置。TTY 下可选择打开本机 Design/节点/Task 工作台；--web 直接启动，--json 输出诊断 JSON。'],
+  doctor: ['lm-spec doctor [--web | --json]', '', '检查配置、默认 lm-spec 技能、生效配置 resources.skills/mcps 与流程节点声明的资源是否真实存在（L06 error）、flowResources 是否漏登记（L06 warn）、旧单层格式是否需迁移，与两个适配器的能力声明；resources 列出技能、MCP 状态及实际查过的位置。TTY 下可选择打开本机 Design/节点/Task 工作台；--web 直接启动，--json 输出诊断 JSON。'],
   clean: [
     'lm-spec clean [--preview] [--keep-shared]',
     '',
@@ -204,10 +203,9 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'lm-spec node input <node> --answers-json <JSON> [--design <slug>]   校验并保存聊天窗收集的节点输入',
     'lm-spec node complete <node> [--design <slug>]   校验已声明的 outputs 并登记阶段完成',
   ],
-  feature: [
-    'lm-spec feature preview --module <m> [--feature <f>] --content "..." | --file <f>',
-    'lm-spec feature preview --page <pagePath> --content "..."',
-    'lm-spec feature apply',
+  guide: [
+    'lm-spec guide preview --target <相对 guide 目录路径> --content "..." | --file <f>',
+    'lm-spec guide apply',
   ],
   template: [
     'lm-spec template                       列出模板及其来源',

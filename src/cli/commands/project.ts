@@ -13,7 +13,6 @@ import { runtimeEndpoint } from '../../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../../nodes/outputs.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../../project/init/index.js';
-import { applyFeature, previewFeature, type FeaturePreview } from '../../documents/features/index.js';
 import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../../resources/skills/index.js';
 import { probeResources } from '../../resources/probe.js';
 import { type ResourceProbe } from '../../resources/types.js';
@@ -56,9 +55,7 @@ export async function commandInit(root: string, parsed: ParsedArgs): Promise<voi
     agents: (flagValue(parsed.flags, 'agents') ?? '').split(',').map(item => item.trim()).filter(Boolean),
     skills: (flagValue(parsed.flags, 'skills') ?? '').split(',').map(item => item.trim()).filter(Boolean),
     mcps: (flagValue(parsed.flags, 'mcps') ?? '').split(',').map(item => item.trim()).filter(Boolean),
-    featuresMode: flagValue(parsed.flags, 'features-mode') ?? 'module',
     docsRoot: flagValue(parsed.flags, 'docs-root') ?? 'docs',
-    pageSourceRoot: flagValue(parsed.flags, 'page-source-root'),
     agentsMd: flagValue(parsed.flags, 'agents-md') ?? 'inject',
     templates: flagValue(parsed.flags, 'templates') ?? 'copy',
     skillInstall: flagValue(parsed.flags, 'skill-install') ?? 'project',
@@ -415,7 +412,6 @@ export async function commandSetup(root: string, parsed: ParsedArgs, selection?:
     flows: context.config.flows.enabled,
     defaultFlow: context.config.flows.default,
     docsRoot: context.docsRoot,
-    featuresMode: context.config.features!.mode,
   }, { skills: mergedSkills, mcps: mergedMcps });
   const lmSpecSkillFile = path.join(sharedSkillsRoot(), 'lm-spec', 'SKILL.md');
   if (lmSpecSkill === null) warnings.push('包内公共技能模板 assets/skills/lm-spec/SKILL.md 缺失，未同步 lm-spec 技能');
@@ -600,7 +596,7 @@ export async function commandConfig(root: string, parsed: ParsedArgs, readOnly =
     workspace: root,
     legacy: context.legacy,
     flows: context.config.flows,
-    features: { mode: context.config.features?.mode, dir: context.featuresDir },
+    guide: { dir: context.guideDir },
     docsRoot: context.docsRoot,
     designsDir: context.designsDir,
     templatesDir: context.templatesDir,
@@ -613,7 +609,7 @@ export async function commandConfig(root: string, parsed: ParsedArgs, readOnly =
   output([
     `工作区：${root}`,
     `启用流程：${view.flows.enabled.join('、')}（默认 ${view.flows.default}）`,
-    `功能说明：${view.features.mode}，目录 ${view.features.dir}`,
+    `项目指南：${view.guide.dir}`,
     `文档根目录：${view.docsRoot}；需求目录 ${view.designsDir}；模板目录 ${view.templatesDir}`,
     `可用技能：${(view.resources.skills as string[] | undefined)?.join('、') || '无'}；MCP：${(view.resources.mcps as string[] | undefined)?.join('、') || '无'}`,
     `默认执行宿主：${view.agentsDefault ?? '未配置'}`,
@@ -643,11 +639,6 @@ export async function commandDoctor(root: string, parsed: ParsedArgs = { positio
   let context: Awaited<ReturnType<typeof loadProjectContext>>;
   try { context = await loadProjectContext(root); }
   catch (error: any) { output({ healthy: false, issues: [{ level: 'error', code: 'L01', message: error.message }] }); process.exitCode = 1; return; }
-  if (context.config.features?.mode !== 'page' && context.config.features?.mode !== 'module') issues.push({ level: 'error', code: 'L01', message: '生效配置缺少 features.mode，请重新初始化或确认文档组织方式' });
-  const pageSourceRoot = context.config.output.features.pageSourceRoot;
-  if (context.config.features?.mode === 'page' && pageSourceRoot) {
-    try { await projectPath(root, pageSourceRoot); } catch (error: any) { issues.push({ level: 'error', code: 'L01', message: `页面源码根目录无效: ${error.message}` }); }
-  }
   if (context.legacy) issues.push({ level: 'warn', code: 'L01', message: '配置为旧单层格式，建议运行 lm-spec init 迁移到分层格式（config.yaml 团队公共 + user.yaml 个人覆盖，user.yaml 不进 Git）' });
   const host = detectHost();
   const declaredSkills = new Set<string>();
@@ -727,7 +718,7 @@ export async function commandDoctor(root: string, parsed: ParsedArgs = { positio
     host,
     flows: context.config.flows,
     docsRoot: context.docsRoot,
-    features: { mode: context.config.features?.mode, dir: context.featuresDir },
+    guide: { dir: context.guideDir },
     resources,
     adapters,
     issues,

@@ -33,7 +33,7 @@ lm-spec init
 
 1. 选择使用的 Agent 工具，可多选。
 2. 选择流程模板，可多选；选择多个时再选默认流程。`standard` 是通用流程，`front-end` 是前端专项流程。
-3. 选择功能说明按页面 `page` 还是模块 `module` 组织，填写文档根目录；页面模式还需确认页面源码根目录。
+3. 选择文档根目录；项目地图固定按业务能力组织，不再选择 `page` 或 `module` 模式。
 4. 选择是否向 `AGENTS.md` 注入 lm-spec 指引；选择注入时，文件不存在会创建，已有文件保留原有内容。
 5. 选择技能安装位置和技能；再为所选 Agent 选择 MCP 配置位置、选择 MCP 和接入方式。
 6. 检查缺失资源，按提示确认安装或配置，最后预览并确认初始化。选择 GitNexus 后，项目解析另行询问。
@@ -62,14 +62,18 @@ lm-spec init
 │       ├── config.yaml         # 团队配置与个人配置的合并结果
 │       └── flow/               # 按生效资源生成的执行流程
 └── docs/                       # 默认文档根目录，可配置
-    ├── features/               # 默认长期功能说明目录，可配置
+    ├── guide/                  # 项目业务与代码地图，可配置
+    │   ├── README.md           # 能力地图入口
+    │   ├── glossary.md         # 共享术语
+    │   ├── capabilities/       # 按能力拆分的业务与代码说明
+    │   └── scenarios/          # 跨能力流程
     └── design/                 # 默认单次需求文档目录，可配置
 ```
 
-`.spec/project.yaml` 的 `output` 决定文档根目录、功能说明和需求文档的实际路径；`templates.dir` 决定项目文档模板目录。流程和文档模板的项目副本可按项目需要调整。
+`.spec/project.yaml` 的 `output` 决定文档根目录、项目地图和需求文档的实际路径；`templates.dir` 决定项目文档模板目录。流程和文档模板的项目副本可按项目需要调整。
 旧项目从 `.spec/variables.yaml` 迁移时，在项目根目录运行 `lm-spec upgrade`；CLI 会把旧配置合并去重写入 `.spec/project.yaml`，成功后删除旧文件并重建缓存。
 
-流程节点在每个 `outputs[]` 中显式填写完整模板 ID。所有内置模板都按流程命名空间存放，例如 `standard/requirements`、`standard/evidence` 和 `front-end/feature-design`；内置文件放在 `assets/templates/<流程>/<模板名>.md`，项目定制副本默认从 `.spec/templates/<流程>/<模板名>.md` 读取，也可由 `.spec/project.yaml` 的 `templates.dir` 改写。项目文件只覆盖同 ID 模板，不跨流程回退。初始化时只复制所选流程引用的模板；可用 `lm-spec template front-end/feature-design` 查看指定骨架。
+流程节点在每个 `outputs[]` 中显式填写完整模板 ID。所有内置模板都按流程或用途命名，例如 `standard/requirements`、`front-end/feature-design` 和 `guide/capability`；项目地图默认写入 `docs/guide/`，由 `.spec/project.yaml` 的 `output.guide` 配置路径。项目可在 `.spec/templates/guide/` 定制地图模板。初始化时复制所选流程声明的模板；可用 `lm-spec template guide/capability` 查看骨架。
 
 节点的技能、MCP、工具、执行顺序及用户输入统一写在 `resourceSelection` 下。`mode` 可设为 `choose`（询问用户）、`all`（使用全部声明资源）或 `none`（不启用资源）；`skills`、`mcp`、`tools` 分别声明资源，`order` 用 `skill:<name>`、`mcp:<server>`、`tool:<name>` 指定执行顺序。资源专属说明和输入放在对应技能或 MCP 项内；`resourceSelection.inputs` 只放与具体资源无关的通用输入。旧流程的 `prerequisites`、`resourceInstructions` 和 `userInputs` 仍可读取；新格式不使用 `steps`。
 
@@ -101,8 +105,8 @@ lm-spec init
 
 | 文件 | 用途 | 是否提交 |
 | --- | --- | --- |
-| `.spec/config.yaml` | 团队启用的默认流程、功能说明模式、流程资源要求与节点资源覆盖 | 是 |
-| `.spec/project.yaml` | 项目文档根目录、features/design 输出路径、命名格式、模板目录和公共变量 | 是 |
+| `.spec/config.yaml` | 团队启用的默认流程、流程资源要求与节点资源覆盖 | 是 |
+| `.spec/project.yaml` | 项目文档根目录、guide/design 输出路径、命名格式、模板目录和公共变量 | 是 |
 | `.spec/user.yaml` | 本机选用的 Agent、个人启用流程、MCP 配置目标，以及本机实际可用的技能和 MCP | 否 |
 
 `user.yaml` 同名对象覆盖团队配置，对象递归合并，数组整体替换。换电脑后先执行 `lm-spec setup`；可以在向导里重新选 Agent，CLI 会按团队配置同步技能、MCP 和缓存。
@@ -164,7 +168,7 @@ B 如果要在本机使用不同流程，运行 `lm-spec change user`。该选�
 
 ## 开发一个需求
 
-总体流程为：创建需求 → 调研与确认 → 技术方案与确认 → 拆分和执行任务 → 验证与审查 → 确认更新功能说明 → 交付。任务失败或审查不通过时，处理阻塞或按返工要求继续原会话；不能确认原会话时暂停。完整图示见 [需求研发总体流程](./DESIGN.md#61-需求研发总体流程)。
+总体流程为：创建需求 → 调研与确认 → 技术方案与确认 → 拆分和执行任务 → 验证与审查 → 确认更新项目地图 → 交付。任务失败或审查不通过时，处理阻塞或按返工要求继续原会话；不能确认原会话时暂停。完整图示见 [需求研发总体流程](./DESIGN.md#61-需求研发总体流程)。
 
 以下以 `standard` 流程和手动执行为例。命令在项目根目录运行；如有多个需求，使用 `--design` 指定创建命令输出的需求目录名。
 
@@ -309,8 +313,8 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task review` | 审查任务，通过或要求返工 |
 | `lm-spec task rework` | 继续执行返工 |
 | `lm-spec task resume` | 补齐阻塞条件后恢复任务 |
-| `lm-spec feature preview` | 预览长期功能说明变更 |
-| `lm-spec feature apply` | 写入已预览的功能说明 |
+| `lm-spec guide preview` | 预览项目地图文档变更 |
+| `lm-spec guide apply` | 写入已确认的项目地图文档 |
 | `lm-spec runtime` | 前台启动流程运行进程 |
 | `lm-spec runtime stop` | 停止当前工作区的运行进程 |
 | `lm-spec hooks install` | 安装用户级 Copilot agentStop 门禁；支持 `--preview` |

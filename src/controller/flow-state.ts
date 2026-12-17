@@ -119,10 +119,10 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
     const view = views.get(id)!;
     const definition = definitions.get(id) ?? {};
     if (view.type === 'approval') continue;
-    // doc 节点没有任务，完成依据是已确认落库的功能说明；已记录则保留，不被推导重置。
+    // doc 节点没有任务，完成依据是已确认写入的项目地图；已记录则保留，不被推导重置。
     if (view.type === 'doc' && (ledger.nodes.find(item => item.id === id)?.appliedTargets?.length ?? 0) > 0) {
       view.status = 'reviewed';
-      view.hint = '功能说明已确认写入';
+      view.hint = '项目地图已确认写入';
       continue;
     }
     const recordedNode = ledger.nodes.find(item => item.id === id);
@@ -137,7 +137,7 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
     else {
       view.status = 'ready';
       if (view.type === 'check') view.hint = '按节点声明的 commands 在项目内执行检查，并把结果写入 evidence 文件';
-      else if (view.type === 'doc') view.hint = '整理功能说明变更，经 lm-spec feature preview / apply 确认后落库';
+      else if (view.type === 'doc') view.hint = '整理项目指南变更，经 lm-spec guide preview / apply 确认后落库';
       else if (definition.taskExecution === true && view.tasks.length === 0) view.hint = '等待任务拆分节点登记归属此节点的编码 task';
       else if (['agent', 'subagent', 'check'].includes(view.type) && !isTaskExecutor(definition)) {
         const execution = (definition.execution ?? {}) as PlainObject;
@@ -228,7 +228,7 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
     else nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再执行阶段 ${node.id}，写入 outputs 后运行 lm-spec node complete ${node.id}`);
   }
   for (const node of active.filter(item => item.status === 'ready' && item.type === 'check' && !isTaskExecutor(definitions.get(item.id) ?? {}))) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再执行检查并写入 outputs，然后运行 lm-spec node complete ${node.id}`);
-  for (const node of active.filter(item => item.status === 'ready' && item.type === 'doc')) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再按节点来源执行功能说明 preview / apply`);
+  for (const node of active.filter(item => item.status === 'ready' && item.type === 'doc')) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再按节点声明执行 guide preview / apply`);
   for (const task of ledger.tasks.filter(item => item.status === 'rework_requested')) nextActions.push(`lm-spec task rework ${task.id} --result <新结果文件>`);
   for (const task of ledger.tasks.filter(item => item.status === 'completed')) nextActions.push(`lm-spec task review ${task.id} --pass --note "..."`);
   return { nodes: ordered, flowStatus, nextActions, mergedGroup: pendingGroup };

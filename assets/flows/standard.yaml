@@ -2,6 +2,7 @@
 version: 1
 name: standard
 title: 通用软件开发
+requiredTemplates: [guide/README, guide/glossary, guide/capability, guide/scenario]
 
 # 复杂度分流及确认合并的具体执行规则仍待设计。
 classify:
@@ -135,7 +136,7 @@ nodes:
       - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: feature-sync
-    name: 功能说明同步
+    name: 项目指南同步
     type: doc
     dependsOn: [review]
     confirmRequired: true
@@ -145,9 +146,15 @@ nodes:
       - { node: implementation, artifact: results }
       - { node: verification, artifact: evidence }
       - { node: review, artifact: evidence }
+    instructions: |
+      根据已确认需求、实现结果、验收与审查证据，更新受影响的 guide 能力文档；必要时新增跨能力场景文档。
+      能力文档路径按 .spec/.cache/config.yaml 的 output.guide.capability 生成，场景文档路径按 output.guide.scenario 生成。
+      新建文档先用 lm-spec template guide/capability、guide/scenario 或 guide/glossary 获取对应骨架，再按项目事实填写。
+      预览并应用每个需要更新的文档：lm-spec guide preview --target <相对 guide 目录的路径> --file <内容文件>，确认后执行 lm-spec guide apply。
+      README 只维护能力摘要、代码入口、能力文档链接，以及能力与需求设计的关联链接；相关设计链接只写在 README 的对应能力小节。
+      最后更新配置中的 output.guide.readme 指向的 README，并最后执行该文件的 preview/apply，以推进本节点。
     outputs:
-      - { template: standard/feature, file: "{output.root}/{output.features.dir}/{output.features.document}" }
-    # outputs.file 是当前 mode 的默认功能说明路径；feature apply 会按输入参数得到实际文件并记入账本。
+      - { template: guide/README, file: "{output.root}/{output.guide.dir}/{output.guide.readme}" }
 
   - id: delivery
     name: 交付与收尾

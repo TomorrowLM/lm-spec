@@ -219,8 +219,8 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
   } else if (operation.type === 'docApplied') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
-    if (node.type !== 'doc') throw new Error(`节点 ${operation.nodeId} 不是 doc 类型，不能用功能说明写入推进`);
-    if (!Array.isArray(operation.targets) || !operation.targets.length) throw new Error('功能说明写入记录为空，不能判定节点完成');
+    if (node.type !== 'doc') throw new Error(`节点 ${operation.nodeId} 不是 doc 类型，不能用项目地图写入推进`);
+    if (!Array.isArray(operation.targets) || !operation.targets.length) throw new Error('项目地图写入记录为空，不能判定节点完成');
     // 只有真正落库的文件才作为完成依据；未确认写入不得推进。
     for (const target of operation.targets) assertInside(workspaceRoot, target);
     node.appliedTargets = [...new Set([...(node.appliedTargets ?? []), ...operation.targets])];

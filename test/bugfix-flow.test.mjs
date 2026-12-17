@@ -66,13 +66,13 @@ test('bugfix 流程保持五节点，单 Bug 文档贯穿分析、任务、实�
   }
 
   const preview = await previewInit(root, {
-    flows: ['bugfix'], defaultFlow: 'bugfix', featuresMode: 'module', docsRoot: 'docs',
+    flows: ['bugfix'], defaultFlow: 'bugfix', docsRoot: 'docs',
     agentsMd: 'skip', templates: 'copy',
   })
   assert.ok(preview.files.some(file => file.path === '.spec/templates/bugfix/bug-record.md'))
 
   const noTemplateInit = await previewInit(root, {
-    flows: ['bugfix'], defaultFlow: 'bugfix', featuresMode: 'module', docsRoot: 'docs',
+    flows: ['bugfix'], defaultFlow: 'bugfix', docsRoot: 'docs',
     agentsMd: 'skip', templates: 'skip', selectedResources: { skills: [], mcps: [] },
   })
   await applyInit(root, noTemplateInit)

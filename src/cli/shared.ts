@@ -13,7 +13,6 @@ import { runtimeEndpoint } from '../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/outputs.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../project/init/index.js';
-import { applyFeature, previewFeature, type FeaturePreview } from '../documents/features/index.js';
 import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../resources/skills/index.js';
 import { probeResources } from '../resources/probe.js';
 import { type ResourceProbe } from '../resources/types.js';

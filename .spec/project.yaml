@@ -2,22 +2,12 @@ version: 1
 variables: {}
 output:
   root: docs
-  features:
-    dir: features
-    overview: README.md
-    pageSourceRoot: src/pages
-    page: "{pagePath}/index.md"
-    module: "{module}/README.md"
-    feature: "{module}/{feature}.md"
-    registry:
-      file: pages.yaml
-      entry:
-        title: "{pageTitle}"
-        path: "{routePath}"
-        description: "{description}"
-        design:
-          - title: "{designTitle}"
-            path: "{designDir}"
+  guide:
+    dir: guide
+    readme: README.md
+    glossary: glossary.md
+    capability: "capabilities/{capability}.md"
+    scenario: "scenarios/{scenario}.md"
   design:
     dir: design
     folder: "{date}-{slug}-design"

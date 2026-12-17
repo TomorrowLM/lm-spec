@@ -48,7 +48,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
       };
     })
     .catch(() => ({ mcpTargets: [] as { agent: string; scope: 'project' | 'shared'; profile?: string }[] }));
-  // 步骤间共享的派生数据：流程变化时由 featuresMode 步骤重算推荐资源，回退后自动更新。
+  // 步骤间共享的派生数据：文档目录步骤按当前流程重算推荐资源，回退改流程后自动更新。
   const derived: { flows?: string[]; defaultFlow?: string; skillOptions?: string[]; mcpOptions?: string[]; recommendedSkills?: string[]; recommendedMcps?: string[]; agentTargets?: AgentTarget[] } = {};
 
   const steps: WizardStep[] = [
@@ -81,7 +81,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
       },
     },
     {
-      id: 'featuresMode', title: '功能说明模式', active: () => true,
+      id: 'docsRoot', title: '文档根目录', active: () => true,
       ask: async (_io, state) => {
         // 每次进入本步都按当前流程重算派生数据，保证回退改流程后推荐项随之更新。
         const flows = (state.values.flows as string[] | undefined)?.length ? state.values.flows as string[] : [flowTemplates[0].name];
@@ -107,19 +107,8 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
         derived.recommendedSkills = [...recommendedSkills];
         derived.recommendedMcps = [...recommendedMcps];
         io.log('\n推荐项对应流程已有声明；额外选择的资源会登记到项目，但不会自动分配到流程节点。');
-        return { featuresMode: await io.choose('功能说明按什么组织', [
-          { value: 'module', label: '按模块或能力划分' },
-          { value: 'page', label: '按页面划分' },
-        ]) };
+        return { docsRoot: await io.input('项目文档根目录', 'docs') };
       },
-    },
-    {
-      id: 'docsRoot', title: '文档根目录', active: () => true,
-      ask: async () => ({ docsRoot: await io.input('项目文档根目录', 'docs') }),
-    },
-    {
-      id: 'pageSourceRoot', title: '页面源码根目录', active: state => state.values.featuresMode === 'page',
-      ask: async () => ({ pageSourceRoot: await io.input('页面源码根目录', 'src/pages') }),
     },
     {
       id: 'agentsMd', title: 'AGENTS.md', active: () => true,
@@ -203,9 +192,7 @@ export async function initWizard(root: string): Promise<InitPreview | null> {
           agents: state.values.agentSelections as string[],
           skills: state.values.skills as string[],
           mcps: state.values.mcps as string[],
-          featuresMode: state.values.featuresMode as 'page' | 'module',
           docsRoot: state.values.docsRoot as string,
-          pageSourceRoot: state.values.pageSourceRoot as string | undefined,
           agentsMd: (state.values.agentsMd as 'inject' | 'skip') ?? 'inject', templates: 'copy',
           skillInstall: 'skip',
           selectedResources: { skills: state.values.skills as string[], mcps: state.values.mcps as string[] },

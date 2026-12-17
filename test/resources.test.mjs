@@ -74,7 +74,7 @@ test('内置流程中缺失的技能与 MCP 被剔除后写入项目副本，团
     await writeSkill(shared, 'brainstorming');
     await writeFile(mcpConfig, JSON.stringify({ servers: { yunxiao: {}, 'lm-swagger': {} } }));
     const preview = await previewInit(project, {
-      flows: ['front-end'], defaultFlow: 'front-end', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
+      flows: ['front-end'], defaultFlow: 'front-end', agentsMd: 'skip', templates: 'skip',
     });
     assert.deepEqual(preview.removed, [], '资源缺失只影响本机执行缓存，不改流程源声明');
     assert.ok(preview.actions.some(text => text.includes('api-contract') && text.includes('安装到')));
@@ -149,7 +149,7 @@ test('项目已有流程副本时不覆盖，但缺失资源不登记且提示�
     await writeFile(path.join(project, '.spec', 'flows', 'custom.yaml'), flow);
 
     const preview = await previewInit(project, {
-      flows: ['custom'], defaultFlow: 'custom', featuresMode: 'module', agentsMd: 'skip', templates: 'skip',
+      flows: ['custom'], defaultFlow: 'custom', agentsMd: 'skip', templates: 'skip',
     });
     assert.deepEqual(preview.removed, [], '初始化不改写流程源文件');
     assert.deepEqual(preview.flowResources.custom.nodes.design, { skills: ['present-skill', 'absent-skill'], mcp: [{ server: 'present-mcp', tools: ['a'], required: true }, { server: 'absent-mcp', tools: ['b'], required: false }] });
@@ -178,7 +178,7 @@ test('全部资源可用时不生成流程副本，内置模板保持原样', as
     await mkdir(path.join(project, '.spec', 'flows'), { recursive: true });
     const flow = 'name: custom\nnodes:\n  - id: design\n    type: agent\n    prerequisites:\n      skills: [present-skill]\n      mcp: [present-mcp]\n';
     await writeFile(path.join(project, '.spec', 'flows', 'custom.yaml'), flow);
-    const preview = await previewInit(project, { flows: ['custom'], defaultFlow: 'custom', featuresMode: 'module', agentsMd: 'skip', templates: 'skip' });
+    const preview = await previewInit(project, { flows: ['custom'], defaultFlow: 'custom', agentsMd: 'skip', templates: 'skip' });
     assert.deepEqual(preview.removed, []);
     assert.ok(!preview.files.some(file => file.path === '.spec/flows/custom.yaml'));
     await applyInit(project, preview);

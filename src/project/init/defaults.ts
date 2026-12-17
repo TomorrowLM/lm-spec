@@ -1,12 +1,11 @@
 export const DEFAULTS = {
   docsRoot: 'docs',
-  featuresDir: 'features',
   designsDir: 'design',
-  overview: 'README.md',
-  page: '{pagePath}/index.md',
-  module: '{module}/README.md',
-  feature: '{module}/{feature}.md',
-  pageSourceRoot: 'src/pages',
+  guideDir: 'guide',
+  guideReadme: 'README.md',
+  guideGlossary: 'glossary.md',
+  guideCapability: 'capabilities/{capability}.md',
+  guideScenario: 'scenarios/{scenario}.md',
   templatesDir: '.spec/templates',
 };
 

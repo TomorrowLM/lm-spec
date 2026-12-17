@@ -15,7 +15,7 @@ import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProj
 import { nodeOutputPaths, nodeOutputSpecs } from '../../nodes/outputs.js';
 import { listTemplateNames, renderTemplate, resolveTemplate } from '../../documents/templates/index.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../../project/init/index.js';
-import { applyFeature, previewFeature, type FeaturePreview } from '../../documents/features/index.js';
+import { applyGuide, previewGuide, type GuidePreview } from '../../documents/guide/index.js';
 import { listSharedSkills } from '../../resources/skills/index.js';
 import { probeResources } from '../../resources/probe.js';
 import { type ResourceProbe } from '../../resources/types.js';
@@ -530,34 +530,32 @@ export async function commandResume(root: string, parsed: ParsedArgs): Promise<v
   output({ message: `已恢复执行：${taskId}`, runId: currentRun(current)?.id, status: current.status, resultFile: current.resultFile, previousDiagnostic: task.diagnostic ?? null, resumeNote: note, nextHint: '阻塞原因消除后按原 resultFile 执行 submit；不要改写历史迭代文件。' });
 }
 
-export async function commandFeature(root: string, parsed: ParsedArgs): Promise<void> {
+export async function commandGuide(root: string, parsed: ParsedArgs): Promise<void> {
   const action = parsed.positional[0];
-  if (!['preview', 'apply'].includes(action)) throw new Error('feature 需要 preview 或 apply');
+  if (!['preview', 'apply'].includes(action)) throw new Error('guide 需要 preview 或 apply');
   const input = {
-    pagePath: flagValue(parsed.flags, 'page'),
-    module: flagValue(parsed.flags, 'module'),
-    feature: flagValue(parsed.flags, 'feature'),
+    target: flagValue(parsed.flags, 'target'),
     content: flagValue(parsed.flags, 'file') ? await readFile(await projectPath(root, flagValue(parsed.flags, 'file')!), 'utf8') : flagValue(parsed.flags, 'content'),
   };
-  const stateFile = path.join(root, '.spec', 'feature-preview.json');
+  const stateFile = path.join(root, '.spec', 'guide-preview.json');
   if (action === 'preview') {
-    const preview = await previewFeature(root, input as Record<string, string>);
+    const preview = await previewGuide(root, input);
     await writeFile(stateFile, JSON.stringify(preview, null, 2), 'utf8');
-    output({ message: '功能说明变更预览；确认后执行 lm-spec feature apply', ...preview });
+    output({ message: '项目指南变更预览；确认后执行 lm-spec guide apply', ...preview });
     return;
   }
-  const preview = JSON.parse(await readFile(stateFile, 'utf8')) as FeaturePreview;
-  const applied = await applyFeature(root, preview, true);
-  // 功能说明已落库：把当前需求的 doc 节点推进为 reviewed，否则流程无法走到交付。
+  const preview = JSON.parse(await readFile(stateFile, 'utf8')) as GuidePreview;
+  const applied = await applyGuide(root, preview, true);
+  // 只有写入流程 doc 节点声明的输出时才推进节点；能力/术语文档可先更新，README 作为入口最后更新。
   const advanced: string[] = [];
   let advanceNote: string | undefined;
   try {
-    const context = await resolveDesign(root, parsed, 'feature apply');
+    const context = await resolveDesign(root, parsed, 'guide apply');
     await advanceDocumentNodes(root, context, applied.target, advanced);
-    if (!advanced.length) advanceNote = '当前需求没有待落库的 doc 节点，功能说明已写入但流程状态未变化';
+    if (!advanced.length) advanceNote = '项目指南已写入；当前目标不是流程 doc 节点声明的输出，流程状态未变化';
   } catch (error) {
-    // 没有需求上下文时只写功能说明；其余失败要提示，避免流程静默卡住。
-    advanceNote = `功能说明已写入，但未能推进流程节点：${error instanceof Error ? error.message : String(error)}`;
+    // 没有需求上下文时只写项目指南；其余失败要提示，避免流程静默卡住。
+    advanceNote = `项目指南已写入，但未能推进流程节点：${error instanceof Error ? error.message : String(error)}`;
   }
   output({ ...applied, ...(advanced.length ? { advancedNodes: advanced } : {}), ...(advanceNote ? { note: advanceNote } : {}) });
 }
@@ -677,7 +675,7 @@ export async function commandArchive(root: string, parsed: ParsedArgs): Promise<
 
 /**
  * 查看模板：列出可用模板及其来源，或输出指定模板骨架。
- * 证据与功能说明这两类文档不由 dispatch 生成骨架，用这条命令按需取得。
+ * 证据与项目地图这类文档不由 dispatch 生成骨架，用这条命令按需取得。
  */
 export async function commandTemplate(root: string, parsed: ParsedArgs): Promise<void> {
   const base = await loadProjectContext(root);

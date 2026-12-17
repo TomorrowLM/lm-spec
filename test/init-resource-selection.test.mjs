@@ -29,7 +29,7 @@ test('明确选择的资源写入团队默认；流程源声明保持解耦', as
     process.env.LM_SPEC_AGENTS = registry;
 
     const selection = {
-      flows: ['front-end'], defaultFlow: 'front-end', featuresMode: 'page', agentsMd: 'skip', templates: 'skip',
+      flows: ['front-end'], defaultFlow: 'front-end', agentsMd: 'skip', templates: 'skip',
       selectedResources: { skills: ['brainstorming'], mcps: ['yunxiao'] },
     };
     const preview = await previewInit(project, selection);
@@ -67,7 +67,7 @@ test('明确选择的资源写入团队默认；流程源声明保持解耦', as
     const original = 'name: custom\nvariables: { skill: api-contract, server: swagger }\nnodes:\n  - id: a\n    type: agent\n    prerequisites:\n      skills: ["{flow.skill}"]\n      mcp: ["{flow.server}"]\n';
     const existingFlow = path.join(existing, '.spec', 'flows', 'custom.yaml');
     await writeFile(existingFlow, original);
-    const conflict = await previewInit(existing, { flows: ['custom'], defaultFlow: 'custom', featuresMode: 'module', agentsMd: 'skip', templates: 'skip', selectedResources: { skills: [], mcps: [] } });
+    const conflict = await previewInit(existing, { flows: ['custom'], defaultFlow: 'custom', agentsMd: 'skip', templates: 'skip', selectedResources: { skills: [], mcps: [] } });
     assert.deepEqual(conflict.removed, [], '已有流程资源声明不受本机选择影响');
     assert.deepEqual(conflict.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
     await applyInit(existing, conflict);

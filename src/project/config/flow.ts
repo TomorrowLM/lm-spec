@@ -7,9 +7,9 @@ import { object, validName, projectPath, readYaml, packageRoot } from './common.
 
 export function resolveVariables<T>(value: T, projectVars: PlainObject = {}, flowVars: PlainObject = {}, configTree?: PlainObject): T {
   const resolve = (item: any): any => {
-    if (typeof item === 'string') return item.replace(/\{(project|flow|output|features|resources|agents|templates)((?:\.[a-zA-Z_][\w-]*)+)\}/g, (match, scope: string, rest: string) => {
+    if (typeof item === 'string') return item.replace(/\{(project|flow|output|resources|agents|templates)((?:\.[a-zA-Z_][\w-]*)+)\}/g, (match, scope: string, rest: string) => {
       const keys = rest.slice(1).split('.');
-      // {output.*}/{features.*} 等直接按合并配置树取值——整个 YAML 就是变量空间，无需预注册。
+      // {output.*} 等直接按合并配置树取值——整个 YAML 就是变量空间，无需预注册。
       if (scope !== 'project' && scope !== 'flow') {
         if (!configTree) return match;
         let cursor: any = configTree;
@@ -44,7 +44,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
      raw = await readYaml(path.join(packageRoot, 'assets', 'flows', `${name}.yaml`));
   }
   if (raw.name !== name || !Array.isArray(raw.nodes)) throw new Error(`流程 ${name} 的名称或节点列表无效`);
-  // 整个合并配置 YAML 就是变量空间：{output.features.dir} 等路径直接取值；
+  // 整个合并配置 YAML 就是变量空间：{output.guide.dir} 等路径直接取值；
   // {project.*} 读项目 variables，{flow.*} 读本流程 variables（先按配置树解析）。
   const flowVars = resolveVariables(object(raw.variables ?? {}, '流程变量'), projectVars, {}, configTree);
   const flow = resolveVariables(raw, projectVars, flowVars, configTree) as FlowDefinition;

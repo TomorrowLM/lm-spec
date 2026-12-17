@@ -20,7 +20,7 @@ function cli(root, ...args) {
 
 const changeOf = async root => (await readdir(path.join(root, 'docs', 'design')))[0];
 
-const initArgs = ['init', '--flows', 'front-end', '--default-flow', 'front-end', '--features-mode', 'page', '--docs-root', 'docs'];
+const initArgs = ['init', '--flows', 'front-end', '--default-flow', 'front-end', '--docs-root', 'docs'];
 
 test('init 按流程命名空间复制模板，项目覆盖只影响对应流程模板', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-tpl-'));
@@ -31,9 +31,13 @@ test('init 按流程命名空间复制模板，项目覆盖只影响对应流程
     assert.equal(projectSettings.output.root, 'docs');
     assert.deepEqual(projectSettings.variables, {});
     await assert.rejects(() => readFile(path.join(root, '.spec', 'variables.yaml'), 'utf8'), { code: 'ENOENT' });
-    for (const name of ['feature-design', 'task-result', 'rework', 'evidence', 'feature']) {
+    for (const name of ['feature-design', 'task-result', 'rework', 'evidence']) {
       assert.ok(init.json.created.includes(`.spec/templates/front-end/${name}.md`), `未复制模板 front-end/${name}`);
       assert.match(await readFile(path.join(root, '.spec', 'templates', 'front-end', `${name}.md`), 'utf8'), /#\s/);
+    }
+    for (const name of ['README', 'glossary', 'capability', 'scenario']) {
+      assert.ok(init.json.created.includes(`.spec/templates/guide/${name}.md`), `未复制模板 guide/${name}`);
+      assert.match(await readFile(path.join(root, '.spec', 'templates', 'guide', `${name}.md`), 'utf8'), /#\s/);
     }
     assert.ok(!init.json.created.includes('.spec/templates/front-end/implementation-plan.md'), '不应复制已移除的实施计划模板');
     await writeFile(path.join(root, '.spec', 'templates', 'front-end', 'feature-design.md'), '# 前端方案 {title}\n\n## 项目专有章节\n\n- 工单：{ticket}\n', 'utf8');
@@ -164,7 +168,7 @@ test('review --rework 生成的返工文档使用模板并填入迭代信息', a
       '  - id: discovery', '    name: 调研', '    type: agent', '    taskSplit: true',
       '    outputs:', '      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }', '',
     ].join('\n'));
-    assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs').status, 0);
+    assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--docs-root', 'docs').status, 0);
     await writeFile(path.join(root, '.spec', 'templates', 'standard', 'rework.md'), '# 返工 {attempt}\n- 任务 {taskId}：{taskTitle}\n- 下一版结果：{nextResultFile}\n\n## 问题\n\n{reviewNote}\n', 'utf8');
     assert.equal(cli(root, 'task', 'start', 'fix', '--title', '修复导出').status, 0);
     const id = await changeOf(root);

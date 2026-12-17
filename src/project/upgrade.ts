@@ -1,6 +1,6 @@
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { stringify } from 'yaml';
+import { parseDocument, stringify } from 'yaml';
 import { configDocument, projectDocument } from './init/config-document.js';
 import { validTemplateId } from '../documents/templates/index.js';
 import { loadFlow, loadProjectConfig, packageRoot, projectPath, readYaml, resolveVariables, type PlainObject } from './config/index.js';
@@ -27,6 +27,19 @@ async function readOptional(file: string): Promise<string | null> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
 }
 
+function removeLegacyFeatureSettings(content: string): string {
+  const document = parseDocument(content, { uniqueKeys: true });
+  if (document.errors.length) throw new Error(`无法解析 .spec/user.yaml：${document.errors[0].message}`);
+  const value = document.toJS() as PlainObject;
+  const hasFeatures = value.features !== undefined || (isPlain(value.output) && value.output.features !== undefined);
+  if (!hasFeatures) return content;
+  document.deleteIn(['features']);
+  document.deleteIn(['output', 'features']);
+  const output = isPlain(value.output) ? value.output : {};
+  if (Object.keys(output).length === 1 && output.features !== undefined) document.deleteIn(['output']);
+  return document.toString({ lineWidth: 120 });
+}
+
 /** 更新 CLI 管理的内置流程、模板与配置默认项；项目新增的自定义文件不会被删除。 */
 export async function upgradeProject(root: string, preview = false): Promise<PlainObject> {
   // 升级会用包内版本替换启用的内置流程副本，先只校验项目配置，避免旧流程字段阻止迁移。
@@ -50,7 +63,6 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
   };
   const teamProjectSettings = mergeProjectSettings(bundledProjectSettings, legacyVariables, rawLegacySettings, rawProjectSettings);
   const teamOutput = isPlain(teamProjectSettings.output) ? teamProjectSettings.output : {};
-  const teamFeatureOutput = isPlain(teamOutput.features) ? teamOutput.features : {};
   const oldTeamResources = isPlain(rawConfig.resources) ? rawConfig.resources : {};
   const teamResources = { ...oldTeamResources };
   delete teamResources.skillInstall;
@@ -117,9 +129,7 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
   const selection = {
     flows: flowNames,
     defaultFlow: typeof rawConfig.flows?.default === 'string' ? rawConfig.flows.default : flowNames[0],
-    featuresMode: rawConfig.features?.mode === 'page' ? 'page' as const : 'module' as const,
     docsRoot: typeof teamOutput.root === 'string' ? teamOutput.root : 'docs',
-    pageSourceRoot: typeof teamFeatureOutput.pageSourceRoot === 'string' ? teamFeatureOutput.pageSourceRoot : undefined,
   } as Parameters<typeof configDocument>[0];
   const defaults = configDocument(selection, {}, teamResources, rawConfig.flowResources ?? {});
   const cleanConfig = { ...rawConfig };
@@ -130,6 +140,7 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
   delete cleanConfig.variables;
   delete cleanConfig.templates;
   delete cleanConfig.agents;
+  delete cleanConfig.features;
   if (teamAgentRecommendation) cleanConfig.agents = teamAgentRecommendation;
   cleanConfig.resources = teamResources;
   const mergedConfig = deepMerge(defaults, cleanConfig);
@@ -174,13 +185,21 @@ export async function upgradeProject(root: string, preview = false): Promise<Pla
   }
   if (Object.keys(migration).length) {
     const userPreview = await previewUserSettings(root, migration);
-    if (userPreview.content !== userPreview.baseline) {
+    const cleanedContent = removeLegacyFeatureSettings(userPreview.content);
+    if (cleanedContent !== userPreview.baseline) {
       files.push({
         relative: '.spec/user.yaml',
         absolute: await projectPath(root, '.spec/user.yaml'),
         before: userPreview.baseline,
-        content: userPreview.content,
+        content: cleanedContent,
       });
+    }
+  } else {
+    const userFile = await projectPath(root, '.spec/user.yaml');
+    const userText = await readOptional(userFile);
+    if (userText !== null) {
+      const cleanedContent = removeLegacyFeatureSettings(userText);
+      if (cleanedContent !== userText) files.push({ relative: '.spec/user.yaml', absolute: userFile, before: userText, content: cleanedContent });
     }
   }
 

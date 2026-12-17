@@ -32,13 +32,13 @@ export async function taskBrief(context: DesignContext, node: PlainObject, task:
     `- 需求目录：${context.designRef}`,
     ``,
     `## 目标与要求`,
-    // instructions 里的裸占位符（如 {featuresDir}、{pageRegistry}）按合并配置与流程变量展开，
+    // instructions 里的裸占位符（如 {guideDir}）按合并配置与流程变量展开，
     // 子 Agent 拿到的是实际路径而不是待解析模板。
     (() => {
       const raw = String(node.instructions ?? '').trim();
       if (!raw) return '（节点未声明 instructions，按节点名称和上游产物执行）';
       const vars = nodeVariables(context, variables);
-      // 裸占位符查节点变量；带点路径（如 {output.features.dir}）直接按合并配置树取值。
+      // 裸占位符查节点变量；带点路径（如 {output.guide.dir}）直接按合并配置树取值。
       return raw.replace(/\{([a-zA-Z_][\w]*(?:\.[a-zA-Z_][\w]*)*)\}/g, (match, name: string) => {
         if (typeof vars[name] === 'string') return vars[name];
         if (!name.includes('.')) return match;

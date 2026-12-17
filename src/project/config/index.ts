@@ -3,8 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { filterFlow, resourceSet } from './flow-resources.js';
-import type { FeatureMode, FlowDefinition, PlainObject, ProjectConfig, UserConfig } from './types.js';
-export type { FeatureMode, FlowDefinition, PlainObject, ProjectConfig, UserConfig } from './types.js';
+import type { FlowDefinition, PlainObject, ProjectConfig, UserConfig } from './types.js';
+export type { FlowDefinition, PlainObject, ProjectConfig, UserConfig } from './types.js';
 export { filterFlow, orderFlowNodeFields, resourceSet } from './flow-resources.js';
 
 import { deepMerge, isPlain } from './merge.js';
@@ -29,9 +29,9 @@ async function readYamlOptional(file: string): Promise<PlainObject> {
 /**
  * 读取并分层合并两个配置文件，返回生效视图。
  * - 新格式（config.version === 2）：user.yaml 是个人覆盖层，deepMerge 覆盖 config 同名键；
- *   features / resources / flowResources 都来自合并结果。
+ *   resources / flowResources 都来自合并结果。
  * - 旧格式（无 version 或含 initialization）：config.yaml 为唯一配置源，
- *   features.mode 取 user.features，resources 取 user.initialization，flowResources 取 user。
+ *   resources 取 user.initialization，flowResources 取 user。
  * legacy 标记供 doctor 提示迁移。
  */
 export async function readLayered(root: string): Promise<{ config: ProjectConfig; user: UserConfig; legacy: boolean }> {
@@ -52,7 +52,6 @@ export async function readLayered(root: string): Promise<{ config: ProjectConfig
     const initialization = isPlain(user.initialization) ? user.initialization : {};
     config = {
       ...base,
-      features: isPlain(user.features) ? user.features : undefined,
       resources: {
         skills: Array.isArray(initialization.skills) ? initialization.skills : [],
         mcps: Array.isArray(initialization.mcps) ? initialization.mcps : [],
@@ -70,18 +69,19 @@ export async function loadProjectConfig(root: string): Promise<{ config: Project
   const { config: raw, user, legacy } = await readLayered(root);
   const flows = object(raw.flows, 'flows');
   if (!Array.isArray(flows.enabled) || flows.enabled.some((name: any) => typeof name !== 'string') || new Set(flows.enabled).size !== flows.enabled.length || typeof flows.default !== 'string' || !flows.enabled.includes(flows.default)) throw new Error('启用流程或默认流程无效');
-  if (raw.features?.mode !== 'page' && raw.features?.mode !== 'module') throw new Error('缺少有效的 features.mode（config.yaml 或 user.yaml），请重新初始化或确认文档组织方式');
   const output = object(raw.output ?? {}, 'output');
-  const features = object(output.features ?? {}, 'output.features');
   // 兼容旧键：output.changes 已更名 output.design，读到旧配置时就地迁移。
   if (output.design === undefined && isPlain(output.changes)) { output.design = output.changes; delete output.changes; }
+  const guide = object(output.guide ?? {}, 'output.guide');
   const design = object(output.design ?? {}, 'output.design');
-  output.root ??= 'docs'; features.dir ??= 'features'; design.dir ??= 'design';
-  features.overview ??= 'README.md';
-  features.page ??= '{pagePath}/index.md';
-  features.module ??= '{module}/README.md';
-  features.feature ??= '{module}/{feature}.md';
-  features.document ??= raw.features.mode === 'page' ? features.page : features.module;
+  output.root ??= 'docs'; guide.dir ??= 'guide'; design.dir ??= 'design';
+  guide.readme ??= 'README.md';
+  guide.glossary ??= 'glossary.md';
+  guide.capability ??= 'capabilities/{capability}.md';
+  guide.scenario ??= 'scenarios/{scenario}.md';
+  for (const key of ['dir', 'readme', 'glossary', 'capability', 'scenario']) {
+    if (typeof guide[key] !== 'string' || !guide[key].trim()) throw new Error(`output.guide.${key} 必须是非空字符串`);
+  }
   design.folder ??= '{date}-{slug}-design';
   design.entry ??= 'index.md';
   design.tasksDir ??= 'tasks';
@@ -89,16 +89,18 @@ export async function loadProjectConfig(root: string): Promise<{ config: Project
   design.results ??= 'results/{taskId}.md';
   design.reworks ??= 'reworks/{taskId}/iteration-{attempt}.md';
   design.evidence ??= 'evidence/{nodeId}.md';
-  // 页面注册表默认值：旧配置没有 registry 键时补齐，流程占位符 {output.features.registry.file} 才可解析。
-  if (!isPlain(features.registry)) features.registry = {};
-  if (typeof features.registry.file !== 'string' || !features.registry.file) features.registry.file = 'pages.yaml';
-  if (!isPlain(features.registry.entry)) features.registry.entry = {
-    title: '{pageTitle}', path: '{routePath}', description: '{description}',
-    design: [{ title: '{designTitle}', path: '{designDir}' }],
-  };
-  await projectPath(root, path.join(output.root, features.dir));
+  await projectPath(root, path.join(output.root, guide.dir));
   await projectPath(root, path.join(output.root, design.dir));
-  output.features = features; output.design = design; raw.output = output as ProjectConfig['output'];
+  // 新文档模型只有项目指南；旧 page/module 与 pages.yaml 注册表字段不再进入生效配置或缓存。
+  delete raw.features;
+  delete user.features;
+  if (isPlain(user.output)) {
+    const userOutput = user.output as PlainObject;
+    delete userOutput.features;
+    if (!Object.keys(userOutput).length) delete user.output;
+  }
+  delete output.features;
+  output.guide = guide; output.design = design; raw.output = output as ProjectConfig['output'];
   return { config: raw as ProjectConfig, user, legacy };
 }
 
@@ -106,7 +108,7 @@ export async function loadProject(root: string): Promise<{ config: ProjectConfig
   const { config: raw, user, legacy } = await loadProjectConfig(root);
   const flows = object(raw.flows, 'flows');
   const definitions: Record<string, FlowDefinition> = {};
-  // 整个合并配置树作为变量空间传入：流程里 {output.features.dir} 等直接取值，随用户配置动态解析。
+  // 整个合并配置树作为变量空间传入：流程里 {output.guide.dir} 等直接取值，随用户配置动态解析。
   const projectVars = object(raw.variables ?? {}, '项目变量');
   for (const name of flows.enabled) definitions[name] = filterFlow(applyNodeResources(await loadFlow(root, name, projectVars, raw), name, raw), resourceSet(raw, 'skills'), resourceSet(raw, 'mcps'));
   return { config: raw as ProjectConfig, user, flows: definitions, legacy };

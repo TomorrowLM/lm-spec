@@ -26,7 +26,7 @@ test('--version 从包内 package.json 读取版本，独立安装时无需 dist
 test('help presents project, task and document commands without project initialization', () => {
   const result = spawnSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  for (const name of ['init', 'setup', 'upgrade', 'doctor', 'task', 'feature', 'template']) {
+  for (const name of ['init', 'setup', 'upgrade', 'doctor', 'task', 'guide', 'template']) {
     assert.match(result.stdout, new RegExp(`\\b${name}\\b`));
   }
   assert.doesNotMatch(result.stdout, /\\bupdate\\b/);
@@ -40,7 +40,7 @@ test('unknown command reports an error and a nonzero exit status', () => {
 });
 
 test('每个命令的 --help 在未初始化目录下可用', () => {
-  const names = ['init', 'config', 'doctor', 'skill', 'catalog', 'agents', 'mcp', 'clean', 'task', 'feature', 'template', 'runtime'];
+  const names = ['init', 'config', 'doctor', 'skill', 'catalog', 'agents', 'mcp', 'clean', 'task', 'guide', 'template', 'runtime'];
   for (const name of names) {
     const result = spawnSync(process.execPath, [bin, name, '--help'], { encoding: 'utf8' });
     assert.equal(result.status, 0, `${name} --help 失败：${result.stderr}`);

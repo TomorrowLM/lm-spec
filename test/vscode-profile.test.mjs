@@ -35,7 +35,7 @@ test('选定 VS Code profile 后仅在该 profile 与项目中检测和写入 MC
     const preview = await previewMcpConfig(project, 'gitnexus', 'copilot', 'shared', '-464ae2bb');
     await applyMcpConfig(project, preview);
     assert.ok(JSON.parse(await readFile(path.join(profile, 'mcp.json'), 'utf8')).servers.gitnexus);
-    const init = await previewInit(project, { flows: ['front-end'], defaultFlow: 'front-end', featuresMode: 'module', agentsMd: 'skip', templates: 'skip' });
+    const init = await previewInit(project, { flows: ['front-end'], defaultFlow: 'front-end', agentsMd: 'skip', templates: 'skip' });
     assert.ok(!init.removed.some(item => item.kind === 'mcp' && ['figma', 'lm-swagger'].includes(item.name)));
   } finally {
     if (old === undefined) delete process.env.APPDATA; else process.env.APPDATA = old;
@@ -55,7 +55,7 @@ test('初始化向导不选择 profile，并将用户级 MCP 补齐到所有 VS 
     await mkdir(otherProfile, { recursive: true });
     await writeFile(path.join(profile, 'mcp.json'), JSON.stringify({ servers: { 'lm-swagger': {} } }));
     const env = { ...process.env, APPDATA: appdata, USERPROFILE: path.join(temp, 'home'), LM_SPEC_SHARED_SKILLS: path.join(temp, 'skills') };
-    const input = ['copilot', 'front-end', 'module', 'docs', 'inject', 'project', 'none', 'shared', 'lm-swagger', 'local', 'yes', 'yes', 'yes'].join('\n');
+    const input = ['copilot', 'front-end', 'docs', 'inject', 'project', 'none', 'shared', 'lm-swagger', 'local', 'yes', 'yes', 'yes'].join('\n');
     const result = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/lm-spec.js', import.meta.url)), 'init', '--cwd', project, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.stdout, /选择 Copilot 的 VS Code profile/);

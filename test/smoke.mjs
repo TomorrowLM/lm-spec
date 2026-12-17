@@ -9,8 +9,8 @@ const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-smoke-'));
 
 // 阶段一：从零初始化（预先放一个必须保留的 AGENTS.md）
 await writeFile(path.join(root, 'AGENTS.md'), '原有规则\n');
-run('init', '--preview', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'lm-swagger');
-run('init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'lm-swagger');
+run('init', '--preview', '--flows', 'standard,front-end', '--default-flow', 'standard', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'lm-swagger');
+run('init', '--flows', 'standard,front-end', '--default-flow', 'standard', '--docs-root', 'docs', '--skills', 'brainstorming', '--mcps', 'lm-swagger');
 console.log('AGENTS.md 保留:', await readFile(path.join(root, 'AGENTS.md'), 'utf8'));
 console.log('config.yaml:\n' + await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
 console.log('user.yaml:\n' + await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'));
@@ -33,7 +33,8 @@ run('task', 'next');
 run('task', 'add', 'design-and-plan', '--title', '方案与计划');
 run('task', 'confirm', 'discovery-approval', '--note', '范围已确认');
 run('task', 'status');
-run('feature', 'preview', '--module', 'orders', '--content', '# 订单\n');
+run('guide', 'preview', '--target', 'README.md', '--content', '# 项目能力地图\n');
+run('guide', 'apply');
 run('task', 'check');
 
 // 完整生命周期：建任务 → 内联派发 → 写结果 → submit → review

@@ -9,7 +9,6 @@ export function configDocument(selection: InitSelection, _variables: PlainObject
     // 团队共享流程需求；不记录某台机器的 Agent、MCP 目标或已安装资源。
     version: 2,
     flows: { enabled: selection.flows, default: selection.defaultFlow },
-    features: { mode: selection.featuresMode },
     resources: { skills: resources.skills ?? [], mcps: resources.mcps ?? [] },
     flowResources,
   };
@@ -17,30 +16,17 @@ export function configDocument(selection: InitSelection, _variables: PlainObject
 
 /** 项目共享变量与输出路径；与流程需求分文件存放，模板切换不改写这些路径。 */
 export function projectDocument(selection: InitSelection, settings: PlainObject = {}, bundledDefaults: PlainObject = {}): PlainObject {
-  const pageSourceRoot = selection.pageSourceRoot ?? DEFAULTS.pageSourceRoot;
   const defaults: PlainObject = {
     version: 1,
     variables: {},
     output: {
       root: selection.docsRoot,
-      features: {
-        dir: DEFAULTS.featuresDir,
-        overview: DEFAULTS.overview,
-        pageSourceRoot,
-        page: DEFAULTS.page,
-        module: DEFAULTS.module,
-        feature: DEFAULTS.feature,
-        // 页面注册表：路由与设计文档的索引。entry 是条目格式约定（key 为页面标识），
-        // 占位符由执行时上下文代入；children 与 entry 同结构递归。
-        registry: {
-          file: 'pages.yaml',
-          entry: {
-            title: '{pageTitle}',
-            path: '{routePath}',
-            description: '{description}',
-            design: [{ title: '{designTitle}', path: '{designDir}' }],
-          },
-        },
+      guide: {
+        dir: DEFAULTS.guideDir,
+        readme: DEFAULTS.guideReadme,
+        glossary: DEFAULTS.guideGlossary,
+        capability: DEFAULTS.guideCapability,
+        scenario: DEFAULTS.guideScenario,
       },
       design: {
         dir: DEFAULTS.designsDir,
@@ -58,10 +44,8 @@ export function projectDocument(selection: InitSelection, settings: PlainObject 
   const merged = mergeProjectSettings(defaults, bundledDefaults, settings);
   // init 的显式选择是本次初始化输入；其他变量和路径保留项目已有定制。
   merged.output = { ...(merged.output ?? {}), root: selection.docsRoot };
-  merged.output.features = { ...(merged.output.features ?? {}) };
-  if (selection.pageSourceRoot !== undefined || !merged.output.features.pageSourceRoot) {
-    merged.output.features.pageSourceRoot = pageSourceRoot;
-  }
+  merged.output.guide = { ...(merged.output.guide ?? {}) };
+  delete merged.output.features;
   return normalizeProjectSettings(merged);
 }
 

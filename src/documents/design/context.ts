@@ -10,7 +10,7 @@ export interface DesignContext {
   /** 旧单层格式（无 version:2 或含 initialization），需提示迁移到分层格式。 */
   legacy: boolean;
   docsRoot: string;
-  featuresDir: string;
+  guideDir: string;
   designsDir: string;
   templatesDir: string;
   designId: string;
@@ -31,7 +31,7 @@ export interface ProjectContext {
   /** 旧单层格式标记，见 DesignContext.legacy。 */
   legacy: boolean;
   docsRoot: string;
-  featuresDir: string;
+  guideDir: string;
   designsDir: string;
   /** 项目文档模板目录，同模板 ID 文件覆盖 lm-spec 内置模板。 */
   templatesDir: string;
@@ -60,14 +60,14 @@ export async function loadProjectContext(root: string): Promise<ProjectContext> 
   const { config } = loaded;
   const docsRoot = config.output.root;
   const designsDir = path.posix.join(docsRoot, config.output.design.dir);
-  const featuresDir = path.posix.join(docsRoot, config.output.features.dir);
+  const guideDir = path.posix.join(docsRoot, config.output.guide.dir);
   const templatesDir = String(config.templates?.dir ?? '.spec/templates').replace(/\\/g, '/').replace(/\/+$/, '');
-  const variables = { ...(config.variables ?? {}), docsRoot, designsDir, changesDir: designsDir, featuresDir };
-  return { root, ...loaded, docsRoot, designsDir, featuresDir, templatesDir, variables };
+  const variables = { ...(config.variables ?? {}), docsRoot, designsDir, changesDir: designsDir, guideDir };
+  return { root, ...loaded, docsRoot, designsDir, guideDir, templatesDir, variables };
 }
 
 function baseVariables(context: ProjectContext | DesignContext): PlainObject {
-  return { ...context.variables, docsRoot: context.docsRoot, designsDir: context.designsDir, changesDir: context.designsDir, featuresDir: context.featuresDir };
+  return { ...context.variables, docsRoot: context.docsRoot, designsDir: context.designsDir, changesDir: context.designsDir, guideDir: context.guideDir };
 }
 
 export function expandPlaceholders(value: string, variables: PlainObject, label: string): string {
@@ -151,8 +151,7 @@ export async function createDesignContext(root: string, slug: string, flowName: 
 export function nodeVariables(context: DesignContext, extra: PlainObject = {}): PlainObject {
   return {
     ...baseVariables(context),
-    // 流程自身声明的变量（如 pageRegistry）也参与节点文本与产出路径展开，
-    // 保证 instructions 里的 {pageRegistry} 与 outputs 用同一份解析结果。
+    // 流程自身声明的变量也参与节点文本与产出路径展开，保证 instructions 与 outputs 使用同一份解析结果。
     ...((context.flow as unknown as PlainObject).variables ?? {}),
     designDir: context.designRef,
     changeDir: context.designRef,

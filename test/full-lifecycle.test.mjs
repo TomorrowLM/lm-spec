@@ -24,7 +24,7 @@ async function writeOutput(root, relative, content = '# 实际产出\n\n已完�
 test('standard 全流程可走到 completed，check 通过', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-life-'));
   try {
-    assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--features-mode', 'module', '--docs-root', 'docs').status, 0);
+    assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--docs-root', 'docs').status, 0);
     assert.equal(cli(root, 'task', 'start', 'demo', '--title', '订单导出').status, 0);
     const id = (await readdir(path.join(root, 'docs', 'design')))[0];
     const ref = `docs/design/${id}`;
@@ -49,9 +49,9 @@ test('standard 全流程可走到 completed，check 通过', async () => {
     assert.equal(cli(root, 'node', 'complete', 'verification').status, 0);
     await writeOutput(root, `${ref}/evidence/review.md`, '# 审查证据\n通过。\n');
     assert.equal(cli(root, 'node', 'complete', 'review').status, 0);
-    const featurePreview = cli(root, 'feature', 'preview', '--module', 'orders', '--content', '# 订单导出\n\n支持按条件导出。\n');
-    assert.equal(featurePreview.status, 0, featurePreview.text);
-    const applied = cli(root, 'feature', 'apply');
+    const guidePreview = cli(root, 'guide', 'preview', '--target', 'README.md', '--content', '# 项目能力地图\n\n- [订单导出](capabilities/orders-export.md)\n');
+    assert.equal(guidePreview.status, 0, guidePreview.text);
+    const applied = cli(root, 'guide', 'apply');
     assert.equal(applied.status, 0, applied.text);
     assert.deepEqual(applied.json.advancedNodes, ['feature-sync']);
     assert.equal(cli(root, 'node', 'complete', 'delivery').status, 0);
@@ -67,7 +67,7 @@ test('standard 全流程可走到 completed，check 通过', async () => {
 test('check 节点要写证据并完成；approval 与 doc 使用专用命令', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-check-'));
   try {
-    assert.equal(cli(root, 'init', '--flows', 'front-end', '--default-flow', 'front-end', '--features-mode', 'page', '--docs-root', 'docs').status, 0);
+    assert.equal(cli(root, 'init', '--flows', 'front-end', '--default-flow', 'front-end', '--docs-root', 'docs').status, 0);
     assert.equal(cli(root, 'task', 'start', 'page', '--title', '订单页').status, 0);
     const id = (await readdir(path.join(root, 'docs', 'design')))[0];
     const ref = `docs/design/${id}`;
@@ -76,7 +76,7 @@ test('check 节点要写证据并完成；approval 与 doc 使用专用命令', 
     assert.match(denied.text, /confirm/);
     const deniedDoc = cli(root, 'task', 'add', 'p6-feature-sync', '--title', '不该建');
     assert.equal(deniedDoc.status, 1);
-    assert.match(deniedDoc.text, /feature/);
+    assert.match(deniedDoc.text, /guide/);
 
     const discovery = cli(root, 'node', 'complete', 'p1-discovery');
     assert.equal(discovery.status, 0, discovery.text);

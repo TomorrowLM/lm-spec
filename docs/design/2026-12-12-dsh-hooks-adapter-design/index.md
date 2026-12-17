@@ -93,4 +93,4 @@ lm-spec task dispatch
 
 - DSH 子代理是否继承主会话 MCP 工具尚未验证；本次适配没有为子代理单独配置 MCP。
 - 后续目录重构时已通过隔离 npm 缓存重建 GitNexus 索引；结构检查为 0 个导入环。FTS 原生扩展仍不可用，全文检索关闭；变更分析列出 21 条受影响流程，需结合源码、类型检查和定向测试理解，不能把静态风险等级当作执行失败证据。
-- `lm-spec node prompt` 对 `implementation` 的 `{taskId}` 与 `feature-sync` 的 `{module}` 占位符仍无法自动解析。功能说明节点通过 `feature preview --module adapters` 完成预览与确认写入；该通用模板/变量问题不在本次适配范围内。
+- 历史验收曾记录功能说明节点的 `{module}` 模板占位符问题；后续项目地图改造已将输出切换到 `output.guide`，并改用 `guide preview/apply`。旧占位符与旧命令不再用于当前配置或执行。

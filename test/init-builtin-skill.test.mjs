@@ -14,7 +14,7 @@ test('预览确认后安装公共技能并幂等注入项目指令，不覆盖�
     await mkdir(project);
     const agents = path.join(project, 'AGENTS.md');
     await writeFile(agents, '# 原有规则\n请保留。\n');
-    const selection = { flows: ['standard'], defaultFlow: 'standard', featuresMode: 'module', agentsMd: 'inject', templates: 'skip' };
+    const selection = { flows: ['standard'], defaultFlow: 'standard', agentsMd: 'inject', templates: 'skip' };
     const preview = await previewInit(project, selection);
     await assert.rejects(readFile(path.join(root, 'shared', 'lm-spec', 'SKILL.md')), { code: 'ENOENT' });
     assert.match(preview.files.find(file => file.path === 'AGENTS.md').content, /lm-spec/);
@@ -50,7 +50,7 @@ test('不完整标记和预览后 AGENTS.md 被改动时拒绝注入', async () 
   try {
     process.env.LM_SPEC_SHARED_SKILLS = path.join(root, 'shared');
     const agents = path.join(root, 'AGENTS.md');
-    const selection = { flows: ['standard'], defaultFlow: 'standard', featuresMode: 'module', agentsMd: 'inject', templates: 'skip' };
+    const selection = { flows: ['standard'], defaultFlow: 'standard', agentsMd: 'inject', templates: 'skip' };
     await writeFile(agents, '<!-- lm-spec:begin -->\n');
     await assert.rejects(() => previewInit(root, selection), /标记/);
     await writeFile(agents, '# 原文\n');
@@ -73,20 +73,20 @@ test('公共技能覆盖安装时不带项目专属配置', async () => {
     await mkdir(project);
     const skillFile = path.join(root, 'shared', 'lm-spec', 'SKILL.md');
     // 不同项目重新安装后，公共技能依然为同一份项目无关的内容。
-    const preview = await previewInit(project, { flows: ['standard', 'front-end'], defaultFlow: 'front-end', featuresMode: 'page', pageSourceRoot: 'src/pages', docsRoot: 'documentation', agentsMd: 'skip', templates: 'skip' });
+    const preview = await previewInit(project, { flows: ['standard', 'front-end'], defaultFlow: 'front-end', docsRoot: 'documentation', agentsMd: 'skip', templates: 'skip' });
     await applyInit(project, preview);
-    const pageSkill = await readFile(skillFile, 'utf8');
-    assert.doesNotMatch(pageSkill, /本项目已确认的配置/);
+    const firstProjectSkill = await readFile(skillFile, 'utf8');
+    assert.doesNotMatch(firstProjectSkill, /本项目已确认的配置/);
 
     // 公共 lm-spec 技能按当前项目选择覆盖；普通技能安装仍保留不覆盖。
     const other = path.join(root, 'other');
     await mkdir(other);
-    const second = await previewInit(other, { flows: ['standard'], defaultFlow: 'standard', featuresMode: 'module', docsRoot: 'docs', agentsMd: 'skip', templates: 'skip' });
+    const second = await previewInit(other, { flows: ['standard'], defaultFlow: 'standard', docsRoot: 'docs', agentsMd: 'skip', templates: 'skip' });
     await applyInit(other, second);
     assert.ok(second.sharedSkill?.files?.length, '公共 lm-spec 技能应进入覆盖计划');
-    const moduleSkill = await readFile(skillFile, 'utf8');
-    assert.match(moduleSkill, /\.spec\/\.cache\/config\.yaml/);
-    assert.equal(moduleSkill, pageSkill);
+    const secondProjectSkill = await readFile(skillFile, 'utf8');
+    assert.match(secondProjectSkill, /\.spec\/\.cache\/config\.yaml/);
+    assert.equal(secondProjectSkill, firstProjectSkill);
   } finally {
     if (previous === undefined) delete process.env.LM_SPEC_SHARED_SKILLS; else process.env.LM_SPEC_SHARED_SKILLS = previous;
     await rm(root, { recursive: true, force: true });
@@ -101,9 +101,9 @@ test('不同项目初始化得到同一公共技能，项目配置运行时从�
     const first = path.join(root, 'first'); const second = path.join(root, 'second');
     await mkdir(first); await mkdir(second);
     const skillFile = path.join(root, 'shared', 'lm-spec', 'SKILL.md');
-    await applyInit(first, await previewInit(first, { flows: ['front-end'], defaultFlow: 'front-end', featuresMode: 'page', pageSourceRoot: 'src/pages', docsRoot: 'documentation', agentsMd: 'skip', templates: 'skip' }));
+    await applyInit(first, await previewInit(first, { flows: ['front-end'], defaultFlow: 'front-end', docsRoot: 'documentation', agentsMd: 'skip', templates: 'skip' }));
     const firstSkill = await readFile(skillFile, 'utf8');
-    await applyInit(second, await previewInit(second, { flows: ['standard'], defaultFlow: 'standard', featuresMode: 'module', docsRoot: 'docs', agentsMd: 'skip', templates: 'skip' }));
+    await applyInit(second, await previewInit(second, { flows: ['standard'], defaultFlow: 'standard', docsRoot: 'docs', agentsMd: 'skip', templates: 'skip' }));
     const secondSkill = await readFile(skillFile, 'utf8');
     assert.equal(firstSkill, secondSkill);
     assert.match(secondSkill, /\.spec\/\.cache\/config\.yaml/);

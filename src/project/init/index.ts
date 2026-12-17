@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
-import { packageRoot, projectPath, readLayered, readYaml, validName, loadFlow, type FeatureMode, type PlainObject } from '../config/index.js';
+import { packageRoot, projectPath, readLayered, readYaml, validName, loadFlow, type PlainObject } from '../config/index.js';
 import { LEGACY_PROJECT_SETTINGS_PATH, PROJECT_SETTINGS_PATH, mergeProjectSettings } from '../config/project-settings.js';
 import { refreshCache } from '../config/cache.js';
 import { isBuiltinTemplate, validTemplateId, resolveTemplate } from '../../documents/templates/index.js';
@@ -33,11 +33,8 @@ export interface InitSelection {
   agents?: string[];
   skills: string[];
   mcps: string[];
-  featuresMode: FeatureMode;
   docsRoot: string;
   agentsMd: AgentsMdChoice;
-  /** page 模式下的页面源码根目录；省略时使用默认值并在 warnings 中提示确认。 */
-  pageSourceRoot?: string;
   /** 内置文档模板的处理方式：copy 落到项目模板目录供定制，skip 表示始终使用包内版本。 */
   templates: TemplatesChoice;
   /** 缺失技能安装到项目还是沿用公共目录。 */
@@ -57,10 +54,8 @@ export interface InitSelectionInput {
   agents?: string[];
   skills?: string[];
   mcps?: string[];
-  featuresMode?: string;
   docsRoot?: string;
   agentsMd?: string;
-  pageSourceRoot?: string;
   templates?: string;
   skillInstall?: string;
   selectedResources?: { skills: string[]; mcps: string[] };
@@ -135,7 +130,7 @@ function builtinSkillFilePath(name: string): string {
  * 保留参数以兼容现有调用方，模板缺失时返回 null。
  */
 export async function renderLmSpecSkillContent(
-  selection: Pick<InitSelection, 'flows' | 'defaultFlow' | 'docsRoot' | 'featuresMode'>,
+  selection: Pick<InitSelection, 'flows' | 'defaultFlow' | 'docsRoot'>,
   available: { skills: string[]; mcps: string[] },
 ): Promise<string | null> {
   let raw: string;
@@ -155,7 +150,7 @@ export { applyInit } from './apply.js';
 interface ExistingState {
   /** 本次 init 后的生效目录与项目变量；config 被覆盖，个人层保留项参与合并。 */
   docsRoot: string;
-  featuresDir: string;
+  guideDir: string;
   designsDir: string;
   templatesDir: string;
   variables: PlainObject;
@@ -190,10 +185,21 @@ async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-e
   }
   if (parsed.version === 2) {
     // 旧版 initialization 已迁移；flowResources 仍是有效的个人节点覆盖配置，必须保留。
-    if (parsed.initialization !== undefined) {
-      const kept = { ...parsed };
-      delete kept.initialization;
-      return { action: 'overwrite', kept, note: '.spec/user.yaml 中的旧 initialization 已迁移；个人配置与节点覆盖保留，本机可用资源清单由本次探测更新。' };
+    const kept = { ...parsed };
+    let changed = false;
+    if (kept.initialization !== undefined) { delete kept.initialization; changed = true; }
+    if (kept.features !== undefined) { delete kept.features; changed = true; }
+    if (isRecord(kept.output) && kept.output.features !== undefined) {
+      kept.output = { ...kept.output };
+      delete kept.output.features;
+      if (!Object.keys(kept.output).length) delete kept.output;
+      changed = true;
+    }
+    if (changed) {
+      const note = parsed.initialization !== undefined
+        ? '.spec/user.yaml 中的旧 initialization 和 page/module 输出设置已移除；个人 Agent、资源与其他覆盖保留。'
+        : '.spec/user.yaml 中的 page/module 功能说明设置已移除；个人 Agent、资源与其他覆盖保留。';
+      return { action: 'overwrite', kept, note };
     }
     return { action: 'skip-existing', kept: parsed, note: null };
   }
@@ -214,7 +220,7 @@ async function readUserLayer(root: string): Promise<{ action: 'create' | 'skip-e
 async function readExistingState(root: string, selection: InitSelection): Promise<ExistingState> {
   const state: ExistingState = {
     docsRoot: selection.docsRoot,
-    featuresDir: DEFAULTS.featuresDir,
+    guideDir: DEFAULTS.guideDir,
     designsDir: DEFAULTS.designsDir,
     templatesDir: DEFAULTS.templatesDir,
     variables: {},
@@ -230,13 +236,11 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   const userLayer = await readUserLayer(root);
   state.userLayer = userLayer;
   if (userLayer.note) state.conflicts.push(userLayer.note);
-  const keptFeatures = isRecord(userLayer.kept.features) ? userLayer.kept.features : {};
   const keptOutput = isRecord(userLayer.kept.output) ? userLayer.kept.output : {};
-  const keptOutputFeatures = isRecord(keptOutput.features) ? keptOutput.features : {};
+  const keptOutputGuide = isRecord(keptOutput.guide) ? keptOutput.guide : {};
   // 兼容旧键 output.changes（已更名 output.design）。
   const keptOutputDesign = isRecord(keptOutput.design) ? keptOutput.design : isRecord(keptOutput.changes) ? keptOutput.changes : {};
   const keptTemplates = isRecord(userLayer.kept.templates) ? userLayer.kept.templates : {};
-  if (typeof keptFeatures.dir === 'string' && keptFeatures.dir) state.featuresDir = keptFeatures.dir;
   if (typeof keptOutputDesign.dir === 'string' && keptOutputDesign.dir) state.designsDir = keptOutputDesign.dir;
   if (typeof keptTemplates.dir === 'string' && keptTemplates.dir) state.templatesDir = keptTemplates.dir;
   if (typeof keptOutput.root === 'string' && keptOutput.root) state.docsRoot = keptOutput.root;
@@ -270,12 +274,13 @@ async function readExistingState(root: string, selection: InitSelection): Promis
   }
   const projectSettings = mergeProjectSettings(legacyConfig, projectSettingsContent);
   state.projectSettings = projectSettings;
+  const projectOutput = isRecord(projectSettings.output) ? projectSettings.output : {};
+  const projectGuide = isRecord(projectOutput.guide) ? projectOutput.guide : {};
+  const configuredGuideDir = keptOutputGuide.dir ?? projectGuide.dir;
+  if (typeof configuredGuideDir === 'string' && configuredGuideDir) state.guideDir = configuredGuideDir;
   state.projectVariables = isRecord(projectSettings.variables) ? projectSettings.variables : {};
   // 旧 user.variables 仍作为迁移兼容；新初始化不再把本机配置写入 user.variables。
   state.variables = { ...state.projectVariables, ...keptVariables };
-  if (typeof keptFeatures.mode === 'string' && keptFeatures.mode !== selection.featuresMode) {
-    state.conflicts.push(`个人层 user.yaml 的 features.mode 保持 ${JSON.stringify(keptFeatures.mode)}，本次选择 ${JSON.stringify(selection.featuresMode)} 只写入 config.yaml 团队默认，生效值仍以个人层为准`);
-  }
   return state;
 }
 
@@ -395,7 +400,6 @@ export async function previewInit(root: string, selection: InitSelection | InitS
     if (item.includes('没有声明技能或 MCP')) continue;
     warnings.push(item);
   }
-  if (chosen.featuresMode === 'page' && chosen.pageSourceRoot === undefined) warnings.push(`未指定 pageSourceRoot，按默认值 ${DEFAULTS.pageSourceRoot} 写入 output.features.pageSourceRoot，请按项目实际页面目录确认`);
 
   const resourcesForConfig: PlainObject = {
     skills: [...declaredSkills],
@@ -526,7 +530,7 @@ export async function previewInit(root: string, selection: InitSelection | InitS
 
   for (const candidate of [
     existing.docsRoot,
-    `${existing.docsRoot}/${existing.featuresDir}`,
+    `${existing.docsRoot}/${existing.guideDir}`,
     `${existing.docsRoot}/${existing.designsDir}`,
     '.spec',
     '.spec/flows',

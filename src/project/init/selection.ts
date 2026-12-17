@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { validName, type PlainObject, type FeatureMode } from '../config/index.js';
+import { validName, type PlainObject } from '../config/index.js';
 import { validProfileId } from '../../resources/agents/index.js';
 import type { InitSelection, AgentsMdChoice, TemplatesChoice, SkillInstallChoice } from './index.js';
 import { DEFAULTS } from './defaults.js';
@@ -38,7 +38,6 @@ export function assertSelection(selection: unknown): InitSelection {
   const flows = nameList(input.flows, 'flows 中的流程名称');
   validName(input.defaultFlow, '默认流程');
   if (!flows.includes(input.defaultFlow)) throw new Error(`默认流程 ${input.defaultFlow} 必须包含在 flows 中`);
-  if (input.featuresMode !== 'page' && input.featuresMode !== 'module') throw new Error('featuresMode 只能是 page 或 module');
   const agentsMd = (input.agentsMd ?? 'inject') as AgentsMdChoice;
   if (!['inject', 'skip'].includes(agentsMd)) throw new Error("agentsMd 只能是 'inject' 或 'skip'");
   const templates = (input.templates ?? 'copy') as TemplatesChoice;
@@ -46,8 +45,6 @@ export function assertSelection(selection: unknown): InitSelection {
   const skillInstall = (input.skillInstall ?? 'project') as SkillInstallChoice;
   if (!['project', 'shared', 'skip'].includes(skillInstall)) throw new Error("skillInstall 只能是 'project'、'shared' 或 'skip'");
   const docsRoot = input.docsRoot === undefined ? DEFAULTS.docsRoot : safeRelative(input.docsRoot, 'docsRoot');
-  const pageSourceRoot = input.pageSourceRoot === undefined ? undefined : safeRelative(input.pageSourceRoot, 'pageSourceRoot');
-  if (pageSourceRoot !== undefined && input.featuresMode !== 'page') throw new Error('pageSourceRoot 仅在 featuresMode 为 page 时使用');
   const selected = input.selectedResources === undefined ? undefined : object(input.selectedResources, 'selectedResources');
   const mcpMode = (input.mcpMode ?? 'local') as 'gateway' | 'local';
   if (!['gateway', 'local'].includes(mcpMode)) throw new Error("mcpMode 只能是 'gateway' 或 'local'");
@@ -73,13 +70,11 @@ export function assertSelection(selection: unknown): InitSelection {
     agents: input.agents === undefined ? [] : nameList(input.agents, 'agents 中的 Agent 名称'),
     skills: selectedResources?.skills ?? nameList(input.skills ?? [], 'skills 中的技能名称'),
     mcps: selectedResources?.mcps ?? nameList(input.mcps ?? [], 'mcps 中的 MCP 名称'),
-    featuresMode: input.featuresMode as FeatureMode,
     docsRoot,
     agentsMd,
     templates,
     skillInstall,
     ...(selectedResources ? { selectedResources } : {}),
-    ...(pageSourceRoot !== undefined ? { pageSourceRoot } : {}),
     mcpMode,
     ...(mcpTargets?.length ? { mcpTargets } : {}),
   };

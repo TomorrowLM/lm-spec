@@ -13,11 +13,11 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 节点配置位于 `flowResources.<流程>.nodes.<节点>`。个人配置按节点和字段覆盖团队值，列表整体替换；节点的 `resourceInstructions` 与生效技能或 MCP 绑定，资源移除后不再执行其专属指令。节点通用 `instructions` 始终保留任务目标。
 
-节点产物文件地址统一写在流程 YAML 的 `outputs[].file`，需要文档骨架时再配 `outputs[].template`。文件地址直接由 `output` 配置字段组成，如 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`；CLI 生成缓存时展开项目配置，需求日期、标识及任务编号等运行期变量留到执行时解析。输出声明不要使用 `{designDir}`、`{featuresDir}` 等 CLI 运行期别名。不要在节点上另写 `evidence` 或 `targets` 文件路径；`docApplied` 是 CLI 记录功能说明实际写入位置的账本数据。
+节点产物文件地址统一写在流程 YAML 的 `outputs[].file`，需要文档骨架时再配 `outputs[].template`。文件地址直接由 `output` 配置字段组成，如 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`；CLI 生成缓存时展开项目配置，需求日期、标识及任务编号等运行期变量留到执行时解析。输出声明不要使用 `{designDir}`、`{featuresDir}` 等 CLI 运行期别名。不要在节点上另写 `evidence` 或 `targets` 文件路径；`docApplied` 记录项目指南同步节点实际写入的 README 路径。
 
 团队调整节点行为时，直接编辑 `.spec/flows/<flow>.yaml`；调整团队节点资源映射时，编辑 `.spec/config.yaml` 中对应的 `flowResources.<flow>.nodes.<node>`。团队文件由团队成员审阅并提交。修改团队默认流程、资源需求或推荐 Agent 时运行 `lm-spec change global`；选择内置流程会复制模板供团队定制，已有项目模板不覆盖。`agents.recommended` 只是 setup 的默认建议，成员在个人 `user.yaml` 中选择的 Agent 优先。改完后该命令会按当前机器配置刷新本机资源和缓存。个人切换流程或 Agent 用 `lm-spec change user`，它只更新本机 `.spec/user.yaml` 并同步本机资源与缓存，不影响团队默认。单独运行 `lm-spec setup` 用于首次配置或重新准备本机环境，不写团队配置。`lm-spec upgrade` 用于更新 CLI 随包提供的团队流程/文档模板资源；旧项目中的本机 Agent、MCP 目标和安装偏好会迁移到 `user.yaml`。
 
-**占位符怎么解析**：整个合并配置 YAML 就是变量空间——花括号里写配置路径即可取值，如 `output.root` → `docs`、`output.features.dir` → `pages`（外面套花括号引用），功能说明目录就是两者拼接。`pagePath`、`taskId` 等无点占位符按上下文（页面路径、当前任务）代入。dispatch 简报和 `.spec/.cache/flow` 中这些占位符通常已被 CLI 展开为实际路径；仍残留时按路径查缓存 config 取值，或运行 `lm-spec view config` 查看生效值。
+**占位符怎么解析**：整个合并配置 YAML 就是变量空间——花括号里写配置路径即可取值，如 `output.root` → `docs`、`output.guide.dir` → `guide`。guide 文件路径由 `{output.root}` 与 `output.guide.*` 配置组成；`capability`、`scenario` 字段中的 `{capability}` 和 `{scenario}` 在选择具体文档名时替换。`taskId` 等无点占位符按当前需求或任务上下文代入。dispatch 简报和 `.spec/.cache/flow` 中配置占位符通常已被 CLI 展开为实际路径；仍残留时按路径查缓存 config 取值，或运行 `lm-spec view config` 查看生效值。
 
 ## MCP 怎么用
 
@@ -52,7 +52,7 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
    - 不支持主会话通知 API 的宿主使用 `flow wait` 轮询账本；Copilot 无可查询的宿主会话状态时，依据任务 `submit`、节点 `node complete` 和最近进度回报判断。状态未知时先检查对应会话，不自动重派。`task progress --source host --host-status ...` 只更新 Agent 状态观察，不代替子代理提交 task。Copilot Stop hook 依赖当前环境允许用户级 hooks 执行；Copilot hooks 文档为 CLI 记录了连续阻止 8 次的保护上限，VS Code 的具体行为以当前宿主版本为准，因此仍须持续轮询。
 6. 主 Agent 检查结果后用 `lm-spec task review <taskId> --pass --note "..."` 审查通过；只有 reviewed 才可解锁依赖。若审查不通过，`lm-spec task review <taskId> --rework --note "..."` 生成返工要求；按 `currentRework` 定位该任务的返工文件，使用 `lm-spec task rework <taskId>` 继续原会话。只有 CLI 明确返回已核验并续接原会话后才能继续；适配器仅显示 started/running 不算确认。保存返工返回的新 runId 并用于重新提交。不能确认恢复原会话时暂停并提示，不自动新建会话。运行仍处于 starting 或启动结果不明时先核对宿主，不重复派发。
 7. **账本只能经 CLI 改**：`tasks.json` 的状态、结论、审查记录一律由 submit/review/confirm/node complete 等命令写入，任何情况下不得手工编辑——submit 因环境受限（如沙箱禁止 shell）跑不了时，把情况写进结果文件并在会话里报告 blocked，交主 Agent 处理；自己改账本伪造 completed/reviewed 属违规。reviewed 只能由主 Agent 审查后给出。只有用户明确要求初始化任务状态时才可运行 `lm-spec task reset <taskId[,taskId...]> --design <标识> --note "原因"`；它只改指定 task 的账本状态，保留运行记录，且不会停止宿主中的 Agent，重置可能仍运行的任务前须得到用户明确授权。
-8. 需求涉及页面时（任何流程），在页面注册表登记：位置与条目格式读合并配置 `output.features.registry`（file 相对功能说明目录，entry 为骨架，children 同结构递归），design 数组关联本次需求目录；纯后端/插件/工具类需求不涉及页面则跳过。
+8. 最终文档同步节点按实际变更更新项目地图：在 `output.guide.capability` 指定的路径维护受影响能力说明；跨多个能力的流程按需维护 `output.guide.scenario`；共享术语写入 `output.guide.glossary`。README 只保留能力摘要、代码入口和链接，最后更新 `output.guide.readme` 指向的入口文件。按业务需要在能力或场景文档中补充业务流程图、状态机图和时序图；不创建或维护 `pages.yaml` 页面注册表。
 
 ## 文档怎么写（单一事实源）
 
@@ -67,7 +67,7 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 - 需求背景、范围、验收标准与总体方案 → 当前流程声明的需求入口；默认入口为 `index.md`，不重复记录事实。
 - 任务拆分和执行要求 → 按合并配置 `output.design.tasksDir` 和账本的 `task` 路径读取任务说明，默认是需求目录的 `tasks/`；返工要求读取 `currentRework` 对应的文件。
 - 原始证据 → 按生效配置和流程节点声明的路径保存；任务结论写入账本指定的 `resultFile`，避免复制证据正文。
-- 功能说明正文用 `feature preview --content "..."` 直传，正式产物只在功能说明目录；不落中间素材文件。内容过长必须走 `--file` 时，用完即删。
+- guide 文档用 `lm-spec guide preview --target <相对 guide 目录路径> --content "..."` 预览，取得确认后运行 `lm-spec guide apply`；正式产物只写入 `.spec/.cache/config.yaml` 的 `output.guide` 所指目录。内容过长必须走 `--file` 时，用完即删。先更新能力、术语或场景文档，最后更新 README；只有应用流程 doc 节点声明的 README 输出才会推进该节点。
 
 ## 边界
 

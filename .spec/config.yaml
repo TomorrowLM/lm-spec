@@ -3,8 +3,6 @@ flows:
   enabled:
     - standard
   default: standard
-features:
-  mode: module
 resources:
   skills:
     - an-ui
