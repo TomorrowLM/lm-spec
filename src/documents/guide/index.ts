@@ -51,7 +51,7 @@ function safeRelative(value: unknown, label: string): string {
   const segments = text.split('/');
   for (const segment of segments) {
     if (!segment || segment === '.') throw new Error(`${label}包含空的路径片段`);
-    if (segment === '..') throw new Error(`${label}不能使用 ..，且只能位于项目指南目录内`);
+    if (segment === '..') throw new Error(`目标路径 ${label}不能使用 ..，且只能位于项目指南目录内`);
   }
   return segments.join('/');
 }

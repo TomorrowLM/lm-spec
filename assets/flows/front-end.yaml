@@ -79,9 +79,13 @@ nodes:
       skills:
         - { name: api-contract, instructions: 核对影响方案的接口契约并汇总关键字段。 }
         - { name: gitnexus, instructions: 评估现有代码影响范围并归纳技术重点。 }
-      mcp: []
+      mcp:
+        - server: lm-swagger
+          tools: [get_swagger_mcp]
+          required: false
+          instructions: 需要核对接口契约时，调用 get_swagger_mcp 获取并确认接口信息。
       tools: []
-      order: [skill:api-contract, skill:gitnexus]
+      order: [skill:api-contract, skill:gitnexus, mcp:lm-swagger]
     dependsOn: [p1-approval]
     inputs:
       - { node: p1-discovery, artifact: conversation }

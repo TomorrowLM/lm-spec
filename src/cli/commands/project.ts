@@ -596,7 +596,7 @@ export async function commandConfig(root: string, parsed: ParsedArgs, readOnly =
     workspace: root,
     legacy: context.legacy,
     flows: context.config.flows,
-    guide: { dir: context.guideDir },
+    guide: { dir: context.config.output.guide.dir },
     docsRoot: context.docsRoot,
     designsDir: context.designsDir,
     templatesDir: context.templatesDir,

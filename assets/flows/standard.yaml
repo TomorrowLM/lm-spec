@@ -55,13 +55,6 @@ nodes:
     dependsOn: [discovery-approval]
     inputs:
       - { node: discovery, artifact: outputs }
-    resourceSelection:
-      mode: choose
-      inputs: []
-      skills:
-        - { name: brainstorming, instructions: 使用 brainstorming 技能梳理方案与取舍。 }
-      mcp: []
-      order: [skill:brainstorming]
     instructions: |
       根据已确认需求确定技术方案、文件范围、任务依赖和验证方式，将方案追加到 {entryFile}，保留已有需求内容。
       有可选实现方式时说明取舍；仅在任务相互独立时规划并行。

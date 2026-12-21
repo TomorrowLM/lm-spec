@@ -123,8 +123,14 @@ test('change global 首次启用内置流程时复制模板且不覆盖个人 Ag
     await mkdir(path.join(root, '.vscode'), { recursive: true });
     const bundledFlow = await readFile(new URL('../assets/flows/front-end.yaml', import.meta.url), 'utf8');
     const parsedFlow = parse(bundledFlow);
-    const skills = [...new Set(parsedFlow.nodes.flatMap(node => node.prerequisites?.skills ?? []))];
-    const mcps = [...new Set(parsedFlow.nodes.flatMap(node => (node.prerequisites?.mcp ?? []).map(item => typeof item === 'string' ? item : item.server)))];
+    const skills = [...new Set(parsedFlow.nodes.flatMap(node => {
+      const declared = node.resourceSelection?.skills ?? node.prerequisites?.skills ?? [];
+      return declared.map(item => typeof item === 'string' ? item : item.name);
+    }))];
+    const mcps = [...new Set(parsedFlow.nodes.flatMap(node => {
+      const declared = node.resourceSelection?.mcp ?? node.prerequisites?.mcp ?? [];
+      return declared.map(item => typeof item === 'string' ? item : item.server);
+    }))];
     for (const skill of skills) {
       await mkdir(path.join(sharedSkills, skill), { recursive: true });
       await writeFile(path.join(sharedSkills, skill, 'SKILL.md'), `---\nname: ${skill}\n---\n`);

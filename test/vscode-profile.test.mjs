@@ -64,6 +64,10 @@ test('初始化向导不选择 profile，并将用户级 MCP 补齐到所有 VS 
     assert.deepEqual(config.resources.mcps, ['lm-swagger']);
     assert.ok(JSON.parse(await readFile(path.join(appdata, 'Code', 'User', 'mcp.json'), 'utf8')).servers['lm-swagger']);
     assert.ok(JSON.parse(await readFile(path.join(otherProfile, 'mcp.json'), 'utf8')).servers['lm-swagger']);
-    assert.doesNotMatch(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'), /server: lm-swagger/);
+    assert.equal(
+      await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'),
+      await readFile(new URL('../assets/flows/front-end.yaml', import.meta.url), 'utf8'),
+      '初始化只复制团队流程模板，不把本机 MCP 选择写进流程文件',
+    );
   } finally { await rm(temp, { recursive: true, force: true }); }
 });
