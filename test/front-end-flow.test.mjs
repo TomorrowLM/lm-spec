@@ -97,33 +97,28 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
   assert.equal(new Map(deriveFlowView(ledger, flow).nodes.map(node => [node.id, node.status])).get('p5-approval'), 'waiting')
 })
 
-test('flow loader upgrades legacy subagent/parallelGroup declarations and validates execution groups', async t => {
+test('flow loader rejects old protocol versions and legacy node types/fields', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-node-execution-'))
   const flowDir = path.join(root, '.spec', 'flows')
   await mkdir(flowDir, { recursive: true })
   const file = path.join(flowDir, 'legacy.yaml')
   t.after(() => rm(root, { recursive: true, force: true }))
 
-  const legacy = [
-    'name: legacy', 'nodes:',
+  await writeFile(file, [
+    'version: 1', 'name: legacy', 'nodes:',
     '  - id: start', '    type: agent',
-    '  - id: verify', '    type: subagent', '    dependsOn: [start]', '    parallelGroup: checks',
-    '  - id: review', '    type: subagent', '    dependsOn: [start]', '    parallelGroup: checks',
-  ].join('\n')
-  await writeFile(file, legacy, 'utf8')
-  const flow = await loadFlow(root, 'legacy')
-  const verify = flow.nodes.find(node => node.id === 'verify')
-  assert.equal(verify.type, 'agent')
-  assert.deepEqual(verify.execution, { mode: 'subagent', parallel: true, group: 'checks' })
-  assert.equal(verify.parallelGroup, undefined)
+  ].join('\n'), 'utf8')
+  await assert.rejects(loadFlow(root, 'legacy'), /只支持 version: 2/)
 
-  const invalid = [
-    'name: legacy', 'nodes:',
-    '  - id: start', '    type: agent',
-    '  - id: other', '    type: agent',
-    '  - id: verify', '    type: agent', '    dependsOn: [start]', '    execution: { mode: subagent, parallel: true, group: checks }',
-    '  - id: review', '    type: agent', '    dependsOn: [other]', '    execution: { mode: subagent, parallel: true, group: checks }',
-  ].join('\n')
-  await writeFile(file, invalid, 'utf8')
-  await assert.rejects(loadFlow(root, 'legacy'), /必须声明相同的 dependsOn/)
+  await writeFile(file, [
+    'version: 2', 'name: legacy', 'nodes:',
+    '  - id: approve', '    type: approval',
+  ].join('\n'), 'utf8')
+  await assert.rejects(loadFlow(root, 'legacy'), /类型无效/)
+
+  await writeFile(file, [
+    'version: 2', 'name: legacy', 'nodes:',
+    '  - id: start', '    type: agent', '    parallelGroup: checks',
+  ].join('\n'), 'utf8')
+  await assert.rejects(loadFlow(root, 'legacy'), /不支持旧字段 parallelGroup/)
 })

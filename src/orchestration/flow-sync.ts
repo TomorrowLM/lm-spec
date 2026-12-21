@@ -20,7 +20,7 @@ export async function syncNodeStatuses(
   });
   const bindings = [];
   for (const n of ledger.nodes) {
-    if (n.protocol !== 2 || !['pending', 'ready', 'blocked', 'waiting', 'failed'].includes(n.status ?? ''))
+    if (!['pending', 'ready', 'blocked', 'waiting', 'failed'].includes(n.status ?? ''))
       continue;
     const current = context.flow.nodes.find((d) => d.id === n.id);
     if (

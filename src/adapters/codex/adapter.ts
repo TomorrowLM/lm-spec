@@ -23,8 +23,8 @@ export function createCodexAdapter(options: CodexAdapterOptions = codexOptions()
     kind, capabilities, supports: operation => capabilities[operation], guard,
     async prepareSubagentHandoff(request: SubagentHandoffRequest): Promise<SubagentHandoffResult> {
       const sections = [request.prompt, `\n工作区：${request.workspaceRoot}`, `任务简报：\n${request.brief}`];
-      for (const resource of request.resourceContext.resources) if (resource.content !== undefined) sections.push(`\n附加资料 ${resource.path}：\n${resource.content}`);
-      for (const skill of request.resourceContext.skills) if (skill.content !== undefined) sections.push(`\n技能 ${skill.name}（${skill.path}）完整指令：\n${skill.content}`);
+      for (const resource of request.resourceContext.resources) sections.push(`\n附加资料：请读取 ${resource.path}`);
+      for (const skill of request.resourceContext.skills) sections.push(`\n技能 ${skill.name}：请读取 ${skill.path} 并按其中说明执行。`);
       if (request.resourceContext.mcps.length) {
         sections.push(`\n节点声明的 MCP 工具（${request.resourceContext.mcpMode} 模式）：`);
         for (const mcp of request.resourceContext.mcps) {
@@ -56,8 +56,8 @@ export function createCodexAdapter(options: CodexAdapterOptions = codexOptions()
       const resourceContext = request.resourceContext;
       const sections = [request.prompt];
       if (resourceContext) {
-        for (const resource of resourceContext.resources) if (resource.content !== undefined) sections.push(`\n附加资料 ${resource.path}：\n${resource.content}`);
-        for (const skill of resourceContext.skills) if (skill.content !== undefined) sections.push(`\n技能 ${skill.name}（${skill.path}）完整指令：\n${skill.content}`);
+        for (const resource of resourceContext.resources) sections.push(`\n附加资料：请读取 ${resource.path}`);
+        for (const skill of resourceContext.skills) sections.push(`\n技能 ${skill.name}：请读取 ${skill.path} 并按其中说明执行。`);
         if (resourceContext.mcps.length) {
           sections.push(`\n当前节点声明的 MCP 工具（${resourceContext.mcpMode} 模式）：`);
           for (const mcp of resourceContext.mcps) {

@@ -1,5 +1,5 @@
 import { activeNode, requireResources } from './conditions.ts';
-import type { FlowNode, Ledger, UserInputDefinition } from '../storage/ledger/types.ts';
+import type { FlowNode, Ledger, UserInputDefinition } from '../../storage/ledger/types.ts';
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -7,15 +7,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function resourceIds(node: FlowNode): Set<string> {
   if (Array.isArray((node as any).availableResourceIds)) return new Set(['all','none',...(node as any).availableResourceIds]);
-  const prereq = isObject((node as any).prerequisites) ? (node as any).prerequisites : {};
-  const skills = Array.isArray(prereq.skills) ? prereq.skills.map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean).map((name: string) => `skill:${name}`) : [];
-  const mcps = Array.isArray(prereq.mcp) ? prereq.mcp.map((item: any) => typeof item === 'string' ? item : item?.server).filter(Boolean).map((name: string) => `mcp:${name}`) : [];
-  const tools = Array.isArray(prereq.tools) ? prereq.tools.filter((item: unknown): item is string => typeof item === 'string' && Boolean(item)).map((name: string) => `tool:${name}`) : [];
-  return new Set(['all', 'none', ...skills, ...mcps, ...tools]);
+  return new Set(['all', 'none', ...(node.resourceSelection?.order ?? [])]);
 }
 
 function resourceMode(node: FlowNode): string | undefined {
-  if (node.resourceSelection === true) return 'choose';
   if (node.resourceSelection && typeof node.resourceSelection === 'object') return node.resourceSelection.mode;
   return undefined;
 }

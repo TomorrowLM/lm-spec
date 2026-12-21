@@ -1,4 +1,4 @@
-import { assertNodeInputsComplete } from '../nodes/user-inputs.js';
+import { assertNodeInputsComplete } from '../nodes/shared/inputs.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { projectPath, validName, type PlainObject } from '../project/config/index.js';
@@ -21,7 +21,7 @@ export interface TaskCreationInput {
 export async function prepareTaskNode(root: string, context: DesignContext, nodeId: string): Promise<PreparedTaskNode> {
   const node = context.flow.nodes.find(item => item.id === nodeId);
   if (!node) throw new Error(`流程 ${context.flowName} 中不存在节点 ${nodeId}`);
-  if (node.type !== 'agent') throw new Error(`节点 ${nodeId} 类型为 ${node.type}，不能派发任务：approval 用 confirm，doc 用 guide preview / apply`);
+  if (node.type !== 'agent') throw new Error(`节点 ${nodeId} 类型为 ${node.type}，不能登记任务：任务只能归属于 agent 节点`);
   if (node.taskSplit !== true) throw new Error(`节点 ${nodeId} 未声明 taskSplit: true；只有任务拆分节点可以登记 task`);
   const target = typeof node.taskTarget === 'string' ? context.flow.nodes.find(item => item.id === node.taskTarget) : node;
   if (!target || target.type !== 'agent' || (target.taskExecution !== true && target.taskSplit !== true)) throw new Error(`节点 ${nodeId} 的任务执行目标无效`);
@@ -30,7 +30,7 @@ export async function prepareTaskNode(root: string, context: DesignContext, node
   const ledger = await readLedger(await projectPath(root, relative));
   const nodeView = deriveFlowView(ledger, context.flow).nodes.find(item => item.id === nodeId);
   if (!nodeView || !['ready', 'running'].includes(nodeView.status)) throw new Error(`节点 ${nodeId} 当前为 ${nodeView?.status ?? 'pending'}，前置未满足，不能建任务`);
-  if (node.protocol===2 && node.taskTarget) assertNodeInputsComplete(ledger,nodeId);
+  if (node.taskTarget) assertNodeInputsComplete(ledger,nodeId);
   return { node: target, planner: node, ledger, ledgerPath: relative };
 }
 
@@ -51,7 +51,7 @@ export async function createTask(root: string, context: DesignContext, prepared:
   const taskAbsolute = await projectPath(root, taskFile);
   await mkdir(path.dirname(taskAbsolute), { recursive: true });
   const taskDraft = { id: taskId, title: input.title, bugIds, resultFile, attempt: 1, execution: {} };
-  await writeFile(taskAbsolute, await taskBrief(context, prepared.node.protocol === 2 ? {...prepared.node, prerequisites:{}, resourceInstructions:[]} : prepared.node, taskDraft, prepared.ledger.title), { encoding: 'utf8', flag: 'wx' });
+  await writeFile(taskAbsolute, await taskBrief(context, { ...prepared.node, prerequisites: {}, resourceInstructions: [] }, taskDraft, prepared.ledger.title), { encoding: 'utf8', flag: 'wx' });
   const created = await runOperation(root, prepared.ledgerPath, {
     type: 'addTask',
     task: {

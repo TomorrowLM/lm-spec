@@ -44,6 +44,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
     if (error?.code !== 'ENOENT') throw error;
      raw = await readYaml(path.join(packageRoot, 'assets', 'flows', `${name}.yaml`));
   }
+  if (raw.version !== 2) throw new Error(`流程 ${name} 只支持 version: 2，当前版本：${raw.version ?? '未声明'}`);
   if (raw.name !== name || !Array.isArray(raw.nodes)) throw new Error(`流程 ${name} 的名称或节点列表无效`);
   // 整个合并配置 YAML 就是变量空间：{output.guide.dir} 等路径直接取值；
   // {project.*} 读项目 variables，{flow.*} 读本流程 variables（先按配置树解析）。
@@ -51,26 +52,20 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   const flow = resolveVariables(raw, projectVars, flowVars, configTree) as FlowDefinition;
   // variables 块替换为解析后的值，缓存与下游读到的都是实际路径。
   (flow as PlainObject).variables = flowVars;
+  const legacyNodeFields = [
+    'parallelGroup', 'protocol', 'conditionValues', 'inputs', 'prerequisites', 'resourceInstructions',
+    'missingResources', 'resourceSelection', 'userInputs', 'taskSplit', 'taskTarget', 'taskExecution',
+    'executionModeRequired', 'onReject',
+  ];
+  for (const candidate of flow.nodes) {
+    const node = object(candidate, '流程节点');
+    const legacyField = legacyNodeFields.find(key => Object.hasOwn(node, key));
+    if (legacyField) throw new Error(`流程 ${name} 节点 ${node.id ?? '?'} 使用了不支持旧字段 ${legacyField}`);
+  }
   compileProtocol(flow, configTree);
   flow.nodes = flow.nodes.map(candidate => {
     const node = object(candidate, '流程节点');
     const execution = node.execution === undefined ? {} : object(node.execution, `节点 ${node.id ?? '?'} execution`);
-    if (node.type === 'subagent') {
-      node.type = 'agent';
-      if (execution.mode !== undefined && execution.mode !== 'subagent') throw new Error(`旧节点 ${node.id} 的 type: subagent 与 execution.mode 冲突`);
-      execution.mode = 'subagent';
-    }
-    if (node.parallelGroup !== undefined) {
-      const group = node.parallelGroup;
-      if (typeof group !== 'string' || !group.trim()) throw new Error(`节点 ${node.id} 的旧 parallelGroup 必须是非空字符串`);
-      if (execution.parallel !== undefined && execution.parallel !== true) throw new Error(`节点 ${node.id} 的 parallelGroup 与 execution.parallel 冲突`);
-      if (execution.group !== undefined && execution.group !== group) throw new Error(`节点 ${node.id} 的 parallelGroup 与 execution.group 冲突`);
-      node.type = 'agent';
-      execution.mode = 'subagent';
-      execution.parallel = true;
-      execution.group = group;
-      delete node.parallelGroup;
-    }
     if (Object.keys(execution).length) node.execution = execution;
     return node;
   });
@@ -78,7 +73,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   for (const candidate of flow.nodes) {
     const node = object(candidate, '流程节点'); validName(node.id, '节点 ID');
     if (nodes.has(node.id)) throw new Error(`流程 ${name} 存在重复节点: ${node.id}`);
-    if (!['agent', 'approval', 'check', 'doc', 'human', 'action'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
+    if (!['agent', 'human', 'action'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效：只支持 agent、human、action`);
     if (node.execution !== undefined) {
       const execution = object(node.execution, `节点 ${node.id} execution`);
       if (execution.mode !== undefined && !['inline', 'subagent'].includes(execution.mode)) throw new Error(`节点 ${node.id} 的 execution.mode 只能是 inline 或 subagent`);
@@ -89,7 +84,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
       if (execution.parallel === true && (execution.mode !== 'subagent' || !execution.group)) throw new Error(`节点 ${node.id} 设置 execution.parallel 时必须指定 mode: subagent 和 group`);
       if (execution.group !== undefined && execution.parallel !== true) throw new Error(`节点 ${node.id} 设置 execution.group 时必须设置 parallel: true`);
     }
-    if (node.resourceSelection !== undefined && typeof node.resourceSelection !== 'boolean') {
+    if (node.resourceSelection !== undefined) {
       const selection = object(node.resourceSelection, `节点 ${node.id} resourceSelection`);
       if (Object.hasOwn(selection, 'steps')) throw new Error(`节点 ${node.id} 不支持 resourceSelection.steps；请使用 mode、skills、mcp、tools、order 和 inputs 分组配置`);
       if (!['choose', 'all', 'none'].includes(selection.mode)) throw new Error(`节点 ${node.id} 的 resourceSelection.mode 只能是 choose、all 或 none`);
@@ -167,11 +162,11 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
         for (const key of ['placeholder', 'help', 'whenResourceSelected']) if (input[key] !== undefined && typeof input[key] !== 'string') throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.${key} 必须是文本`);
         if (typeof input.whenResourceSelected === 'string' && !declaredResourceRefs.has(input.whenResourceSelected)) throw new Error(`节点 ${node.id} 的输入 ${input.id} 引用了未声明资源：${input.whenResourceSelected}`);
       }
-      const selectionMode = typeof node.resourceSelection === 'object' ? node.resourceSelection.mode : node.resourceSelection === true ? 'choose' : undefined;
+      const selectionMode = (node.resourceSelection as PlainObject | undefined)?.mode;
       if (node.userInputs.length && selectionMode === 'choose' && inputIds.has('resources')) throw new Error(`节点 ${node.id} 的 userInputs.id 不能使用保留值 resources`);
     }
     if (node.bugApproval !== undefined && typeof node.bugApproval !== 'boolean') throw new Error(`节点 ${node.id} 的 bugApproval 必须是布尔值`);
-    if (node.bugApproval === true && !['human','approval'].includes(node.type)) throw new Error(`节点 ${node.id} 声明 bugApproval 时必须是 approval 类型`);
+    if (node.bugApproval === true && node.type !== 'human') throw new Error(`节点 ${node.id} 声明 bugApproval 时必须是 human 类型`);
     if (node.taskSplit !== undefined && typeof node.taskSplit !== 'boolean') throw new Error(`节点 ${node.id} 的 taskSplit 必须是布尔值`);
     if (node.executionModeRequired !== undefined && typeof node.executionModeRequired !== 'boolean') throw new Error(`节点 ${node.id} 的 executionModeRequired 必须是布尔值`);
     if (node.executionModeRequired === true && node.taskSplit !== true) throw new Error(`节点 ${node.id} 设置 executionModeRequired 时必须声明 taskSplit: true`);
@@ -233,7 +228,7 @@ export async function listFlowTemplates(root: string): Promise<{ name: string; t
       try { validName(name, '流程名称'); } catch { continue; }
       try {
         const raw = await readYaml(path.join(dir, entry));
-        if (raw.name !== name || !Array.isArray(raw.nodes)) continue;
+        if (raw.version !== 2 || raw.name !== name || !Array.isArray(raw.nodes)) continue;
         found.set(name, { name, title: typeof raw.title === 'string' && raw.title ? raw.title : name, source });
       } catch { /* 非法 YAML 不进入候选，加载时再报具体错误 */ }
     }

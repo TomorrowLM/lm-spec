@@ -1,5 +1,5 @@
-import type { Condition, FlowNode, Ledger, ResourceItem, NodeResult } from '../storage/ledger/types.ts';
-import { selectionFor } from '../project/config/protocol.ts';
+import type { Condition, FlowNode, Ledger, ResourceItem, NodeResult } from '../../storage/ledger/types.ts';
+import { selectionFor } from '../../project/config/protocol.ts';
 
 export function matches(
   when: Condition | undefined,
@@ -29,7 +29,6 @@ export function activeNode<T extends Record<string, any>>(
   ledger: Ledger,
   supplied?: Record<string, unknown>
 ): T {
-  if (definition.protocol !== 2) return definition;
   const node = definition as unknown as FlowNode;
   const answers = supplied ?? ledger.nodes.find((n) => n.id === node.id)?.inputAnswers ?? {};
   const mode = node.resources?.mode ?? 'none';
@@ -81,7 +80,6 @@ export function requireResources(node: FlowNode) {
 // 可分次提交答案。用户改变选择时自动清除已失效的条件字段。
 export function collectAnswers(node: FlowNode, ledger: Ledger, patch: Record<string, unknown>) {
   const answers = { ...node.inputAnswers, ...patch };
-  if (node.protocol !== 2) return answers;
   for (const q of node.userInputs ?? []) {
     if (q.id in answers && !activeNode(node, ledger, answers).userInputs?.some((i) => i.id === q.id)) {
       if (Object.hasOwn(patch, q.id)) throw Error('当前条件不允许回答 ' + q.id);

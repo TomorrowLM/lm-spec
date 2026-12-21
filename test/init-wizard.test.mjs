@@ -88,7 +88,7 @@ test('交互向导用项目变量解析已存在的项目流程', async () => {
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 1\nflows:\n  enabled: [standard]\n  default: standard\nvariables:\n  skill: custom-skill\n');
-    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'name: standard\nnodes:\n  - id: task\n    type: agent\n    prerequisites:\n      skills: ["{project.skill}"]\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 2\nname: standard\nnodes:\n  - id: task\n    type: agent\n    resources: { mode: all, items: [{ type: skill, name: "{project.skill}" }] }\n');
     const env = { ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'), APPDATA: path.join(root, 'appdata'), LM_SPEC_SHARED_SKILLS: path.join(root, 'skills') };
     const input = ['none', 'standard', 'docs', 'inject', 'project', 'none', 'none', 'local', 'no'].join('\n');
     const result = spawnSync(process.execPath, [bin, 'init', '--cwd', root, '--interactive'], { env, input, encoding: 'utf8', timeout: 15000 });

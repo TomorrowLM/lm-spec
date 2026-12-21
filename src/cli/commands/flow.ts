@@ -35,16 +35,37 @@ export async function commandFlowWait(root: string, parsed: ParsedArgs): Promise
   const ledgerFile = path.resolve(root, relative);
   const waited = await waitForFlowChange({ ledgerFile, flow: context.flow, intervalMs, timeoutMs });
   const snapshot = createFlowSnapshot(waited.ledger, context.flow);
+  const before = createFlowSnapshot(waited.baselineLedger, context.flow);
+  const full = hasFlag(parsed.flags, 'full');
+  const nodeView = (node: typeof snapshot.nodes[number]) => ({ id: node.id, name: node.name, type: node.type, status: node.status, waitingOn: node.waitingOn });
+  const taskView = (task: typeof snapshot.tasks[number]) => ({ id: task.id, nodeId: task.nodeId, status: task.status, agentStatus: task.agentStatus, runId: task.runId });
+  const beforeNodes = new Map(before.nodes.map(node => [node.id, JSON.stringify(nodeView(node))]));
+  const beforeTasks = new Map(before.tasks.map(task => [task.id, JSON.stringify(taskView(task))]));
+  const nextActionsChanged = JSON.stringify(before.nextActions) !== JSON.stringify(snapshot.nextActions);
+  const activeStatuses = new Set(['ready', 'waiting', 'blocked', 'failed', 'running']);
+  const nodes = full
+    ? snapshot.nodes.map(nodeView)
+    : waited.reason === 'actionable'
+      ? snapshot.nodes.filter(node => activeStatuses.has(node.status)).map(nodeView)
+      : snapshot.nodes.filter(node => beforeNodes.get(node.id) !== JSON.stringify(nodeView(node))).map(nodeView);
+  const tasks = full
+    ? snapshot.tasks.map(taskView)
+    : waited.reason === 'actionable'
+      ? snapshot.tasks.filter(task => task.status !== 'reviewed').map(taskView)
+      : snapshot.tasks.filter(task => beforeTasks.get(task.id) !== JSON.stringify(taskView(task))).map(taskView);
   output({
     designId: context.designId,
     flow: context.flowName,
     reason: waited.reason,
     changed: waited.changed,
     waitedMs: waited.waitedMs,
+    snapshot: full ? 'full' : waited.reason === 'actionable' ? 'actionable' : 'delta',
+    revision: waited.ledger.revision,
     flowStatus: snapshot.flowStatus,
-    nodes: snapshot.nodes.map(node => ({ id: node.id, name: node.name, type: node.type, status: node.status, waitingOn: node.waitingOn })),
-    tasks: snapshot.tasks,
-    nextActions: snapshot.nextActions,
+    nodes,
+    tasks,
+    nextActionsChanged,
+    ...(full || waited.reason === 'actionable' || nextActionsChanged ? { nextActions: snapshot.nextActions } : {}),
   });
 }
 

@@ -53,7 +53,7 @@ test('doctor 展示 config.resources 中未被流程节点单独声明的技能�
   try {
     await mkdir(path.join(root, '.spec'), { recursive: true });
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'name: standard\nnodes: [{id: work, type: agent}]\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 2\nname: standard\nnodes: [{id: work, type: agent}]\n');
     await mkdir(path.join(root, '.agents', 'skills', 'brainstorming'), { recursive: true });
     await writeFile(path.join(root, '.agents', 'skills', 'brainstorming', 'SKILL.md'), '---\nname: brainstorming\n---\n');
     const sharedSkills = path.join(root, 'shared-skills');

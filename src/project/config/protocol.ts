@@ -13,7 +13,7 @@ export function selectionFor(items: PlainObject[], mode: string, inputs: PlainOb
 
 // 只生成内部执行字段。模板和执行缓存保留同一份公开协议。
 export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
-  if (flow.version !== 2) return;
+  if (flow.version !== 2) throw Error(`流程 ${flow.name ?? ''} 只支持 version: 2`);
   const nodes = new Map(flow.nodes.map((n) => [n.id, n]));
   for (const node of flow.nodes) {
     const fail = (why: string) => {
@@ -125,7 +125,6 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
         }
       }
     }
-    node.protocol = 2;
     node.userInputs = node.interactions ?? [];
     if (node.resources || node.type === 'agent')
       node.resourceSelection = selectionFor(items, node.resources?.mode ?? 'all', node.userInputs);

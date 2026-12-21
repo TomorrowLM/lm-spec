@@ -42,29 +42,25 @@ test('节点输入校验必填项与选项，并保存规范化回答到账本',
     const apply = (ledger, operation) => ledgerModule.applyOperation(ledger, operation, root);
     let ledger = ledgerModule.createLedger('design', 'bugfix', [{
       id: 'bug-analysis', type: 'agent', status: 'ready',
-      prerequisites: { skills: ['gitnexus'], mcp: [{ server: 'yunxiao' }] },
-      resourceSelection: true,
+      resources: { mode: 'choose', items: [{ type: 'skill', name: 'gitnexus' }, { type: 'mcp', name: 'yunxiao' }] },
+      resourceSelection: { mode: 'choose', skills: [{ name: 'gitnexus' }], mcp: [{ server: 'yunxiao' }], tools: [], order: ['skill:gitnexus', 'mcp:yunxiao'] },
       userInputs: [{ id: 'workItemId', label: '云效工作项 ID', type: 'text', required: true, whenResourceSelected: 'mcp:yunxiao' }],
     }]);
-    const definition = {
-      userInputs: [{ id: 'workItemId', label: '云效工作项 ID', type: 'text', required: true, whenResourceSelected: 'mcp:yunxiao' }],
-      resourceSelection: true,
-      prerequisites: { skills: ['gitnexus'], mcp: [{ server: 'yunxiao' }] },
-    };
+    ledger = await apply(ledger, {
+      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { resources: ['mcp:yunxiao', 'skill:gitnexus'] },
+    });
+    assert.deepEqual(ledger.nodes[0].inputAnswers, { resources: ['mcp:yunxiao', 'skill:gitnexus'] }, '资源选择可先单独提交，随后再回答条件输入');
     await assert.rejects(() => apply(ledger, {
-      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { resources: ['mcp:yunxiao', 'skill:gitnexus'] }, definition,
-    }), /缺少必填项.*workItemId/);
-    await assert.rejects(() => apply(ledger, {
-      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { workItemId: '1234', resources: ['mcp:unknown'] }, definition,
+      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { workItemId: '1234', resources: ['mcp:unknown'] },
     }), /未声明的资源/);
     const skipped = await apply(ledger, {
-      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { resources: ['none'] }, definition,
+      type: 'setNodeInputs', nodeId: 'bug-analysis', answers: { resources: ['none'] },
     });
     assert.deepEqual(skipped.nodes[0].inputAnswers, { resources: ['none'] }, '未选择云效时不强制要求工作项 ID');
     await assert.rejects(() => apply(ledger, { type: 'completeNode', nodeId: 'bug-analysis', outputs: [] }), /缺少必填用户输入/);
     ledger = await apply(ledger, {
       type: 'setNodeInputs', nodeId: 'bug-analysis',
-      answers: { workItemId: '1234, 1235', resources: ['mcp:yunxiao', 'skill:gitnexus'] }, definition,
+      answers: { workItemId: '1234, 1235', resources: ['mcp:yunxiao', 'skill:gitnexus'] },
     });
     assert.deepEqual(ledger.nodes[0].inputAnswers, { workItemId: '1234, 1235', resources: ['mcp:yunxiao', 'skill:gitnexus'] });
     assert.ok(ledger.nodes[0].inputAnswersAt);

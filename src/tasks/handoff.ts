@@ -34,7 +34,7 @@ export async function buildSubagentHandoffRequest(input: {
     const fromDesign = path.resolve(input.root, input.context.designRef, resource);
     const found = await readFirst([resolved, fromDesign]);
     if (found) {
-      resources.push({ path: found.path, content: found.content });
+      resources.push({ path: found.path });
       files.push(found.path);
     }
   }
@@ -49,7 +49,7 @@ export async function buildSubagentHandoffRequest(input: {
       path.join(sharedSkillsRoot(), name, 'SKILL.md'),
     ]);
     if (!found) { missingSkills.push(name); continue; }
-    skills.push({ name, path: found.path, content: found.content });
+    skills.push({ name, path: found.path });
     files.push(found.path);
   }
 

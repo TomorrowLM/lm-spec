@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileProtocol } from '../dist/project/config/protocol.js';
-import { activeNode, collectAnswers, requireResources } from '../dist/nodes/conditions.js';
+import { activeNode, collectAnswers, requireResources } from '../dist/nodes/shared/conditions.js';
 import { applyOperation, createLedger } from '../dist/controller/operations.js';
-import { validateNodeAnswers } from '../dist/nodes/user-inputs.js';
+import { validateNodeAnswers } from '../dist/nodes/shared/inputs.js';
 import { filterFlow, orderFlowNodeFields } from '../dist/project/config/flow-resources.js';
 
 test('条件资源按序混排，按配置和上游回答启用，切换方式清除旧输入', () => {

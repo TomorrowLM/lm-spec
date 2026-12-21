@@ -1,12 +1,12 @@
 export type TaskStatus = 'pending' | 'running' | 'blocked' | 'completed' | 'failed' | 'rework_requested' | 'reviewed';
 export type NodeStatus = 'pending' | 'ready' | 'running' | 'waiting' | 'completed' | 'reviewed' | 'confirmed' | 'rejected' | 'blocked' | 'failed';
+export type FlowNodeType = 'agent' | 'human' | 'action';
 export type BugStatus = 'pending_confirmation' | 'confirmed' | 'rejected';
 export interface BugRecord { id: string; source: 'yunxiao'; sourceId: string; title: string; sourceUrl?: string; status: BugStatus; file: string; taskIds: string[]; createdAt: string; }
 export interface BugInput { id: string; source: 'yunxiao'; sourceId: string; title: string; sourceUrl?: string; file: string; }
 export interface FlowNode {
   id: string;
-  type: string;
-  protocol?: number;
+  type: FlowNodeType;
   action?: string;
   resources?: {mode: string; items: ResourceItem[]};
   missingResources?: ResourceItem[];
@@ -16,7 +16,7 @@ export interface FlowNode {
   evidenceHashes?: Record<string,string>;
   retryReason?: string;
   history?: Partial<FlowNode>[];
-  /** Planner node that can register implementation tasks; legacy task nodes omit taskTarget. */
+  /** Planner node that can register implementation tasks; omitted when the task executes in the same node. */
   taskSplit?: boolean;
   /** Implementation node that owns tasks registered by a taskSplit planner. */
   taskTarget?: string;
@@ -24,8 +24,8 @@ export interface FlowNode {
   taskExecution?: boolean;
   /** Approval node confirms or rejects every pending bug in the design ledger. */
   bugApproval?: boolean;
-  /** Ordered resource and input configuration; boolean remains for legacy flows. */
-  resourceSelection?: boolean | ResourceSelectionConfig;
+  /** Ordered resource and input configuration compiled from the flow's resources declaration. */
+  resourceSelection?: ResourceSelectionConfig;
   prerequisites?: Record<string, unknown>;
   /** 用户输入项定义，由 node input 写入的答案与流程配置分开保存。 */
   userInputs?: UserInputDefinition[];
@@ -39,7 +39,7 @@ export interface FlowNode {
   /** 给出结论的执行者，仅作记录，不做身份认证。 */
   decidedBy?: string;
   decidedAt?: string;
-  /** doc 节点经确认写入的项目地图文件，作为完成依据。 */
+  /** guide.sync action 经确认写入的项目地图文件，作为完成依据。 */
   appliedTargets?: string[];
   /** 非 task 阶段通过 node complete 登记的输出证据。 */
   completedOutputs?: string[];
@@ -121,7 +121,7 @@ export type Operation =
   | { type: 'block'; taskId: string; reason: string }
   | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }
   | { type: 'completeNode'; result?: NodeResult; submission?:FlowSubmission; nodeId: string; outputs: string[] }
-  | { type: 'setNodeInputs'; submission?:FlowSubmission; nodeId: string; answers: Record<string, unknown>; definition?: Pick<FlowNode, 'userInputs' | 'resourceSelection' | 'prerequisites'> }
+  | { type: 'setNodeInputs'; submission?: FlowSubmission; nodeId: string; answers: Record<string, unknown> }
   | { type: 'docApplied'; nodeId: string; targets: string[] }
   | { type: 'syncNodes'; bindings?: Partial<FlowNode>[]; revision?: number; statuses: Record<string, NodeStatus> };
 

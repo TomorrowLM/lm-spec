@@ -119,8 +119,7 @@ nodes:
         - { type: skill, name: verification-before-completion, instructions: 逐项核对验收证据。 }
         - { type: skill, name: browser-verification, required: true, when: { answers.validationMode: [automatic, mixed] }, instructions: 使用已有服务验证页面交互与状态。 }
     instructions: |
-      根据任务记录、需求起点以来的提交差异及 Git 状态确定本次改动，包含暂存、未暂存、未跟踪的新文件和重命名后仍存在的文件。排除无关改动、删除项和未改动的调用方。
-      仅对清单内适用文件按具体路径执行 lint、格式检查和类型诊断。清单为空时跳过，不运行全仓检查、格式化或构建。工具无法限定范围时记录未验证及原因。
+      遵循 verification-before-completion 技能，仅核对本次改动文件；对适用文件按具体路径执行检查，记录文件、命令、结果和未覆盖项。
       按验收标准核对实际行为。人工或混合验收需等待用户提供人工结果。未获授权不得启动服务，记录命令、证据、结论和未覆盖项。重新执行原始复现步骤，每条证据写回对应 Bug 文档，不另建报告。
       执行 lm-spec node complete fix-validation --result-json。passed 表示通过，partial 列明限制交用户确认，failed 写明 tasks 和 reason，blocked 说明阻塞原因。
     transitions:

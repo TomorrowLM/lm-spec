@@ -1,7 +1,7 @@
 import path from 'node:path';
-import type { PlainObject } from '../project/config/index.js';
-import { nodeVariables, evidencePath, expandPlaceholders, type DesignContext } from '../documents/design/context.js';
-import { validTemplateId } from '../documents/templates/index.js';
+import type { PlainObject } from '../../project/config/index.js';
+import { nodeVariables, evidencePath, expandPlaceholders, type DesignContext } from '../../documents/design/context.js';
+import { validTemplateId } from '../../documents/templates/index.js';
 
 export function nodeOutputPaths(context: DesignContext, node: PlainObject, extra: PlainObject = {}): string[] {
   return nodeOutputSpecs(context, node, extra).map(item => item.file);

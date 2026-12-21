@@ -13,15 +13,15 @@ test('缺少 prerequisites 的节点不保留资源专属指令，通用指令�
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-orphan-instructions-'));
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'name: custom\nnodes:\n  - id: work\n    type: agent\n    instructions: 编写技术方案\n    resourceInstructions: [{resource: gitnexus, instructions: 分析代码}]\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'version: 2\nname: custom\nnodes:\n  - id: work\n    type: agent\n    instructions: 编写技术方案\n    resources: { mode: all, items: [{ type: skill, name: gitnexus, instructions: 分析代码 }] }\n');
     await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 2\nflows: {enabled: [custom], default: custom}\nfeatures: {mode: module}\noutput: {root: docs, features: {dir: features}, design: {dir: design}}\nresources: {skills: [], mcps: []}\n');
     const project = await loadProject(root);
     await refreshCache(root);
     const cached = parse(await readFile(path.join(root, '.spec', '.cache', 'flow', 'custom.yaml'), 'utf8'));
-    for (const node of [project.flows.custom.nodes[0], cached.nodes[0]]) {
-      assert.equal(node.instructions, '编写技术方案');
-      assert.deepEqual(node.resourceInstructions, []);
-    }
+    assert.equal(project.flows.custom.nodes[0].instructions, '编写技术方案');
+    assert.deepEqual(project.flows.custom.nodes[0].resourceInstructions, []);
+    assert.equal(cached.nodes[0].instructions, '编写技术方案');
+    assert.deepEqual(cached.nodes[0].resources.items, []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -29,17 +29,18 @@ test('个人节点资源和指令同步到缓存及执行流程，保留未覆�
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-node-resources-'));
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'name: custom\nnodes:\n  - id: work\n    type: agent\n    instructions: 完成契约核对\n    prerequisites:\n      skills: [old]\n      mcp:\n        - { server: api, required: true, tools: [get] }\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'version: 2\nname: custom\nnodes:\n  - id: work\n    type: agent\n    instructions: 完成契约核对\n    resources: { mode: all, items: [{ type: skill, name: old }, { type: mcp, name: api, required: true, tools: [get] }] }\n');
     await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 2\nflows: { enabled: [custom], default: custom }\nfeatures: { mode: module }\noutput: { root: docs, features: { dir: features }, design: { dir: design } }\nresources: { skills: [old, new], mcps: [api] }\nflowResources:\n  custom:\n    nodes:\n      work:\n        skills: [old]\n        mcp: [api]\n');
     await writeFile(path.join(root, '.spec', 'user.yaml'), 'version: 2\nflowResources:\n  custom:\n    nodes:\n      work:\n        skills:\n          - name: new\n            instructions: 使用新技能核对契约\n');
     const project = await loadProject(root);
     await refreshCache(root);
     const cached = parse(await readFile(path.join(root, '.spec', '.cache', 'flow', 'custom.yaml'), 'utf8'));
-    for (const node of [project.flows.custom.nodes[0], cached.nodes[0]]) {
-      assert.deepEqual(node.prerequisites.skills, ['new']);
-      assert.deepEqual(node.prerequisites.mcp, [{ server: 'api', required: true, tools: ['get'] }]);
-      assert.match(JSON.stringify(node.resourceInstructions), /使用新技能核对契约/);
-    }
+    const effective = project.flows.custom.nodes[0];
+    assert.deepEqual(effective.prerequisites.skills, ['new']);
+    assert.deepEqual(effective.prerequisites.mcp, [{ server: 'api', required: true, tools: ['get'] }]);
+    assert.match(JSON.stringify(effective.resourceInstructions), /使用新技能核对契约/);
+    assert.deepEqual(cached.nodes[0].resources.items.filter(item => item.type === 'skill'), [{ type: 'skill', name: 'new', instructions: '使用新技能核对契约' }]);
+    assert.deepEqual(cached.nodes[0].resources.items.filter(item => item.type === 'mcp'), [{ type: 'mcp', name: 'api', required: true, tools: ['get'] }]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -47,7 +48,7 @@ test('模板资源专属指令进入团队配置并随个人资源移除', async
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-template-instructions-'));
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'name: custom\nnodes:\n  - id: work\n    type: agent\n    prerequisites: { skills: [alpha], mcp: [{server: api, required: true, tools: [get]}] }\n    resourceInstructions:\n      - {resource: alpha, instructions: 技能指引}\n      - {resource: api, instructions: 接口指引}\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'version: 2\nname: custom\nnodes:\n  - id: work\n    type: agent\n    resources: { mode: all, items: [{type: skill, name: alpha, instructions: 技能指引}, {type: mcp, name: api, required: true, tools: [get], instructions: 接口指引}] }\n');
     const scan = await collectFlowResources(root, ['custom']);
     const node = scan.flowResources.custom.nodes.work;
     assert.equal(node.resourceInstructions.length, 2);
@@ -63,7 +64,7 @@ test('同步流程保留团队节点资源专属指令，重新初始化保留�
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-node-sync-'));
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'name: custom\nnodes:\n  - id: work\n    type: agent\n    prerequisites:\n      skills: [old]\n      mcp: [{server: api, required: true, tools: [get]}]\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'version: 2\nname: custom\nnodes:\n  - id: work\n    type: agent\n    resources: { mode: all, items: [{type: skill, name: old}, {type: mcp, name: api, required: true, tools: [get]}] }\n');
     await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 2\nflows: {enabled: [custom], default: custom}\nfeatures: {mode: module}\noutput: {root: docs, features: {dir: features}, design: {dir: design}}\nresources: {skills: [old], mcps: [api]}\nflowResources:\n  custom:\n    nodes:\n      work:\n        skills: [{name: old, instructions: 技能指引}]\n        mcp: [{server: api, required: true, tools: [get], instructions: 接口指引}]\n');
     await writeFile(path.join(root, '.spec', 'user.yaml'), 'version: 2\nflowResources:\n  custom:\n    nodes:\n      work:\n        skills: [personal]\n');
     const sync = parse((await previewSync(root)).content);

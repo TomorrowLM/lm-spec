@@ -6,8 +6,8 @@ export function buildDshTaskSubagentHandoff(input: SubagentHandoffRequest): Suba
   const progress = (status: 'running' | 'completed' | 'failed' | 'unknown', message: string) =>
     `${cli} task progress ${input.taskId} --design ${input.designId} --run-id ${input.runId} --source host --session-id <childId> --host-status ${status} --message "${message}"`;
   const sections = [input.prompt, `\n工作区：${input.workspaceRoot}`, `任务简报：\n${input.brief}`];
-  for (const resource of input.resourceContext.resources) if (resource.content !== undefined) sections.push(`\n附加资料 ${resource.path}：\n${resource.content}`);
-  for (const skill of input.resourceContext.skills) if (skill.content !== undefined) sections.push(`\n技能 ${skill.name}（${skill.path}）完整指令：\n${skill.content}`);
+  for (const resource of input.resourceContext.resources) sections.push(`\n附加资料：请读取 ${resource.path}`);
+  for (const skill of input.resourceContext.skills) sections.push(`\n技能 ${skill.name}：请读取 ${skill.path} 并按其中说明执行。`);
   if (input.resourceContext.mcps.length) {
     sections.push(`\n节点声明的 MCP 工具（${input.resourceContext.mcpMode} 模式）：`);
     for (const mcp of input.resourceContext.mcps) {

@@ -112,10 +112,10 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
     const ref = `docs/design/${id}`;
     const denied = cli(root, 'task', 'add', 'p1-approval', '--title', '不该建');
     assert.equal(denied.status, 1);
-    assert.match(denied.text, /confirm/);
+    assert.match(denied.text, /不能登记任务/);
     const deniedDoc = cli(root, 'task', 'add', 'p6-feature-sync', '--title', '不该建');
     assert.equal(deniedDoc.status, 1);
-    assert.match(deniedDoc.text, /guide/);
+    assert.match(deniedDoc.text, /类型为 action.*任务只能归属于 agent 节点/);
 
     const run = (...args) => {
       const out = cli(root, ...args);

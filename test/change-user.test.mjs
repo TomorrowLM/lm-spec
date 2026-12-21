@@ -60,14 +60,14 @@ test('change user 切换本机流程与 Agent，不改 config 并刷新资源和
     await writeFile(path.join(spec, 'config.yaml'), configBefore);
     await writeFile(path.join(spec, 'user.yaml'), userBefore);
     await writeFile(path.join(spec, 'flows', 'alpha.yaml'), [
-      'version: 1', 'name: alpha', 'title: Alpha', 'nodes:',
+      'version: 2', 'name: alpha', 'title: Alpha', 'nodes:',
       '  - id: alpha-node', '    name: Alpha 节点', '    type: agent',
-      '    prerequisites: { skills: [alpha], mcp: [{ server: alpha-mcp, required: true }] }', '',
+      '    resources: { mode: all, items: [{ type: skill, name: alpha }, { type: mcp, name: alpha-mcp, required: true }] }', '',
     ].join('\n'));
     await writeFile(path.join(spec, 'flows', 'beta.yaml'), [
-      'version: 1', 'name: beta', 'title: Beta', 'nodes:',
+      'version: 2', 'name: beta', 'title: Beta', 'nodes:',
       '  - id: beta-node', '    name: Beta 节点', '    type: agent',
-      '    prerequisites: { skills: [beta], mcp: [{ server: beta-mcp, required: true }] }', '',
+      '    resources: { mode: all, items: [{ type: skill, name: beta }, { type: mcp, name: beta-mcp, required: true }] }', '',
     ].join('\n'));
     await writeFile(path.join(spec, '.cache', 'flow', 'alpha.yaml'), 'stale: true\n');
 
@@ -91,8 +91,8 @@ test('change user 切换本机流程与 Agent，不改 config 并刷新资源和
     assert.deepEqual(cacheConfig.resources.mcps, ['beta-mcp']);
     await assert.rejects(readFile(path.join(spec, '.cache', 'flow', 'alpha.yaml'), 'utf8'), { code: 'ENOENT' });
     const cachedFlow = parse(await readFile(path.join(spec, '.cache', 'flow', 'beta.yaml'), 'utf8'));
-    assert.deepEqual(cachedFlow.nodes[0].prerequisites.skills, ['beta']);
-    assert.deepEqual(cachedFlow.nodes[0].prerequisites.mcp.map(item => item.server), ['beta-mcp']);
+    assert.deepEqual(cachedFlow.nodes[0].resources.items.filter(item => item.type === 'skill').map(item => item.name), ['beta']);
+    assert.deepEqual(cachedFlow.nodes[0].resources.items.filter(item => item.type === 'mcp').map(item => item.name), ['beta-mcp']);
 
     const codexConfig = await readFile(path.join(home, '.codex', 'config.toml'), 'utf8');
     assert.match(codexConfig, /mcp_servers\.alpha-mcp/);

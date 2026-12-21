@@ -52,14 +52,14 @@ test('同步已启用流程的技能和 MCP 名称，不修改其他选择或流
     await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 2\nflows:\n  enabled: [custom]\n  default: custom\nflowResources:\n  other:\n    nodes: {}\n');
     const userBefore = '# 个人注释保留\nversion: 2\n';
     await writeFile(path.join(root, '.spec', 'user.yaml'), userBefore);
-    const flow = 'name: custom\nnodes:\n  - id: design\n    type: agent\n    prerequisites:\n      skills: [api-contract]\n      mcp:\n        - server: swagger\n          tools: [get_swagger]\n          required: true\n';
+    const flow = 'version: 2\nname: custom\nnodes:\n  - id: design\n    type: agent\n    resources:\n      mode: all\n      items:\n        - { type: skill, name: api-contract }\n        - { type: mcp, name: swagger, tools: [get_swagger], required: true }\n';
     await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), flow);
     const preview = await previewSync(root, 'custom');
     await applySync(root, preview);
     const config = parse(await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8'));
     assert.equal(config.features, undefined);
     assert.deepEqual(config.flowResources.other, { nodes: {} });
-    assert.deepEqual(config.flowResources.custom.nodes.design, { skills: ['api-contract'], mcp: [{ server: 'swagger', tools: ['get_swagger'], required: true }] });
+    assert.deepEqual(config.flowResources.custom.nodes.design, { skills: ['api-contract'], mcp: [{ server: 'swagger', tools: ['get_swagger'], required: true }], resourceInstructions: [] });
     assert.equal(await readFile(path.join(root, '.spec', 'user.yaml'), 'utf8'), userBefore);
     assert.equal(await readFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'utf8'), flow);
     await assert.rejects(() => previewSync(root, 'disabled'), /未启用/);

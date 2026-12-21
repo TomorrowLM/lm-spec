@@ -23,7 +23,7 @@ test('setup 同步配置技能与 local MCP、注入 lm-spec 技能并保留已�
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await mkdir(path.join(skillSource, 'brainstorming'), { recursive: true });
     await writeFile(path.join(skillSource, 'brainstorming', 'SKILL.md'), '---\nname: brainstorming\n---\n');
-    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 1\nname: standard\ntitle: Test standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 2\nname: standard\ntitle: Test standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
       'version: 2',
       'flows:',
@@ -107,7 +107,7 @@ test('setup 已有同连接配置时不以新名称重复添加 MCP，并同步�
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await mkdir(path.join(root, '.vscode'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 1\nname: standard\ntitle: Standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 2\nname: standard\ntitle: Standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
       'version: 2',
       'flows: { enabled: [standard], default: standard }',
@@ -175,7 +175,7 @@ test('setup 的 gateway 模式按 mcpTargets 写入单条 lm-spec 网关', async
   };
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 1\nname: standard\ntitle: Test standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 2\nname: standard\ntitle: Test standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
       'version: 2',
       'flows:',
@@ -243,7 +243,7 @@ test('setup 在 user.yaml 未选择 Agent 时采用团队 recommended Agent', as
   };
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
-    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 1\nname: standard\ntitle: Standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
+    await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'version: 2\nname: standard\ntitle: Standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
       'version: 2',
       'flows: { enabled: [standard], default: standard }',

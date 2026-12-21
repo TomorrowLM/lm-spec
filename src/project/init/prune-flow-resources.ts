@@ -29,14 +29,14 @@ async function flowSource(root: string, name: string): Promise<{ absolute: strin
   }
 }
 
-function serverName(item: unknown): string | null {
+function resourceName(item: unknown): string | null {
   if (isScalar(item)) return typeof item.value === 'string' ? item.value : null;
   if (isMap(item)) {
-    const value = item.get('server');
+    const value = item.get('name') ?? item.get('server');
     return typeof value === 'string' ? value : null;
   }
-  if (item && typeof item === 'object' && 'server' in (item as PlainObject)) {
-    const value = (item as PlainObject).server;
+  if (item && typeof item === 'object' && ('name' in (item as PlainObject) || 'server' in (item as PlainObject))) {
+    const value = (item as PlainObject).name ?? (item as PlainObject).server;
     return typeof value === 'string' ? value : null;
   }
   return null;
@@ -67,45 +67,33 @@ export async function pruneFlowResources(
   for (const node of nodes.items) {
     if (!isMap(node)) continue;
     const nodeId = resolveVariables(String(node.get('id') ?? ''), projectVars, flowVars);
-    const prerequisites = node.get('prerequisites');
-    if (!isMap(prerequisites)) continue;
-
-    const skills = prerequisites.get('skills');
-    if (isSeq(skills)) {
-      for (let index = skills.items.length - 1; index >= 0; index--) {
-        const item = skills.items[index];
-        const skill = isScalar(item) && typeof item.value === 'string' ? resolveVariables(item.value, projectVars, flowVars) : null;
-        if (!skill || (!missingSkills.has(skill) && !excludedSkills.has(skill))) continue;
-        skills.items.splice(index, 1);
-        removed.push({ flow: name, node: nodeId, kind: 'skill', name: skill, reason: excludedSkills.has(skill) ? '用户未选择该技能' : '项目与公共 .agents/skills 下都没有该技能' });
-      }
-      if (skills.items.length === 0) prerequisites.delete('skills');
+    const resources = node.get('resources');
+    const items = isMap(resources) ? resources.get('items') : undefined;
+    if (!isSeq(items)) continue;
+    for (let index = items.items.length - 1; index >= 0; index--) {
+      const item = items.items[index];
+      if (!isMap(item)) continue;
+      const kind = item.get('type');
+      if (kind !== 'skill' && kind !== 'mcp') continue;
+      const rawName = resourceName(item);
+      const resource = rawName ? resolveVariables(rawName, projectVars, flowVars) : null;
+      if (!resource) continue;
+      const missing = kind === 'skill' ? missingSkills : missingMcps;
+      const excluded = kind === 'skill' ? excludedSkills : excludedMcps;
+      if (!missing.has(resource) && !excluded.has(resource)) continue;
+      items.items.splice(index, 1);
+      removed.push({
+        flow: name,
+        node: nodeId,
+        kind,
+        name: resource,
+        reason: excluded.has(resource)
+          ? `用户未选择${kind === 'skill' ? '该技能' : '该 MCP'}`
+          : kind === 'skill'
+            ? '项目与公共 .agents/skills 下都没有该技能'
+            : '宿主 MCP 配置中没有该服务',
+      });
     }
-
-    const mcps = prerequisites.get('mcp');
-    if (isSeq(mcps)) {
-      for (let index = mcps.items.length - 1; index >= 0; index--) {
-        const rawServer = serverName(mcps.items[index]);
-        const server = rawServer ? resolveVariables(rawServer, projectVars, flowVars) : null;
-        if (!server || (!missingMcps.has(server) && !excludedMcps.has(server))) continue;
-        mcps.items.splice(index, 1);
-        removed.push({ flow: name, node: nodeId, kind: 'mcp', name: server, reason: excludedMcps.has(server) ? '用户未选择该 MCP' : '宿主 MCP 配置中没有该服务' });
-      }
-      if (mcps.items.length === 0) prerequisites.delete('mcp');
-    }
-
-    const resourceInstructions = node.get('resourceInstructions');
-    if (isSeq(resourceInstructions)) {
-      const removedNames = new Set(removed.filter(item => item.node === nodeId).map(item => item.name));
-      for (let index = resourceInstructions.items.length - 1; index >= 0; index--) {
-        const item = resourceInstructions.items[index];
-        if (isMap(item) && removedNames.has(String(item.get('resource') ?? ''))) resourceInstructions.items.splice(index, 1);
-      }
-      if (!resourceInstructions.items.length) node.delete('resourceInstructions');
-    }
-
-    // prerequisites 被清空后一并移除，避免留下空壳声明。
-    if (prerequisites.items.length === 0) node.delete('prerequisites');
   }
 
   return { content: removed.length ? document.toString() : raw, removed, display: source.display };

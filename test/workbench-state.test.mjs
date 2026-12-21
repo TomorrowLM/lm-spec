@@ -19,8 +19,8 @@ test('工作台按 tasks.execution.agent 多重分类项目并从账本汇总 De
       'output: { root: docs, features: { dir: features }, design: { dir: design, ledger: tasks.json } }', '',
     ].join('\n'));
     await writeFile(path.join(root, '.spec', 'flows', 'demo.yaml'), [
-      'name: demo', 'nodes:', '  - id: build', '    name: Build', '    type: agent', '    taskExecution: true', '',
-    '  - id: review', '    name: Review', '    type: approval', '    dependsOn: [build]', '',
+      'version: 2', 'name: demo', 'nodes:', '  - id: build', '    name: Build', '    type: agent', '    tasks: { mode: execute }', '',
+    '  - id: review', '    name: Review', '    type: human', '    dependsOn: [build]', '    interactions: [{ id: confirmed, type: confirm, label: Review, required: true }]', '',
     '  - id: finish', '    name: Finish', '    type: agent', '    dependsOn: [review]', '',
     ].join('\n'));
     const designDir = path.join(root, 'docs', 'design', '2026-12-11-demo-design');

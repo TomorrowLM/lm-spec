@@ -42,13 +42,13 @@ async function workspace() {
   // 使用专用 fixture 将 discovery 标为拆分节点，避免把内置流程语义当成被测对象。
   await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
   await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
-    'version: 1', 'name: standard', 'nodes:',
-    '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    taskSplit: true',
+    'version: 2', 'name: standard', 'nodes:',
+    '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    tasks: { mode: plan }',
     '    outputs:', '      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }',
-    '  - id: discovery-approval', '    name: 需求确认', '    type: approval', '    dependsOn: [discovery]',
-    '  - id: design-and-plan', '    name: 技术方案与实施计划', '    type: agent', '    taskSplit: true', '    dependsOn: [discovery-approval]',
-    '  - id: plan-approval', '    name: 方案确认', '    type: approval', '    dependsOn: [design-and-plan]',
-    '  - id: implementation', '    name: 实现任务', '    type: agent', '    taskSplit: true', '    dependsOn: [plan-approval]', '',
+    '  - id: discovery-approval', '    name: 需求确认', '    type: human', '    dependsOn: [discovery]', '    interactions: [{ id: confirmed, type: confirm, label: 需求确认, required: true }]',
+    '  - id: design-and-plan', '    name: 技术方案与实施计划', '    type: agent', '    tasks: { mode: plan }', '    dependsOn: [discovery-approval]',
+    '  - id: plan-approval', '    name: 方案确认', '    type: human', '    dependsOn: [design-and-plan]', '    interactions: [{ id: confirmed, type: confirm, label: 方案确认, required: true }]',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    tasks: { mode: plan }', '    dependsOn: [plan-approval]', '',
   ].join('\n'));
   return root;
 }
@@ -67,6 +67,49 @@ async function fakeCodeCommand(root) {
   if (!windows) await chmod(command, 0o755);
   return command;
 }
+
+test('节点输入卡黑盒：自动取唯一节点、合并提交答案，并按需返回完整答案或刷新后的卡片', async () => {
+  const root = await workspace();
+  try {
+    await writeFile(path.join(root, '.spec', 'config.yaml'), [
+      'version: 1', 'flows:', '  enabled: [standard, prompt-smoke]', '  default: prompt-smoke',
+      'output:', '  root: docs', '  features:', '    dir: features', '  changes:', '    dir: design', '',
+    ].join('\n'));
+    await writeFile(path.join(root, '.spec', 'flows', 'prompt-smoke.yaml'), [
+      'version: 2', 'name: prompt-smoke', 'nodes:',
+      '  - id: ask', '    name: 输入主题', '    type: agent', '    instructions: 记录用户选择的主题。',
+      '    interactions:', '      - { id: topic, type: text, label: 主题, required: true }',
+      '  - id: finish-a', '    name: 后续 A', '    type: agent', '    dependsOn: [ask]',
+      '  - id: finish-b', '    name: 后续 B', '    type: agent', '    dependsOn: [ask]', '',
+    ].join('\n'));
+    const started = cli(root, 'task', 'start', 'prompt-smoke', '--title', '节点卡黑盒', '--flow', 'prompt-smoke');
+    assert.equal(started.status, 0, started.text);
+    const id = await changeId(root);
+
+    const initial = cli(root, 'node', 'prompt', '--next', '--design', id);
+    assert.equal(initial.status, 0, initial.text);
+    assert.match(initial.text, /输入主题 \(ask\)/);
+    assert.match(initial.text, /topic（主题/);
+
+    const saved = cli(root, 'node', 'input', 'ask', '--answers-json', '{"topic":"订单导出"}', '--prompt', '--design', id);
+    assert.equal(saved.status, 0, saved.text);
+    assert.deepEqual(saved.json.answerKeys, ['topic']);
+    assert.equal(saved.json.promptNode, 'ask');
+    assert.match(saved.json.prompt, /本轮输入已保存/);
+    assert.equal(Object.hasOwn(saved.json, 'answers'), false, '默认不回显完整答案正文');
+
+    const full = cli(root, 'node', 'input', 'ask', '--answers-json', '{"topic":"订单导出"}', '--full', '--design', id);
+    assert.equal(full.status, 0, full.text);
+    assert.equal(full.json.answers.topic, '订单导出');
+
+    const completed = cli(root, 'node', 'complete', 'ask', '--design', id);
+    assert.equal(completed.status, 0, completed.text);
+    const ambiguous = cli(root, 'node', 'prompt', '--next', '--design', id);
+    assert.equal(ambiguous.status, 1);
+    assert.match(ambiguous.text, /多个可处理节点.*finish-a.*finish-b/);
+    assert.equal(cli(root, 'node', 'prompt', 'finish-a', '--design', id).status, 0);
+  } finally { await rmAll(root); }
+});
 
 test('门控阻止跳过前置：未调研不能建下游任务，也不能提前确认', async () => {
   const root = await workspace();
@@ -164,10 +207,10 @@ test('sources 声明的必填记录字段缺失时 L12 报告，补齐后不再�
     // 用项目同名覆盖给 discovery 节点加上 sources 声明，验证门禁真的读取记录字段。
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
-      'name: standard', 'nodes:',
-      '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    taskSplit: true', '    dependsOn: []',
+      'version: 2', 'name: standard', 'nodes:',
+      '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    tasks: { mode: plan }', '    dependsOn: []',
       '    sources:', '      - { kind: api, required: true, record: [tool, source, result] }',
-      '  - id: discovery-approval', '    name: 需求确认', '    type: approval', '    dependsOn: [discovery]', '',
+      '  - id: discovery-approval', '    name: 需求确认', '    type: human', '    dependsOn: [discovery]', '    interactions: [{ id: confirmed, type: confirm, label: 需求确认, required: true }]', '',
     ].join('\n'));
     assert.equal(cli(root, 'task', 'start', 'api', '--title', '接口调研').status, 0);
     const id = await changeId(root);
@@ -294,7 +337,7 @@ test('外部返工达到 maxAttempts 时先阻止，不会启动 DSH 进程', as
   try {
     const flowFile = path.join(root, '.spec', 'flows', 'standard.yaml');
     const flowText = await readFile(flowFile, 'utf8');
-    await writeFile(flowFile, flowText.replace('    type: agent\n    taskSplit: true', '    type: agent\n    taskSplit: true\n    maxAttempts: 1'));
+    await writeFile(flowFile, flowText.replace('    type: agent\n    tasks: { mode: plan }', '    type: agent\n    tasks: { mode: plan }\n    maxAttempts: 1'));
     cli(root, 'task', 'start', 'rework-cap', '--title', '返工上限');
     const id = await changeId(root);
     cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
@@ -426,7 +469,7 @@ test('返工拒绝仍存在的旧项目工作区，不启动宿主也不预留�
   }
 });
 
-test('VS Code 中 agent:auto 使用项目默认 Copilot 执行器正常派发', async () => {
+test('VS Code 中 agent:auto 解析项目默认 Copilot 执行器并按平台安全规则派发', async () => {
   const root = await workspace();
   try {
     const targetRoot = path.join(root, 'target-repository');
@@ -451,6 +494,14 @@ test('VS Code 中 agent:auto 使用项目默认 Copilot 执行器正常派发', 
       LM_SPEC_TEST_CWD_FILE: cwdFile,
       LM_SPEC_TEST_ARGS_FILE: argsFile,
     }, 'task', 'dispatch', 'task-0001', '--change', id);
+    if (process.platform === 'win32') {
+      assert.equal(dispatched.status, 1, dispatched.text);
+      assert.match(dispatched.text, /需经 cmd\.exe，参数含换行/);
+      await assert.rejects(readFile(cwdFile, 'utf8'), { code: 'ENOENT' });
+      const blocked = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+      assert.equal(blocked.tasks[0].status, 'blocked');
+      return;
+    }
     assert.equal(dispatched.status, 0, dispatched.text);
     assert.equal(dispatched.json.executor, 'copilot');
     assert.equal((await readFile(cwdFile, 'utf8')).trim(), targetRoot);
@@ -502,15 +553,15 @@ test('执行器已解析但 adapter 启动失败时仍将任务记为 blocked', 
   } finally { await rmAll(root); }
 });
 
-test('DSH 环境输出包含简报与技能正文的原生子代理任务包', async () => {
+test('DSH 环境输出简报与技能路径，不重复嵌入技能正文', async () => {
   const root = await workspace();
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await mkdir(path.join(root, '.agents', 'skills', 'test-skill'), { recursive: true });
     await writeFile(path.join(root, '.agents', 'skills', 'test-skill', 'SKILL.md'), '# Skill injection evidence\n');
     await writeFile(path.join(root, '.spec', 'flows', 'handoff.yaml'), [
-      'version: 1', 'name: handoff', 'title: Native handoff test', 'nodes:',
-      '  - id: implementation', '    type: agent', '    taskSplit: true', '    prerequisites:', '      skills: [test-skill]',
+      'version: 2', 'name: handoff', 'title: Native handoff test', 'nodes:',
+      '  - id: implementation', '    type: agent', '    tasks: { mode: plan }', '    resources: { mode: all, items: [{ type: skill, name: test-skill }] }',
       '    instructions: Implement the task.', '',
     ].join('\n'));
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
@@ -530,11 +581,12 @@ test('DSH 环境输出包含简报与技能正文的原生子代理任务包', a
     assert.deepEqual(inDsh.json.skills.map(skill => skill.name), ['test-skill']);
     assert.doesNotMatch(inDsh.json.arguments.prompt, /缺失技能：test-skill/);
     assert.match(inDsh.json.arguments.prompt, /# lm-spec 任务简报/);
-    assert.match(inDsh.json.arguments.prompt, /Skill injection evidence/);
+    assert.match(inDsh.json.arguments.prompt, /\.agents\\skills\\test-skill\\SKILL\.md/);
+    assert.doesNotMatch(inDsh.json.arguments.prompt, /Skill injection evidence/);
     assert.match(inDsh.json.arguments.prompt, /lm-spec task submit task-0001/);
     assert.match(inDsh.json.arguments.prompt, /lm-spec task progress task-0001/);
     const before = cli(root, 'task', 'status', '--change', id);
-    assert.match(before.text, /任务 task-0001 Agent 状态：状态未知/);
+    assert.match(before.text, /任务 1（running\/状态未知）/);
     const unknown = cli(root, 'task', 'progress', 'task-0001', '--design', id, '--run-id', inDsh.json.runId, '--source', 'host', '--session-id', 'child-1', '--host-status', 'unknown', '--message', '当前宿主没有状态记录');
     assert.equal(unknown.status, 0, unknown.text);
     assert.equal(unknown.json.agentStatus, 'unknown');
@@ -547,23 +599,22 @@ test('DSH 环境输出包含简报与技能正文的原生子代理任务包', a
     assert.equal(hostCompleted.status, 0, hostCompleted.text);
     assert.equal(hostCompleted.json.agentStatus, 'completed');
     const displayed = cli(root, 'task', 'status', '--design', id);
-    assert.match(displayed.text, /任务 task-0001 Agent 状态：已完成/);
+    assert.match(displayed.text, /任务 1（running\/已完成）/);
     ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(ledger.tasks[0].runtimes[0].status, 'running');
     assert.equal(ledger.tasks[0].runtimes[0].sessionRef.sessionId, 'child-1');
   } finally { await rmAll(root); }
 });
 
-test('Codex 子代理派发输出原生交接包，保留 starting 直到宿主回报会话', async () => {
+test('Codex 子代理派发传递技能文件路径，保留 starting 直到宿主回报会话', async () => {
   const root = await workspace();
   try {
     await mkdir(path.join(root, '.agents', 'skills', 'test-skill'), { recursive: true });
     await writeFile(path.join(root, '.agents', 'skills', 'test-skill', 'SKILL.md'), '# TDD injection evidence\n');
     await writeFile(path.join(root, '.spec', 'flows', 'handoff.yaml'), [
-      'version: 1', 'name: handoff', 'title: Codex handoff test', 'nodes:',
-      '  - id: implementation', '    type: agent', '    taskSplit: true', '    resourceSelection:',
-      '      mode: all', '      skills: [test-skill]', '      mcp:', '        - { server: yunxiao, tools: [get_work_item], required: true, instructions: 查询云效任务 }',
-      '      tools: []', '      order: [skill:test-skill, mcp:yunxiao]', '      inputs: []',
+      'version: 2', 'name: handoff', 'title: Codex handoff test', 'nodes:',
+      '  - id: implementation', '    type: agent', '    tasks: { mode: plan }',
+      '    resources: { mode: all, items: [{ type: skill, name: test-skill }, { type: mcp, name: yunxiao, tools: [get_work_item], required: true, instructions: 查询云效任务 }] }',
       '    instructions: Implement the task.', '',
     ].join('\n'));
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
@@ -582,12 +633,14 @@ test('Codex 子代理派发输出原生交接包，保留 starting 直到宿主�
     assert.equal(dispatched.json.executor, 'codex-native-subagent');
     assert.equal(dispatched.json.tool, 'codex-native-subagent');
     assert.deepEqual(dispatched.json.skills.map(skill => skill.name), ['test-skill']);
-    assert.match(dispatched.json.arguments.prompt, /TDD injection evidence/);
+    assert.match(dispatched.json.arguments.prompt, /\.agents\\skills\\test-skill\\SKILL\.md/);
+    assert.doesNotMatch(dispatched.json.arguments.prompt, /TDD injection evidence/);
+    assert.ok(dispatched.json.arguments.files.some(file => file.endsWith(path.join('.agents', 'skills', 'test-skill', 'SKILL.md'))));
     assert.match(dispatched.json.arguments.prompt, /yunxiao.*get_work_item/);
     assert.match(dispatched.json.instructions, /不要启动 codex exec/);
 
     const status = cli(root, 'task', 'status', '--change', id);
-    assert.match(status.text, /Agent 状态：状态未知/);
+    assert.match(status.text, /running\/状态未知/);
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(ledger.tasks[0].status, 'running');
     assert.equal(ledger.tasks[0].runtimes[0].status, 'starting');
@@ -640,8 +693,7 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     const documentPrompt = cli(root, 'node', 'prompt', 'p2-document', '--change', id);
     assert.equal(documentPrompt.status, 0, documentPrompt.text);
     assert.match(documentPrompt.text, /完整前端技术文档骨架/);
-    assert.match(documentPrompt.text, /技能：无声明/);
-    assert.match(documentPrompt.text, /MCP：无声明/);
+    assert.match(documentPrompt.text, /可用资源（按声明顺序）\n- 无声明/);
     assert.match(documentPrompt.text, /p2-summary \(conversation\).*聊天窗/);
     assert.match(documentPrompt.text, /p2-approval \(decision\).*技术要点确认/);
     await writeFile(path.join(root, 'docs', 'design', id, 'index.md'), '# 订单页技术方案\n', 'utf8');

@@ -1,6 +1,6 @@
 import type { PlainObject } from '../project/config/index.js';
 import { evidencePath, nodeVariables, taskResultPath, type DesignContext } from '../documents/design/context.js';
-import { nodeOutputSpecs } from '../nodes/outputs.js';
+import { nodeOutputSpecs } from '../nodes/shared/outputs.js';
 import { renderTemplate, resolveTemplate } from '../documents/templates/index.js';
 
 export async function taskBrief(context: DesignContext, node: PlainObject, task: PlainObject, designTitle?: string, executionId?: string, inputAnswers: Record<string, Record<string, unknown>> = {}): Promise<string> {

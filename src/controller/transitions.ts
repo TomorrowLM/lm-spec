@@ -1,7 +1,7 @@
 import { mkdir, realpath, writeFile, unlink } from 'node:fs/promises';
 import { dirname, resolve, relative, isAbsolute, sep } from 'node:path';
 import type { FlowNode, FlowSubmission, Ledger, NodeResult } from '../storage/ledger/types.ts';
-import { matches } from '../nodes/conditions.ts';
+import { matches } from '../nodes/shared/conditions.ts';
 import { taskReworkCount } from '../tasks/state.js';
 
 export function confirmHuman(ledger: Ledger, node: FlowNode, approved: boolean) {

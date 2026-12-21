@@ -136,10 +136,6 @@ export async function syncBidirectional(root: string, direction: 'config' | 'tem
         const data = record(selected);
         if (!Array.isArray(data.skills) || !Array.isArray(data.mcp)) throw new Error(`流程 ${flow} 节点 ${id} 资源列表无效`);
         found.add(id);
-        const existing = node.get('prerequisites');
-        if (existing !== undefined && existing !== null && !isMap(existing)) throw new Error(`流程 ${flow} 节点 ${id} prerequisites 无效`);
-        const prerequisites = isMap(existing) ? existing : document.createNode({});
-        if (!isMap(prerequisites)) throw new Error(`流程 ${flow} 节点 ${id} prerequisites 无效`);
         const instructions = Array.isArray(data.resourceInstructions) ? [...data.resourceInstructions] : [];
         const skillNames = data.skills.map((item: any) => {
           if (typeof item === 'string') return item;
@@ -165,50 +161,22 @@ export async function syncBidirectional(root: string, direction: 'config' | 'tem
             configNormalized = true;
           }
         }
-        const selection = node.get('resourceSelection');
-        if (document.get('version') === 2) {
-          const resources = (node.get('resources') as any)?.toJSON?.() ?? { mode:'all', items:[] };
-          const chosen = new Map<string,any>();
-          for (const name of skillNames) chosen.set('skill:'+name, {type:'skill',name});
-          for (const item of servers) {
-            const {server,...other} = typeof item === 'string' ? {server:item} : item;
-            chosen.set('mcp:'+server, {type:'mcp',name:server,...other});
-          }
-          const items:any[] = [];
-          for (const item of resources.items) {
-            const id = item.type+':'+item.name;
-            if (item.type === 'tool' || chosen.has(id)) items.push({...item,...chosen.get(id)});
-            chosen.delete(id);
-          }
-          items.push(...chosen.values());
-          for (const item of items) if (applicable.has(item.name)) item.instructions = applicable.get(item.name);
-          if (items.length || node.has('resources')) node.set('resources',document.createNode({...resources,items}));
-        } else if (isMap(selection)) {
-          const instructionByName = new Map(finalInstructions.map(item => [item.resource, item.instructions]));
-          const selectedSkills = skillNames.map(name => ({ name, ...(instructionByName.has(name) ? { instructions: instructionByName.get(name) } : {}) }));
-          const selectedMcps = servers.map((entry: any) => {
-            const server = typeof entry === 'string' ? entry : entry.server;
-            return { ...(typeof entry === 'string' ? { server } : entry), ...(instructionByName.has(server) ? { instructions: instructionByName.get(server) } : {}) };
-          });
-          const existingTools = (selection.get('tools') as any)?.toJSON?.() ?? [];
-          const toolNames = Array.isArray(existingTools) ? existingTools : [];
-          const validOrder = new Set([...skillNames.map(name => `skill:${name}`), ...selectedMcps.map((item: any) => `mcp:${item.server}`), ...toolNames.map((name: string) => `tool:${name}`)]);
-          const existingOrder = (selection.get('order') as any)?.toJSON?.() ?? [];
-          const order = (Array.isArray(existingOrder) ? existingOrder.filter((id: string) => validOrder.has(id)) : []) as string[];
-          for (const id of [...skillNames.map(name => `skill:${name}`), ...selectedMcps.map((item: any) => `mcp:${item.server}`), ...toolNames.map((name: string) => `tool:${name}`)]) if (!order.includes(id)) order.push(id);
-          selection.set('skills', document.createNode(selectedSkills));
-          selection.set('mcp', document.createNode(selectedMcps));
-          selection.set('tools', document.createNode(toolNames));
-          selection.set('order', document.createNode(order));
-          node.delete('prerequisites');
-          node.delete('resourceInstructions');
-        } else {
-          prerequisites.set('skills', document.createNode(skillNames));
-          prerequisites.set('mcp', document.createNode(servers));
-          node.set('prerequisites', prerequisites);
-          if (finalInstructions.length) node.set('resourceInstructions', document.createNode(finalInstructions));
-          else node.delete('resourceInstructions');
+        const resources = (node.get('resources') as any)?.toJSON?.() ?? { mode: 'all', items: [] };
+        const chosen = new Map<string, any>();
+        for (const name of skillNames) chosen.set('skill:' + name, { type: 'skill', name });
+        for (const item of servers) {
+          const { server, ...other } = typeof item === 'string' ? { server: item } : item;
+          chosen.set('mcp:' + server, { type: 'mcp', name: server, ...other });
         }
+        const items: any[] = [];
+        for (const item of resources.items ?? []) {
+          const id = item.type + ':' + item.name;
+          if (item.type === 'tool' || chosen.has(id)) items.push({ ...item, ...chosen.get(id) });
+          chosen.delete(id);
+        }
+        items.push(...chosen.values());
+        for (const item of items) if (applicable.has(item.name)) item.instructions = applicable.get(item.name);
+        if (items.length || node.has('resources')) node.set('resources', document.createNode({ ...resources, items }));
       }
       for (const id of Object.keys(team[flow])) if (!found.has(id)) throw new Error(`流程 ${flow} 中不存在配置节点 ${id}`);
       files.push({ file, before, content: document.toString({ lineWidth: 120 }) });

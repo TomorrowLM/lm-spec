@@ -19,7 +19,7 @@ async function fixture() {
   };
   await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
   await writeFile(path.join(root, '.spec', 'config.yaml'), 'version: 2\nflows: {enabled: [custom], default: custom}\nfeatures: {mode: module}\nresources: {skills: [], mcps: []}\nflowResources: {}\n');
-  await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'name: custom\nnodes: [{id: work, type: agent}]\n');
+  await writeFile(path.join(root, '.spec', 'flows', 'custom.yaml'), 'version: 2\nname: custom\nnodes: [{id: work, type: agent}]\n');
   return { root, run };
 }
 

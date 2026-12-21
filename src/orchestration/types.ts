@@ -23,5 +23,6 @@ export interface FlowWaitResult {
   reason: WaitReason;
   changed: boolean;
   waitedMs: number;
+  baselineLedger: Ledger;
   ledger: Ledger;
 }

@@ -11,7 +11,7 @@ import { deriveFlowView, mergePlan } from '../controller/flow-state.js';
 import { runOperation } from '../runtime/client.js';
 import { runtimeEndpoint } from '../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
-import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/outputs.js';
+import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/shared/outputs.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../project/init/index.js';
 import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../resources/skills/index.js';
 import { probeResources } from '../resources/probe.js';

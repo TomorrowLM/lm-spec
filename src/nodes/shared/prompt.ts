@@ -1,9 +1,9 @@
 import { activeNode } from './conditions.js';
-import type { PlainObject } from '../project/config/index.js';
-import type { Ledger } from '../storage/ledger/types.js';
-import { evidencePath, nodeVariables, type DesignContext } from '../documents/design/context.js';
+import type { PlainObject } from '../../project/config/index.js';
+import type { Ledger } from '../../storage/ledger/types.js';
+import { evidencePath, nodeVariables, type DesignContext } from '../../documents/design/context.js';
 import { nodeOutputSpecs } from './outputs.js';
-import { nodeInputContext } from './user-inputs.js';
+import { nodeInputContext } from './inputs.js';
 
 function resolvedText(context: DesignContext, node: PlainObject, value: unknown): string {
   const source = typeof value === 'string' ? value.trim() : '';
@@ -59,7 +59,6 @@ function inputArtifacts(context: DesignContext, ledger: Ledger, node: PlainObjec
 export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: PlainObject): string {
   node = activeNode(node,ledger);
   const recorded = ledger.nodes.find(item=>item.id===node.id);
-  const prereqs = (node.prerequisites ?? {}) as PlainObject;
   const selection = node.resourceSelection && typeof node.resourceSelection === 'object' && !Array.isArray(node.resourceSelection)
     ? node.resourceSelection as PlainObject : undefined;
   const selectionSkills = Array.isArray(selection?.skills) ? selection.skills as (string | PlainObject)[] : undefined;
@@ -67,6 +66,11 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
   const selectionTools = Array.isArray(selection?.tools) ? selection.tools as string[] : undefined;
   const resourcesDisabled = selection?.mode === 'none';
   const inputs = inputArtifacts(context, ledger, node);
+  const dependencies = new Set<string>(Array.isArray(node.dependsOn) ? node.dependsOn : []);
+  const references = new Set<string>(Array.isArray(node.references) ? node.references : []);
+  const dependencyInputs = inputs.filter(input => dependencies.has(input.nodeId));
+  const referenceInputs = inputs.filter(input => references.has(input.nodeId));
+  const otherInputs = inputs.filter(input => !dependencies.has(input.nodeId) && !references.has(input.nodeId));
   const tasks = ledger.tasks.filter(task => task.nodeId === node.id);
   const taskIdToken = '__LM_SPEC_TASK_ID_PATTERN__';
   // taskExecution 节点的输出模板通常包含 taskId；节点输入卡没有单个任务上下文，
@@ -78,14 +82,12 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     ...item,
     file: item.file.replaceAll(taskIdToken, '{taskId}'),
   }));
-  const legacySkills = Array.isArray(prereqs.skills) ? prereqs.skills : [];
-  const legacyMcps = Array.isArray(prereqs.mcp) ? prereqs.mcp : [];
-  const skills = resourcesDisabled ? [] : selectionSkills ? selectionSkills.map(item => typeof item === 'string' ? item : item.name).filter(Boolean) : legacySkills.map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean);
-  const rawMcps = resourcesDisabled ? [] : selectionMcps ?? legacyMcps;
+  const skills = resourcesDisabled ? [] : (selectionSkills ?? []).map(item => typeof item === 'string' ? item : item.name).filter(Boolean);
+  const rawMcps = resourcesDisabled ? [] : selectionMcps ?? [];
   const mcpEntries = rawMcps.map((item: any) => typeof item === 'string'
     ? { server: item, required: false, tools: [], hostProvided: true }
     : { server: item.server, required: Boolean(item.required), tools: Array.isArray(item.tools) ? item.tools : [], hostProvided: false });
-  const tools: string[] = resourcesDisabled ? [] : selectionTools ?? (Array.isArray(prereqs.tools) ? prereqs.tools.filter((item: unknown): item is string => typeof item === 'string' && Boolean(item)) : []);
+  const tools: string[] = resourcesDisabled ? [] : selectionTools ?? [];
   const resourceInstructions = Array.isArray(node.resourceInstructions) ? node.resourceInstructions : [];
   const resourceInstruction = (name: string): string | undefined => {
     const entry = resourceInstructions.find((item: PlainObject) => item?.resource === name && typeof item.instructions === 'string');
@@ -94,7 +96,7 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     const mcp = selectionMcps?.find(item => typeof item !== 'string' && item.server === name);
     return (skill && typeof skill !== 'string' ? skill.instructions : mcp && typeof mcp !== 'string' ? mcp.instructions : undefined) as string | undefined;
   };
-  const legacyChoices = [
+  const declaredChoices = [
     ...skills.map((name: string) => ({ id: `skill:${name}`, kind: '技能', name, detail: resourceInstruction(name) })),
     ...mcpEntries.filter((item: any) => typeof item.server === 'string' && item.server).map((item: any) => ({
       id: `mcp:${item.server}`, kind: 'MCP', name: item.server,
@@ -102,13 +104,10 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     })),
     ...tools.map(name => ({ id: `tool:${name}`, kind: '工具', name, detail: undefined })),
   ];
-  const choiceById = new Map(legacyChoices.map(item => [item.id, item]));
+  const choiceById = new Map(declaredChoices.map(item => [item.id, item]));
   const resourceChoices = Array.isArray(selection?.order)
-    ? (selection.order as string[]).map(id => choiceById.get(id)).filter(Boolean) as typeof legacyChoices
-    : legacyChoices;
-  const mcps = mcpEntries.map((item: any) => item.hostProvided
-    ? `- ${item.server}（工具由宿主提供）`
-    : `- ${item.server}${item.required ? '（必需）' : '（可选）'}${item.tools.length ? `；工具：${item.tools.join('、')}` : ''}`);
+    ? (selection.order as string[]).map(id => choiceById.get(id)).filter(Boolean) as typeof declaredChoices
+    : declaredChoices;
   const inputContext = nodeInputContext(ledger, node.id);
   const currentAnswers = (ledger.nodes.find(item => item.id === node.id)?.inputAnswers ?? {}) as Record<string, unknown>;
   const resourceInputDefinitions = selection ? (() => {
@@ -130,28 +129,27 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     ...(Array.isArray(selection?.inputs) ? selection.inputs as PlainObject[] : []),
     ...resourceInputDefinitions,
   ];
-  const selectionMode = selection?.mode ?? (node.resourceSelection === true ? 'choose' : 'all');
+  const selectionMode = selection?.mode ?? 'all';
   const hasResourceInput = selectionMode === 'choose' && resourceChoices.length > 0;
   const hasQuestionInput = hasResourceInput || configuredInputs.length > 0;
-  const inputRequired = (item: PlainObject): boolean => {
-    if (item.required === false) return false;
+  const inputActive = (item: PlainObject): boolean => {
     if (typeof item.whenResourceSelected !== 'string') return true;
     if (selectionMode === 'none') return false;
     if (selectionMode === 'all') return true;
     const selected = currentAnswers.resources;
-    return selected === undefined || (Array.isArray(selected) && (selected.includes('all') || selected.includes(item.whenResourceSelected)));
+    return Array.isArray(selected) && (selected.includes('all') || selected.includes(item.whenResourceSelected));
   };
+  const activeUnansweredInputs = configuredInputs.filter((item: PlainObject) => inputActive(item) && currentAnswers[item.id] === undefined);
   const missingQuestionInput = (hasResourceInput && currentAnswers.resources === undefined)
-    || configuredInputs.some((item: PlainObject) => inputRequired(item) && currentAnswers[item.id] === undefined);
+    || activeUnansweredInputs.some((item: PlainObject) => item.required !== false);
+  const needsInteraction = (hasResourceInput && currentAnswers.resources === undefined) || activeUnansweredInputs.length > 0;
   const inputLines = hasQuestionInput ? [
     '',
-    `## 用户输入${missingQuestionInput ? '（开始前必须完成）' : ''}`,
+    `## 用户输入${needsInteraction ? (missingQuestionInput ? '（开始前需要收集）' : '（可选补充）') : ''}`,
     ...(Object.keys(inputContext).length ? ['已收集的本节点及上游输入：', '```json', JSON.stringify(inputContext, null, 2), '```'] : []),
-    ...(!missingQuestionInput && node.protocol===2 ? configuredInputs.filter((q:PlainObject)=>q.required===false && currentAnswers[q.id]===undefined)
-      .map((q:PlainObject)=>'- '+q.id+'（'+q.label+'，可选）') : []),
-    ...(missingQuestionInput ? [
-      '先收集本节点尚缺的输入，再继续当前节点。资源按模板声明顺序执行；先确定资源选择，再按声明顺序询问适用的条件输入。宿主支持批量提问时也保持 inputs 配置顺序。优先使用当前会话实际提供的原生提问工具；不要根据 Agent 名称推测工具存在。没有可用工具，或工具不能准确表达字段类型/多选要求时，在聊天窗用普通文字提出同样的问题并等待用户回复。只使用当前会话实际提供的工具，不得声称已经弹框。用户回答前不要读取按选择才启用的技能、调用 MCP/工具或开始节点任务。',
-      `收到当前问题的答案后，按下方 ID 整理成 JSON，并执行 node input 命令：lm-spec node input ${node.id} --design ${context.designId} --answers-json '<JSON>'。命令成功后重新读取节点状态及条件问题；不可猜答案或跳过必填项。`,
+    ...(needsInteraction ? [
+      '先收集本节点尚缺的输入，再继续当前节点。资源按模板声明顺序执行；先确定资源选择，再展示由该选择启用的条件问题。对当前已激活且彼此独立的问题，尽量一次向用户展示并收集，保持 inputs 配置顺序。优先使用当前会话实际提供的原生提问工具；不要根据 Agent 名称推测工具存在。没有可用工具，或工具不能准确表达字段类型/多选要求时，在聊天窗一次提出同一轮问题并等待用户回复。只使用当前会话实际提供的工具，不得声称已经弹框。用户回答前不要读取按选择才启用的技能、调用 MCP/工具或开始节点任务。',
+      `收到当前轮次的答案后，按下方 ID 整理成 JSON，并用一次 node input 命令提交：lm-spec node input ${node.id} --design ${context.designId} --answers-json '<JSON>'。命令成功后重新读取节点状态及新激活的条件问题；不可猜答案或跳过必填项。`,
       ...(hasResourceInput && currentAnswers.resources === undefined ? [
         '资源选择字段名为 resources，值为以下 ID 的字符串数组；all 和 none 是独占值。',
         '只读取或调用用户所选资源；all 表示全部，none 表示不使用声明资源。',
@@ -159,14 +157,13 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
         ...resourceChoices.map(item => `- ${item.id}：${item.kind} ${item.name}${item.detail ? `（${item.detail}）` : ''}`),
         '- none：不使用声明资源。',
       ] : []),
-      ...configuredInputs.filter((q:PlainObject)=>currentAnswers[q.id] === undefined).flatMap((item: PlainObject) => [
+      ...activeUnansweredInputs.flatMap((item: PlainObject) => [
         `- ${item.id}（${item.label}，${item.type}${item.required === false ? '，可选' : typeof item.whenResourceSelected === 'string' ? `，仅当选择 ${item.whenResourceSelected} 时必填` : '，必填'}）${item.help ? `：${item.help}` : ''}`,
         ...(Array.isArray(item.options) ? item.options.map((option: PlainObject) => `  - ${option.value}：${option.label}${option.description ? `（${option.description}）` : ''}`) : []),
         ...(typeof item.placeholder === 'string' ? [`  - 输入提示：${item.placeholder}`] : []),
       ]),
-    ] : ['必填输入已保存；按已确认值继续当前节点，不要重复询问。']),
+    ] : ['本轮输入已保存；按已确认值继续当前节点，不要重复询问。']),
   ] : [];
-  const selectionOrder = Array.isArray(selection?.order) ? (selection.order as string[]).map((id, index) => `- ${index + 1}. ${id}`) : [];
   const execution = (node.execution ?? {}) as PlainObject;
   const group = typeof execution.group === 'string' ? execution.group : undefined;
   const peers = group
@@ -190,30 +187,41 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     })),
     resolvedText(context, node, node.instructions),
     ...(typeof node.prompt === 'string' ? ['', '## 确认问题', resolvedText(context, node, node.prompt)] : []),
-    '',
-    '## 上游输入（开始前读取）',
-    ...(inputs.length ? inputs.map(input => `- ${input.nodeId} (${input.artifact})${input.detail ? `：${input.detail}` : input.paths.length ? `：${input.paths.join('、')}` : '：未声明文件产出'}`) : ['- 无声明的文件输入']),
+    ...(dependencyInputs.length ? [
+      '',
+      '## 上游产物（按需查阅；dependsOn 仅控制流程先后）',
+      ...dependencyInputs.map(input => `- ${input.nodeId} (${input.artifact})${input.detail ? `：${input.detail}` : input.paths.length ? `：${input.paths.join('、')}` : '：未声明文件产出'}`),
+    ] : []),
+    ...(referenceInputs.length ? [
+      '',
+      '## 补充参考（references，按需查阅）',
+      ...referenceInputs.map(input => `- ${input.nodeId} (${input.artifact})${input.detail ? `：${input.detail}` : input.paths.length ? `：${input.paths.join('、')}` : '：未声明文件产出'}`),
+    ] : []),
+    ...(otherInputs.length ? [
+      '',
+      '## 其他声明输入',
+      ...otherInputs.map(input => `- ${input.nodeId} (${input.artifact})${input.detail ? `：${input.detail}` : input.paths.length ? `：${input.paths.join('、')}` : '：未声明文件产出'}`),
+    ] : []),
+    ...(!inputs.length ? ['', '## 前置输入与参考材料', '- 无声明'] : []),
     ...((Array.isArray(node.sources) && node.sources.length) || (Array.isArray(node.source) && node.source.length)
       ? ['', '## 来源要求', '```json', JSON.stringify(resolveStructured(context, node, node.sources ?? node.source), null, 2), '```']
       : []),
     ...(Array.isArray(node.commands) && node.commands.length ? ['', '## 必须执行的命令', ...node.commands.map((command: string) => `- ${command}`)] : []),
-    ...(selectionOrder.length ? ['', node.protocol === 2 ? '## 资源执行顺序' : '## resourceSelection 的执行顺序', ...selectionOrder] : []),
     '',
     ...inputLines,
     ...(missingQuestionInput ? [] : [
       '',
-      '## 可用资源',
-      `- 技能：${skills.length ? skills.join('、') : '无声明'}`,
-      ...(mcps.length ? mcps : ['- MCP：无声明']),
-      ...(tools.length ? [`- 工具：${tools.join('、')}`] : []),
-      ...resourceInstructions.map((item: PlainObject) => `- ${item.resource}：${item.instructions}`),
+      '## 可用资源（按声明顺序）',
+      ...(resourceChoices.length
+        ? resourceChoices.map(item => `- ${item.id}：${item.kind} ${item.name}${item.detail ? `（${item.detail}）` : ''}`)
+        : ['- 无声明']),
     ]),
     '',
     '## 预期产出',
     ...(outputs.length ? outputs.map(item => `- ${item.file}${item.template ? `（模板：${item.template}）` : ''}`) : ['- 无文件产出']),
     ...(tasks.length ? ['', '## 归属任务', ...tasks.map(task => `- ${task.id}（${task.status}）：${task.title}；任务说明 ${task.task ?? '见账本'}；结果 ${task.resultFile}`)] : []),
     '',
-    '本输入卡只包含该节点的有效流程指令与声明资源，不包含宿主隐藏的系统提示或 MCP 工具内部定义。请按节点指令执行；缺少资料或能力时明确报告，不得猜测。',
+    '按本节点指令执行；缺少资料或能力时明确报告，不得猜测。',
   ];
   return lines.join('\n');
 }

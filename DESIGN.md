@@ -124,9 +124,11 @@ flowchart TB
 
 图从上到下按「用户/主 Agent → CLI → 流程中控」排列，双向箭头表示命令和结果经同一条关系往返。一般命令通过 IPC 向运行进程查询或提交账本操作；运行进程返回 `tasks.json` 快照给 CLI，再由 CLI 把流程定义和快照交给中控。账本包含节点、task 与 runtime 状态。中控按 task 状态聚合所属节点，结合依赖关系计算节点状态和 `nextActions`；CLI 将结果返回同一个主 Agent，由主 Agent 决定下一条命令。因此 IPC 与中控有关联，但它只连接 CLI 和账本运行进程，不是中控本身。`flow wait` 是另一条路径：主 Agent 发起 CLI 命令，等待器持续轮询账本，只有显式指定 `--timeout-ms` 才在时限到达后返回；CLI 再将等待结果、状态快照和 `nextActions` 返回同一个主 Agent；等待器不会自行推送消息或决定下一步。中控由 CLI 命令处理和 `controller/`、`orchestration/` 模块共同实现，不是自动派发任务的常驻进程；运行进程只处理账本请求，连续空闲后自行退出（见 §7.4）。图中的「DSH 插件（宿主侧，非 lm-spec）」负责启动 DSH 原生子代理，并在完成时把通知排回发起会话；通知只唤醒主 Agent。之后仍由主 Agent 查询账本、提交结果并审查；lm-spec 不直接调用宿主的 `SessionController`。
 
+总架构图之后紧接节点视角：上一张图描述系统由哪些部分组成、消息在角色之间怎么流动；下面这张图把镜头缩小到单个节点，展示它从就绪到完成或回退的判断顺序。两张图粒度不同，前者回答「谁负责什么」，后者回答「一个节点怎么走」。
+
 ### 节点执行与回退（流程模板 v2）
 
-流程模板声明业务规则，CLI 在派发和提交前校验规则。主 Agent 展示提问、收集回答并执行工作。运行进程串行提交账本变更，等待器只观察状态。节点类型与是否提问相互独立。
+流程文件只接受 `version: 2`，节点类型固定为 `agent`、`human`、`action`；旧协议流程不加载，也不自动转换。流程模板声明业务规则，CLI 在派发和提交前校验规则。主 Agent 展示提问、收集回答并执行工作。运行进程串行提交账本变更，等待器只观察状态。节点类型与是否提问相互独立。
 
 ```mermaid
 flowchart TB
@@ -168,7 +170,7 @@ flowchart TB
 | 项目初始化 | 展示内置资源并由用户选择确认；按用户选择接入或跳过 `AGENTS.md` 管理段，为缺失的项目配置建立骨架 |
 | 配置解析 | 合并内置默认与项目覆盖，解析输出路径、命名格式与适配器参数 |
 | 编排协调 | 从账本与流程定义生成节点/任务快照；确定性地判断是否有可继续动作，不替主 Agent 做需求判断 |
-| 编排等待器 | 主 Agent 通过 CLI 调用 `flow wait`；等待器持续轮询账本，忽略只改变进度文字和时间戳的心跳；默认不超时，可显式设置等待上限；CLI 将等待原因、状态快照和 `nextActions` 返回给主 Agent，不主动推送或决定下一步 |
+| 编排等待器 | 主 Agent 通过 CLI 调用 `flow wait`；等待器持续轮询账本，忽略只改变进度文字和时间戳的心跳；默认不超时，可显式设置等待上限；默认只返回等待期间变化的节点和任务，`--full` 返回完整快照；CLI 不主动推送或决定下一步 |
 | 公共生命周期事件 | `hooks/` 定义事件类型、订阅与分发；账本持久化成功后发布节点、任务和流程事件，订阅失败不回滚账本 |
 | 文档管理 | 创建需求目录、维护项目地图、记录验收证据、提供文档定位与互链 |
 | 流程中控 | 由 CLI 命令逻辑与 `controller/`、`orchestration/` 协作，判断依赖、汇总状态并返回 `nextActions`；主 Agent 决定下一条命令，不自动派发 |
@@ -249,58 +251,56 @@ src/
 flowchart TB
     MainAgent["用户 / 主 Agent<br/>确认、审查与决定下一步"] <-->|命令 / 状态、nextActions| CLI["lm-spec CLI"]
     CLI <-->|流程定义、账本快照 / 状态、nextActions| FlowControl["流程中控<br/>CLI 命令 + controller/orchestration"]
-    FlowControl -->|根据流程与账本计算| State["节点状态、依赖、门禁<br/>以及可执行的下一步"]
-    State -->|节点就绪：由主 Agent 经 CLI 执行| Phase["agent 阶段节点<br/>调研、方案、审查与验证"]
-    State -->|等待确认：由用户确认| Approval["human 用户决策<br/>交互与条件问题"]
-    State -->|编码节点：按已登记 task 执行| Tasks["任务管理<br/>依赖、并行范围与运行记录"]
-    State -->|执行中或未确认：观察状态| Observe["等待与状态查询"]
-    State -->|文档节点就绪| DocNode["action · guide.sync<br/>预览并确认后写入"]
+    FlowControl -->|按流程定义与账本推导| State["节点状态与 nextActions<br/>依赖门禁 · 任务聚合 · 流转匹配"]
 
-    Phase --> PhaseMode{"阶段执行方式"}
-    PhaseMode -->|inline| PhaseInline["主 Agent 执行阶段"]
-    PhaseMode -->|subagent| PhaseChild["按节点声明交给子代理"]
-    PhaseInline -->|写入阶段产物| Complete["node complete<br/>校验 outputs 并记录"]
-    PhaseChild -->|主 Agent 检查产物| Complete
-    Approval -->|用户回答| Rules{"流程中控匹配流转规则"}
-    Complete -->|执行结论| Rules
-    Rules -->|complete| Runner
-    Rules -->|retry| Retry["重开验证及其下游"]
-    Retry --> Runner
-    Rules -->|rework| Rework
-    Rules -->|pause| Pause
-    DocNode -.->|确认后经 CLI 记录| Runner
-    Tasks -->|主 Agent 调用 dispatch| Mode{"task 执行方式"}
-    Mode -->|inline| Inline["当前主 Agent 执行"]
-    Mode -->|subagent| Adapter["Agent 适配器<br/>Copilot / DSH / Codex"]
-    Adapter --> Host["宿主子会话执行"]
-    Inline --> Submit["task submit<br/>提交结论、结果文件和 runId"]
+    State -->|agent · 普通阶段| Phase["阶段工作<br/>调研、方案、审查、验证"]
+    State -->|agent · tasks.mode: execute| Impl["编码实现节点<br/>状态由所属 task 审查结果聚合"]
+    State -->|human| Approval["用户决策节点<br/>交互与条件问题"]
+    State -->|action · guide.sync| DocNode["项目地图同步<br/>preview → 确认 → apply"]
+
+    Phase --> PhaseMode{"execution.mode"}
+    PhaseMode -->|inline| PhaseInline["主 Agent 内联执行"]
+    PhaseMode -->|subagent| PhaseChild["子代理执行<br/>主 Agent 核实产物"]
+    PhaseInline --> Complete["node complete<br/>校验 outputs 后经 CLI 记录"]
+    PhaseChild --> Complete
+
+    Impl --> ImplMode{"task execution.mode"}
+    ImplMode -->|inline| Inline["当前主 Agent 执行 task"]
+    ImplMode -->|subagent| Adapter["Agent 适配器<br/>Copilot / DSH / Codex"]
+    Adapter --> Host["宿主子会话"]
+    Inline --> Submit["task submit<br/>结论 · 结果文件 · runId"]
     Host --> Submit
     Submit --> Review{"主 Agent review"}
-    Review -->|通过| Reviewed["reviewed<br/>依赖任务可继续"]
-    Review -->|需返工| Rework["记录返工要求并关联原 task"]
-    Rework --> Resume{"能确认续接原会话？"}
-    Resume -->|能| Continue["续接原会话执行返工"]
-    Resume -->|不能| Pause["暂停并提示主 Agent"]
+    Review -->|通过| Reviewed["reviewed<br/>所属节点按聚合推导"]
+    Review -->|需返工| TaskRework["返工记录<br/>关联原 task 与要求"]
+    TaskRework --> Resume{"可续接原会话？"}
+    Resume -->|能| Continue["续接执行返工"]
+    Resume -->|不能| TaskPause["暂停并提示主 Agent"]
     Continue --> Submit
 
-    CLI -->|加载| FlowDef["流程定义<br/>节点、依赖、执行规则"]
-    CLI <-->|账本查询或操作 IPC / 返回快照| Runner["按需运行进程<br/>串行校验和写入"]
-    FlowControl -.->|经 CLI / IPC 获取和同步状态| Runner
-    Runner <-->|读取与写入| Ledger[("tasks.json<br/>nodes / tasks / runtimes")]
-    Submit -.->|经 CLI 和 IPC 写入| Runner
-    Reviewed -.->|经 CLI 和 IPC 写入| Runner
-    Rework -.->|经 CLI 和 IPC 写入| Runner
-    Observe -->|主 Agent 调用 flow wait| Waiter["编排等待器<br/>持续轮询账本"]
-    Waiter -->|读取状态| Ledger
-    CLI <-->|flow wait 请求 / 状态快照与 nextActions| Waiter
-    DSHPlugin["DSH 插件（宿主侧，非 lm-spec）"] -.->|子代理完成时通知主会话| MainAgent
-    Phase --> Files["需求、方案、结果、返工与验收文档"]
-    Rework --> Files
-    CLI -->|操作提交后发布| Lifecycle["公共生命周期事件总线"]
-    Lifecycle --> Subscribers["显式注册的订阅者"]
+    Approval -->|用户回答| Rules{"流转规则匹配"}
+    Complete -->|执行结论| Rules
+    DocNode -->|确认并写入| Rules
+    Rules -->|complete| Done["节点完成，解锁下游"]
+    Rules -->|retry| Retry["重开指定上游阶段及其下游"]
+    Rules -->|rework| NodeRework["按 tasks 列表重开编码任务<br/>撤销下游通过状态"]
+    Rules -->|pause| Pause["暂停等待处理"]
+
+    Done --> Runner["运行进程<br/>串行校验并写入账本"]
+    Retry --> Runner
+    NodeRework --> Runner
+    Pause --> Runner
+    Reviewed -.-> Runner
+    TaskRework -.-> Runner
+
+    MainAgent -->|flow wait| Waiter["编排等待器<br/>轮询账本，默认不超时"]
+    Waiter -->|读取状态| Ledger[("tasks.json<br/>nodes / tasks / runtimes")]
+    Runner <-->|IPC| Ledger
+    DSHPlugin["DSH 插件（宿主侧，非 lm-spec）"] -.->|子代理完成通知主会话| MainAgent
+    CLI -->|账本操作提交后发布| Lifecycle["生命周期事件总线<br/>显式注册的订阅者"]
 ```
 
-图中的阶段执行、确认、任务、等待和返工是中控计算出的不同处理场景；具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 `tasks.json`；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 `nextActions`。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。节点结果由 CLI 通过运行进程校验并写入账本；主 Agent 审查通过才可标记 `reviewed`。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。`flow wait` 则由主 Agent 通过 CLI 主动调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent。它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
+图中的场景分支按节点协议推导：普通 agent 阶段、带 tasks.mode: execute 的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型仍然只有 agent、human、action 三种。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 记录；编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
 
 ### 3.2 架构要点
 
@@ -310,7 +310,7 @@ flowchart TB
 4. **三类事实严格区分**：启动命令成功、执行者自报完成、审查通过。只有第三类允许解锁下游任务。
 5. **按宿主选择唤醒方式**：DSH 宿主侧插件可把子代理完成通知排回发起会话；没有可用通知时由 `flow wait` 持续轮询账本（可显式设置超时）。两者都只唤醒主 Agent，不替它判断结果。
 6. **适配器声明能力**：支持哪些操作要明确列出；未知能力不得默认支持，缺失时给出可操作的提示。
-6. **首版节点内置，插件化留白**：保留节点接口边界，但不做插件安装与热卸载。
+7. **首版节点内置，插件化留白**：保留节点接口边界，但不做插件安装与热卸载。
 
 ### 3.3 与现有实现的关系
 
@@ -324,7 +324,7 @@ flowchart TB
 | 跨进程锁、任务 `dependsOn`、审批节点、项目地图 preview/apply | 现有实现均无 | 新设计 |
 | 结构化结论与「自报成功但摘要为空即未完成」 | `dsh-task-orchestrator` `src/host.ts` 的 `outputSchema` 与结果校验 | 纳入 `submit` 协议，并追加结果文件非空校验 |
 
-`dsh-task-orchestrator` 的判定属于「执行者自报 + 格式校验」，没有独立审查层，也没有人工确认节点（仅支持主会话与子代理两类节点）。`lm-spec` 保留它的结构化结论思路，但在此之上增加主 Agent 审查与 `approval` 节点。
+`dsh-task-orchestrator` 的判定属于「执行者自报 + 格式校验」，没有独立审查层，也没有人工确认节点（仅支持主会话与子代理两类节点）。`lm-spec` 保留它的结构化结论思路，但在此之上增加主 Agent 审查与 `human` 节点。
 
 ## 4. 项目结构与初始化
 
@@ -660,12 +660,12 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 ### 5.3 流程 YAML
 
-流程文件使用 `version: 2`。按依赖进入节点，在 `node prompt` 查看可回答的问题、上游产物和条件资源。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
+流程文件使用 `version: 2`。按依赖进入节点；用 `lm-spec node prompt --next` 取得唯一可处理节点的输入卡。当前独立问题合并收集，资源选择启用的问题在选择提交后出现。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
 
 | 配置 | 运行含义 |
 | --- | --- |
 | `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
-| `dependsOn`、`references` | 前者控制就绪并提供直接上游输入，后者补充其他祖先产物。任务结果、确认记录和普通输出按来源推导 |
+| `dependsOn`、`references` | `dependsOn` 控制节点先后；对应上游产物在输入卡中作为按需参考。`references` 补充其他参考产物，同样不要求逐项阅读 |
 | `execution` | 阶段使用 `inline` 或 `subagent`。编码节点的执行方式由每条任务单独决定 |
 | `tasks` | `mode: plan` 允许登记任务。指定 `target` 时归属下游 `mode: execute` 节点，省略时由本节点执行。`executionModeRequired: true` 要求显式选择方式 |
 | `interactions` | 按序提问，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
@@ -1057,11 +1057,13 @@ lm-spec runtime stop                                         # 停止本工作�
 
 # 需求与流程
 lm-spec task start <slug> --title "..." [--flow <name>] [--level full|lightweight] [--date YYYY-MM-DD]
-lm-spec task status                                          # 节点状态、依据、下一步动作
+lm-spec task status [--full]                                 # 默认精简节点状态；--full 附加运行活动与启动详情
 lm-spec task next [--limit <n>]                              # 当前 ready / waiting 节点
-lm-spec flow wait [--design <slug>] [--interval-ms 1000] [--timeout-ms <毫秒>] # 默认持续等待有效状态变化
+lm-spec node prompt <node> [--design <slug>]                 # 输出指定节点完整输入卡
+lm-spec node prompt --next [--design <slug>]                 # 仅在唯一节点可处理时自动取卡
+lm-spec flow wait [--design <slug>] [--interval-ms 1000] [--timeout-ms <毫秒>] [--full] # 变化项；动作变化时才返回 nextActions
 lm-spec flow active-tasks                                     # 列出所有账本中尚未 reviewed 的任务
-lm-spec node input <node> --answers-json <JSON>             # 记录交互并计算人工决定
+lm-spec node input <node> --answers-json <JSON> [--prompt] [--full] # 保存回答；可附带更新后的节点卡
 lm-spec node complete <node> [--result-json <JSON>]          # 校验阶段产物并判断结论
 lm-spec task confirm <node>[,<node>...] --note "..."         # 合并确认点可一次传多个
 lm-spec task reject <node> --reason "..."                    # 回退意图取节点 onReject
@@ -1069,7 +1071,7 @@ lm-spec task check [--report md|json]                        # 门禁报告，er
 
 # 任务与执行
 lm-spec task add <node> --title "..." [--id task-x] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent]
-lm-spec task list [--status <state>]
+lm-spec task list [--status <state>] [--full]                # --full 附加运行和会话详情
 lm-spec task show <taskId>                                   # 含按节点渲染的任务简报
 lm-spec task dispatch <taskId> [--agent copilot|dsh] [--manual] # --manual 交主会话内联执行
 lm-spec task submit <taskId> --status succeeded|blocked|failed --summary "..." [--artifact p]
@@ -1084,7 +1086,9 @@ lm-spec guide apply
 lm-spec task archive                                         # 输出归档目标路径与计划，不自动移动文件
 ```
 
-`dispatch` 写出的任务简报除 §8.1 各节外，还会为声明了 `template` 的产出附上渲染后的文档骨架与模板来源，见 §5.5。
+`node prompt --next` 只在当前恰有一个 `ready` 或 `waiting` 节点时自动生成输入卡；候选为零或多个时返回清楚的诊断，要求主 Agent 显式指定节点。输入卡把当前一轮已激活的问题集中展示，并在资源选择后再展示条件问题。它会列出上游产物和 `references` 作为按需查阅的上下文；`dependsOn` 仍只决定流程先后，不等价于强制阅读。状态类命令默认省略不变或详细运行数据，需要排查时使用 `--full`；`flow wait` 只在下一步动作变化时返回 `nextActions`，传入 `--full` 可强制返回完整快照。`node input` 默认只回显已保存字段名和发生变化的下一步动作；`--full` 回显完整答案，`--prompt` 附带更新后的当前节点卡，或在当前节点已结束且唯一下游节点可处理时附带下游节点卡。
+
+`dispatch` 写出的任务简报除 §8.1 各节外，还会为声明了 `template` 的产出附上渲染后的文档骨架与模板来源，见 §5.5。子代理交接传递技能和附加资料路径，避免在提示中复制正文；Copilot 将路径作为附件，Codex 原生子代理请求带文件列表，DSH 提示中列出路径。子代理无法读取文件时必须报告受阻，不能当作已加载。
 
 ### 8.1 任务简报契约
 
@@ -1177,7 +1181,7 @@ dsh --profile headless --json --session-id <id> -   # 续接已记录的 headles
 - 续接条件按序校验：`sessionRef.kind === 'dsh-headless'` → 存在会话 ID 和原工作区 → JSONL `session` 事件回报的会话 ID 与工作区均匹配（Windows 下忽略大小写），任一不满足即终止未确认进程并阻塞。原生 DSH 子代理（`dsh-subagent`）不能由 headless 接管，直接 `blocked`。
 - 本机 `dsh 0.2.2-rc.3` 的 headless JSONL 协议会在任务开始前输出 `{ type: 'session', sessionId, cwd }`，`--session-id` 对未知会话报错；适配器据此完成恢复握手。聚焦测试覆盖事件解析、错误 ID、错误工作区和账本 `runId` 对齐；尚未执行真实 DSH 模型任务端到端验证。
 
-DSH 原生子代理交接由 `adapters/dsh/hooks/subagent-handoff.ts` 生成，与 headless 进程启动分开。交接提示会携带技能正文、任务资料、MCP 服务名/工具名/节点说明及任务运行 ID；MCP 工具实际是否继承给子代理由 DSH 宿主决定，lm-spec 不会假定已经注入。缺失技能或工具时按阻塞结果报告。
+DSH 原生子代理交接由 `adapters/dsh/hooks/subagent-handoff.ts` 生成，与 headless 进程启动分开。交接提示携带技能和任务资料路径、MCP 服务名/工具名/节点说明及任务运行 ID，不复制技能正文；子代理需要确认能读取这些路径，无法读取时按阻塞结果报告。MCP 工具实际是否继承给子代理由 DSH 宿主决定，lm-spec 不会假定已经注入。
 
 ### 9.3 Codex CLI 适配器
 
@@ -1188,7 +1192,7 @@ codex exec --json --cd <workspace> -
 codex exec resume --json <thread_id> -
 ```
 
-`subagent` 任务的技能正文、附加资料和 MCP 声明会随指令从 stdin 发送。MCP 服务并非由每次任务派发临时配置；工具仍须在 Codex 宿主配置中可用。没有取得 `thread_id` 时仍可记录启动结果，但后续返工会暂停，不自动创建替代会话。当前适配器支持启动和按 thread ID 续接，状态查询、读取结果与取消仍不支持。
+`subagent` 原生交接会携带技能和附加资料路径，不把正文重复塞进 prompt；文件路径通过 handoff 的 `files` 字段交给宿主子代理。Codex CLI `exec` 任务提示也只列路径，因此子代理须确认能读到文件。MCP 服务并非由每次任务派发临时配置；工具仍须在 Codex 宿主配置中可用。没有取得 `thread_id` 时仍可记录启动结果，但后续返工会暂停，不自动创建替代会话。当前适配器支持启动和按 thread ID 续接，状态查询、读取结果与取消仍不支持。
 
 ### 9.4 后续可视化界面
 

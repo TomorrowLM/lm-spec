@@ -77,12 +77,12 @@ lm-spec init
 
 ## 流程节点与资源
 
-流程文件使用 `version: 2`。按依赖进入节点，在 `node prompt` 查看可回答的问题、上游产物和条件资源。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
+流程文件只接受 `version: 2`，节点类型为 `agent`、`human`、`action`；旧协议流程不会加载，需先手动改写为 v2。按依赖进入节点；用 `lm-spec node prompt --next` 获取唯一可处理节点的完整输入卡，有多个节点可处理时再指定节点 ID。输入卡把同一轮可回答的问题合并展示，资源选择后才生效的问题会等选择提交后再出现。`dependsOn` 控制流程先后，不代表其中列出的产物必须逐项阅读；上游产物和 `references` 都是按需查阅的上下文引用。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
 
 | 配置 | 运行含义 |
 | --- | --- |
 | `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
-| `dependsOn`、`references` | 前者控制就绪并提供直接上游输入，后者补充其他祖先产物。任务结果、确认记录和普通输出按来源推导 |
+| `dependsOn`、`references` | `dependsOn` 控制节点先后；输入卡列出对应上游产物供按需查阅。`references` 补充其他参考产物，也不要求逐项读取 |
 | `execution` | 阶段使用 `inline` 或 `subagent`。编码节点的执行方式由每条任务单独决定 |
 | `tasks` | `mode: plan` 允许登记任务。指定 `target` 时归属下游 `mode: execute` 节点，省略时由本节点执行。`executionModeRequired: true` 要求显式选择方式 |
 | `interactions` | 按序提问，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
@@ -120,7 +120,7 @@ lm-spec init
       action: pause
 ```
 
-交互答案可分次提交，改变选择会清除失效答案。`answers.resources` 使用 `skill:名称`、`mcp:名称`、`tool:名称` 或独占的 `all`、`none`。检查器只接收本次需求实际改动且仍存在的文件路径。排除无关改动和删除项，无法限定范围时记录未验证。不得用全仓 lint、类型检查或构建替代。`.cache/flow` 只包含可用资源，缺失诊断以 `node prompt` 为准。MCP 服务名登记不代表已连通。
+交互答案可分次提交，改变选择会清除失效答案。输入卡会把当前已激活且未回答的问题放在同一轮；依赖资源选择的问题只在选择提交后展示。`answers.resources` 使用 `skill:名称`、`mcp:名称`、`tool:名称` 或独占的 `all`、`none`。检查器只接收本次需求实际改动且仍存在的文件路径。排除无关改动和删除项，无法限定范围时记录未验证。不得用全仓 lint、类型检查或构建替代。`.cache/flow` 只包含可用资源，缺失诊断以 `node prompt` 为准。MCP 服务名登记不代表已连通。
 
 ## 团队配置与个人配置
 
@@ -229,13 +229,13 @@ lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD
 
 `--host-status` 支持 `running`、`completed`、`failed` 和 `unknown`。它只更新 Agent 状态观察，不代替子代理执行 `task submit`；账本任务状态仍由 `submit`、`review` 等 CLI 命令管理。节点子代理的通知也不代表节点已完成，主 Agent 检查输出后再运行 `lm-spec node complete`。
 
-没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。默认持续等待有效状态变化并返回节点/任务状态和下一步动作；普通进度心跳不会唤醒它。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。可显式使用 `--timeout-ms <毫秒>` 设置单次等待上限（`0` 表示立即返回），或按 Ctrl+C 中断。Copilot 等没有宿主查询接口的环境仍以任务提交、节点完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
+没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。默认返回等待期间变化的节点和任务；下一步动作只有在发生变化时才返回，`--full` 返回完整快照。普通进度心跳不会唤醒它。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。可显式使用 `--timeout-ms <毫秒>` 设置单次等待上限（`0` 表示立即返回），或按 Ctrl+C 中断。Copilot 等没有宿主查询接口的环境仍以任务提交、节点完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
 
 Copilot 用户级 hook 安装在 `%USERPROFILE%\.copilot\hooks`（或 `COPILOT_HOME/hooks`），也可运行 `lm-spec hooks install [--preview]` 单独管理。hook 配置与脚本使用独立的 lm-spec 文件，不覆盖其他 hook。Copilot hook 受宿主策略和运行环境控制；Copilot hooks 文档为 CLI 记录了连续阻止 8 次的保护上限，VS Code 的具体行为以当前宿主版本为准。hook 用于阻止常规提前结束，不能替代主 Agent 持续处理并审查；只有所有相关任务均为 `reviewed` 时才允许正常结束。
 
 Codex 适配器通过 `codex exec --json` 派发任务，从 JSONL 事件记录 `thread_id`，返工时用 `codex exec resume` 续接该线程。Copilot、DSH 和 Codex 由独立适配器目录实现；`lm-spec doctor` 的 `adapters` 字段会列出已注册适配器能力。宿主环境不足以确认具体 Agent 时，需要由流程、项目配置或 `--agent` 明确选择。
 
-任务节点的 `subagent` 资源上下文由流程节点声明生成：技能文件和附加资料随任务交接，MCP 服务名、工具名与节点说明也会一并传入。MCP 工具能否调用仍取决于当前 Agent 宿主配置；工具不存在时应提交 blocked，不要假装已调用。
+任务节点的 `subagent` 资源上下文由流程节点声明生成：交接传递技能和附加资料的路径，不把文件正文重复塞进提示；Copilot 将文件作为聊天附件，Codex 原生子代理交接带文件路径，DSH 交接提示列出路径。子代理必须确认自己能读取所需文件，读不到时按 blocked 报告。MCP 服务名、工具名与节点说明也会一并传入；工具能否调用仍取决于当前 Agent 宿主配置，工具不存在时应提交 blocked，不要假装已调用。
 
 程序可通过 npm 子路径订阅账本提交后的公共生命周期事件。订阅者必须与调用 `runOperation` 的代码运行在同一个 Node 进程中；单独启动 `lm-spec` CLI 不会把事件发送到父进程里注册的监听器。订阅函数返回取消订阅函数；hook 抛错只产生警告，不回滚已经写入的账本。
 
@@ -347,20 +347,21 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | 命令 | 作用 |
 | --- | --- |
 | `lm-spec task start` | 创建一次需求流程 |
-| `lm-spec task status` | 查看需求流程状态 |
+| `lm-spec task status [--full]` | 查看需求流程状态；`--full` 附加运行中任务活动和启动详情 |
 | `lm-spec task next` | 查看可执行节点 |
 | `lm-spec task confirm` | 通过流程确认点 |
 | `lm-spec task reject` | 拒绝流程确认点 |
 | `lm-spec task check` | 检查流程状态和产物 |
 | `lm-spec task archive` | 查看归档计划，当前不自动移动文件 |
 | `lm-spec task add` | 在 `tasks.mode: plan` 节点登记任务，`tasks.target` 指向执行节点 |
-| `lm-spec node input <node> --answers-json <JSON>` | 保存回答并处理人工决策 |
+| `lm-spec node prompt <node>` / `lm-spec node prompt --next` | 输出指定节点，或唯一可处理节点的完整输入卡 |
+| `lm-spec node input <node> --answers-json <JSON> [--prompt] [--full]` | 保存当前轮次回答；`--prompt` 附带更新后的节点卡，`--full` 回显完整答案和下一步 |
 | `lm-spec node complete <node> [--result-json <JSON>]` | 校验产物并处理业务结论 |
-| `lm-spec task list` | 查看子任务列表 |
+| `lm-spec task list [--full]` | 查看子任务列表；`--full` 附加运行状态和会话详情 |
 | `lm-spec task show` | 查看单个任务和执行说明 |
 | `lm-spec task dispatch` | 将任务派发到宿主或交给主会话内联执行 |
 | `lm-spec task progress` | 回报 Agent 进度，或同步宿主查询到的子代理状态 |
-| `lm-spec flow wait` | 等待账本发生有效变化；用于没有主会话通知 API 的宿主 |
+| `lm-spec flow wait [--full]` | 等待账本变化；默认返回变化项，`--full` 返回完整快照 |
 | `lm-spec task reset` | 经明确请求后将指定的非终态任务重置为 pending，并保留历史 |
 | `lm-spec task submit` | 提交任务结论和产物 |
 | `lm-spec task review` | 审查任务，通过或要求返工 |

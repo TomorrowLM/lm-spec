@@ -3,9 +3,9 @@ import type { FlowDefinition, PlainObject } from './types.ts';
 import { resourceInputs } from './resource-inputs.js';
 
 const NODE_FIELD_ORDER = [
-  'id', 'name', 'type', 'dependsOn', 'references', 'execution', 'action', 'tasks', 'interactions', 'resources', 'taskSplit', 'taskTarget', 'taskExecution', 'bugApproval', 'resourceSelection', 'userInputs',
-  'commands', 'forbidParallel', 'mergeChecks', 'sources', 'source', 'confirmRequired', 'onReject',
-  'inputs', 'prerequisites', 'resourceInstructions', 'instructions', 'prompt', 'outputs', 'transitions',
+  'id', 'name', 'type', 'dependsOn', 'references', 'execution', 'action', 'tasks', 'interactions', 'resources',
+  'bugApproval', 'commands', 'forbidParallel', 'mergeChecks', 'sources', 'source', 'confirmRequired',
+  'instructions', 'prompt', 'outputs', 'transitions',
 ];
 
 export function orderFlowNodeFields(flow: FlowDefinition): FlowDefinition {
@@ -13,7 +13,7 @@ export function orderFlowNodeFields(flow: FlowDefinition): FlowDefinition {
     const ordered: PlainObject = {};
     const unifiedResources = node.resourceSelection && typeof node.resourceSelection === 'object';
     const derivedFields = unifiedResources ? new Set(['prerequisites', 'resourceInstructions', 'userInputs']) : new Set<string>();
-    if (node.protocol === 2) for (const key of ['protocol','conditionValues','inputs','userInputs','resourceSelection','taskSplit','taskTarget','taskExecution','executionModeRequired','prerequisites','resourceInstructions','missingResources']) derivedFields.add(key);
+    for (const key of ['conditionValues','inputs','userInputs','resourceSelection','taskSplit','taskTarget','taskExecution','executionModeRequired','prerequisites','resourceInstructions','missingResources']) derivedFields.add(key);
     for (const key of NODE_FIELD_ORDER) if (Object.hasOwn(node, key) && !derivedFields.has(key)) ordered[key] = node[key];
     const extras = Object.keys(node).filter(key => !Object.hasOwn(ordered, key) && !derivedFields.has(key)).sort((a, b) => a.localeCompare(b));
     for (const key of extras) ordered[key] = node[key];
@@ -72,7 +72,7 @@ export function filterFlow(flow: FlowDefinition, skills: Set<string>, mcps: Set<
       prerequisites: next,
       ...(resourceInstructions !== undefined ? { resourceInstructions } : {}),
       ...(resourceSelection ? { resourceSelection, userInputs: resourceInputs(resourceSelection) } : {}),
-      ...(node.protocol === 2 && resourceSelection ? reconcile(node,resourceSelection) : {}),
+      ...(resourceSelection ? reconcile(node,resourceSelection) : {}),
     };
   });
   return { ...flow, nodes };

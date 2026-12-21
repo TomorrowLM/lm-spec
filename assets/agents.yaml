@@ -91,7 +91,7 @@ agents:
       adapter: [src/adapters/copilot/adapter.ts]
       resourceInjection: [src/adapters/copilot/adapter.ts, src/tasks/brief.ts]
       taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts]
-      userInputCollection: [src/nodes/prompt.ts, src/nodes/user-inputs.ts, src/cli/commands/node.ts]
+      userInputCollection: [src/nodes/shared/prompt.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
       hooks: [src/adapters/copilot/hooks/stop.ts]
 
   codex:
@@ -156,7 +156,7 @@ agents:
       adapter: [src/adapters/codex/adapter.ts]
       resourceInjection: [src/adapters/codex/adapter.ts, src/tasks/brief.ts]
       taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts]
-      userInputCollection: [src/nodes/prompt.ts, src/nodes/user-inputs.ts, src/cli/commands/node.ts]
+      userInputCollection: [src/nodes/shared/prompt.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
 
   dsh:
     display: DeepSeek Harness
@@ -219,7 +219,7 @@ agents:
       adapter: [src/adapters/dsh/adapter.ts, src/adapters/dsh/hooks/subagent-handoff.ts]
       resourceInjection: [src/adapters/dsh/hooks/subagent-handoff.ts, src/tasks/brief.ts]
       taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts, src/tasks/status.ts]
-      userInputCollection: [src/nodes/prompt.ts, src/nodes/user-inputs.ts, src/cli/commands/node.ts]
+      userInputCollection: [src/nodes/shared/prompt.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
 
   cursor:
     display: Cursor

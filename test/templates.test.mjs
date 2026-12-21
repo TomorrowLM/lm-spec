@@ -136,7 +136,7 @@ test('upgrade 将旧 variables.yaml 的重复 output 迁移到 project.yaml 并�
   } finally { await cleanupWorkspace(root); }
 });
 
-test('upgrade 能跳过旧版内置流程副本的过期 taskSplit 枚举并创建 project.yaml', async t => {
+test('upgrade 为当前流程补齐 project.yaml', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-upgrade-legacy-flow-'));
   try {
     const init = cli(root, ...initArgs, '--templates', 'skip');
@@ -144,12 +144,7 @@ test('upgrade 能跳过旧版内置流程副本的过期 taskSplit 枚举并创�
     const flowFile = path.join(root, '.spec', 'flows', 'front-end.yaml');
     const projectFile = path.join(root, '.spec', 'project.yaml');
     const flow = await readFile(flowFile, 'utf8');
-    await writeFile(flowFile, flow.replace('taskSplit: true', 'taskSplit: fromPlan'), 'utf8');
     await rm(projectFile, { force: true });
-
-    const preview = cli(root, 'upgrade', '--preview');
-    assert.equal(preview.status, 0, preview.text);
-    assert.ok(preview.json.changes.some(change => change.file === '.spec/project.yaml' && change.action === 'create'));
 
     const applied = cli(root, 'upgrade');
     assert.equal(applied.status, 0, applied.text);
@@ -164,8 +159,8 @@ test('review --rework 生成的返工文档使用模板并填入迭代信息', a
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
-      'version: 1', 'name: standard', 'nodes:',
-      '  - id: discovery', '    name: 调研', '    type: agent', '    taskSplit: true',
+      'version: 2', 'name: standard', 'nodes:',
+      '  - id: discovery', '    name: 调研', '    type: agent', '    tasks: { mode: plan }',
       '    outputs:', '      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }', '',
     ].join('\n'));
     assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--docs-root', 'docs').status, 0);

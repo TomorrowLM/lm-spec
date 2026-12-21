@@ -142,7 +142,7 @@ test('Codex 仅在 thread.started 回报相同 thread_id 时确认恢复', async
   assert.equal(launchCount, 0);
 });
 
-test('Codex 子代理交接包包含完整技能与 MCP 信息，且不启动嵌套 CLI', async () => {
+test('Codex 子代理交接包传技能路径与 MCP 信息，不复制技能正文或启动嵌套 CLI', async () => {
   let launches = 0;
   const adapter = createCodexAdapter({ launch: async () => { launches++; throw new Error('不得启动嵌套 Codex'); } });
   const handoff = await adapter.prepareSubagentHandoff({
@@ -157,7 +157,9 @@ test('Codex 子代理交接包包含完整技能与 MCP 信息，且不启动嵌
   });
   assert.equal(handoff.status, 'handoff');
   assert.equal(handoff.tool, 'codex-native-subagent');
-  assert.match(handoff.arguments.prompt, /先写失败测试，再实现/);
+  assert.match(handoff.arguments.prompt, /C:\/skills\/tdd\/SKILL\.md/);
+  assert.doesNotMatch(handoff.arguments.prompt, /先写失败测试，再实现/);
+  assert.deepEqual(handoff.metadata.skills, [{ name: 'test-driven-development', path: 'C:/skills/tdd/SKILL.md' }]);
   assert.match(handoff.arguments.prompt, /yunxiao__get_work_item/);
   assert.match(handoff.instructions, /不要启动 codex exec/);
   assert.match(handoff.instructions, /gitnexus/);

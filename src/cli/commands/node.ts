@@ -1,14 +1,14 @@
 import { reworkPath } from '../../documents/design/context.js';
 import { taskReworkCount } from '../../tasks/state.js';
 import type { Ledger, NodeResult } from '../../storage/ledger/types.js';
-import { activeNode } from '../../nodes/conditions.js';
+import { activeNode } from '../../nodes/shared/conditions.js';
 import { deriveFlowView } from '../../controller/flow-state.js';
 import type { DesignContext } from '../../documents/design/context.js';
-import { nodeOutputPaths } from '../../nodes/outputs.js';
-import { buildNodePrompt } from '../../nodes/prompt.js';
+import { nodeOutputPaths } from '../../nodes/shared/outputs.js';
+import { buildNodePrompt } from '../../nodes/shared/prompt.js';
 import { runOperation } from '../../runtime/client.js';
 import { currentLedger, output, requirePosition, resolveDesign, syncNodeStatuses } from '../shared.js';
-import type { ParsedArgs } from '../args.js';
+import { hasFlag, type ParsedArgs } from '../args.js';
 
 function submission(context: DesignContext, ledger: Ledger) {
   const files = Object.fromEntries(
@@ -22,15 +22,27 @@ function submission(context: DesignContext, ledger: Ledger) {
 /** Print the exact node-specific instruction card so the agent can show and reuse it in chat. */
 export async function commandNodePrompt(root: string, parsed: ParsedArgs): Promise<void> {
   const context: DesignContext = await resolveDesign(root, parsed, 'node prompt');
-  const nodeId = requirePosition(parsed, 0, 'node prompt', '<node> [--design <slug>]');
+  const { ledger } = await currentLedger(root, context);
+  const view = deriveFlowView(ledger, context.flow);
+  let nodeId: string;
+  if (hasFlag(parsed.flags, 'next')) {
+    if (parsed.positional.length) throw new Error('node prompt --next 不接受节点名称；请去掉节点参数');
+    const candidates = view.nodes.filter(node => node.status === 'ready' || node.status === 'waiting');
+    if (candidates.length !== 1) {
+      const ids = candidates.map(node => node.id);
+      throw new Error(ids.length
+        ? `当前有多个可处理节点：${ids.join('、')}；请指定 lm-spec node prompt <节点>`
+        : '当前没有可生成输入卡的 ready 或 waiting 节点');
+    }
+    nodeId = candidates[0].id;
+  } else nodeId = requirePosition(parsed, 0, 'node prompt', '<node> [--design <slug>]');
   const definition = context.flow.nodes.find((node) => node.id === nodeId);
   if (!definition) throw new Error(`流程 ${context.flowName} 中不存在节点 ${nodeId}`);
-  const { ledger } = await currentLedger(root, context);
-  const nodeView = deriveFlowView(ledger, context.flow).nodes.find((node) => node.id === nodeId);
-  const expected = ['human', 'approval'].includes(definition.type) ? 'waiting' : 'ready';
+  const nodeView = view.nodes.find((node) => node.id === nodeId);
+  const expected = definition.type === 'human' ? 'waiting' : 'ready';
   if (
     nodeView?.status !== expected &&
-    !(definition.protocol === 2 && ['blocked', 'failed'].includes(nodeView?.status ?? ''))
+    !['blocked', 'failed'].includes(nodeView?.status ?? '')
   )
     throw new Error(
       `节点 ${nodeId} 当前为 ${nodeView?.status ?? 'pending'}；生成输入要求节点处于 ${expected} 状态`
@@ -62,20 +74,42 @@ export async function commandNodeInput(root: string, parsed: ParsedArgs): Promis
     nodeId,
     submission: submission(context, ledger),
     answers: answers as Record<string, unknown>,
-    definition: {
-      ...(definition.userInputs !== undefined ? { userInputs: definition.userInputs } : {}),
-      ...(definition.resourceSelection !== undefined ? { resourceSelection: definition.resourceSelection } : {}),
-      ...(definition.prerequisites !== undefined ? { prerequisites: definition.prerequisites } : {}),
-    },
   });
   const recorded = updated.nodes.find((n) => n.id === nodeId)!;
   const effective = activeNode(recorded, updated);
+  const updatedView = deriveFlowView(updated, context.flow);
+  const previousView = deriveFlowView(ledger, context.flow);
+  const nextActionsChanged = JSON.stringify(previousView.nextActions) !== JSON.stringify(updatedView.nextActions);
+  const full = hasFlag(parsed.flags, 'full');
+  let promptNodeId: string | undefined;
+  let promptCandidates: string[] | undefined;
+  if (hasFlag(parsed.flags, 'prompt')) {
+    const current = updatedView.nodes.find((node) => node.id === nodeId);
+    if (current && ['ready', 'waiting'].includes(current.status)) {
+      promptNodeId = nodeId;
+    } else {
+      const candidates = updatedView.nodes.filter((node) => node.id !== nodeId && ['ready', 'waiting'].includes(node.status));
+      if (candidates.length === 1) promptNodeId = candidates[0].id;
+      else promptCandidates = candidates.map((node) => node.id);
+    }
+  }
+  const promptDefinition = promptNodeId ? context.flow.nodes.find((node) => node.id === promptNodeId) : undefined;
+  const promptLedgerNode = promptDefinition ? activeNode(promptDefinition, updated) : undefined;
   output({
     status: recorded.status,
     missingResources: effective.missingResources,
-    next: deriveFlowView(updated, context.flow).nextActions,
+    flowStatus: updatedView.flowStatus,
+    answerKeys: Object.keys(recorded.inputAnswers ?? {}),
+    nextActionsChanged,
+    ...(full || nextActionsChanged ? { next: updatedView.nextActions } : {}),
     message: `节点用户输入已保存：${nodeId}`,
-    answers: updated.nodes.find((item) => item.id === nodeId)?.inputAnswers ?? {},
+    ...(full ? { answers: recorded.inputAnswers ?? {} } : {}),
+    ...(hasFlag(parsed.flags, 'prompt') ? {
+      ...(promptDefinition && promptLedgerNode ? {
+        promptNode: promptNodeId,
+        prompt: buildNodePrompt(context, updated, promptLedgerNode),
+      } : { promptCandidates }),
+    } : {}),
   });
 }
 
@@ -85,7 +119,7 @@ export async function commandNodeComplete(root: string, parsed: ParsedArgs): Pro
   const nodeId = requirePosition(parsed, 0, 'node complete', '<node> [--design <slug>]');
   const definition = context.flow.nodes.find((node) => node.id === nodeId);
   if (!definition) throw new Error(`流程 ${context.flowName} 中不存在节点 ${nodeId}`);
-  if (!['agent', 'check'].includes(definition.type))
+  if (definition.type !== 'agent')
     throw new Error(`节点 ${nodeId} 类型为 ${definition.type}，不能使用 node complete`);
   if (definition.taskExecution === true || (definition.taskSplit === true && definition.taskTarget === undefined))
     throw new Error(`节点 ${nodeId} 是编码 task 节点；完成状态由所属 task 的 review 推导`);

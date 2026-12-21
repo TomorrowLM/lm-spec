@@ -64,16 +64,16 @@ test('明确选择的资源写入团队默认；流程源声明保持解耦', as
     const swaggerFlow = parse(await readFile(path.join(swaggerProject, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8'));
     assert.equal(swaggerFlow.nodes.find(node => node.id === 'p2-summary').resources.items.find(item => item.type==='mcp' && item.name === 'lm-swagger').name, 'lm-swagger');
 
-    const original = 'name: custom\nvariables: { skill: api-contract, server: swagger }\nnodes:\n  - id: a\n    type: agent\n    prerequisites:\n      skills: ["{flow.skill}"]\n      mcp: ["{flow.server}"]\n';
+    const original = 'version: 2\nname: custom\nvariables: { skill: api-contract, server: swagger }\nnodes:\n  - id: a\n    type: agent\n    resources: { mode: all, items: [{ type: skill, name: "{flow.skill}" }, { type: mcp, name: "{flow.server}" }] }\n';
     const existingFlow = path.join(existing, '.spec', 'flows', 'custom.yaml');
     await writeFile(existingFlow, original);
     const conflict = await previewInit(existing, { flows: ['custom'], defaultFlow: 'custom', agentsMd: 'skip', templates: 'skip', selectedResources: { skills: [], mcps: [] } });
     assert.deepEqual(conflict.removed, [], '已有流程资源声明不受本机选择影响');
-    assert.deepEqual(conflict.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
+    assert.deepEqual(conflict.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: [{ server: 'swagger' }], resourceInstructions: [] });
     await applyInit(existing, conflict);
     assert.equal(await readFile(existingFlow, 'utf8'), original);
     const existingConfig = parse(await readFile(path.join(existing, '.spec', 'config.yaml'), 'utf8'));
-    assert.deepEqual(existingConfig.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: ['swagger'] });
+    assert.deepEqual(existingConfig.flowResources.custom.nodes.a, { skills: ['api-contract'], mcp: [{ server: 'swagger' }], resourceInstructions: [] });
   } finally {
     for (const [key, value] of Object.entries(previous)) value === undefined ? delete process.env[key] : process.env[key] = value;
     await cleanupWorkspace(root);

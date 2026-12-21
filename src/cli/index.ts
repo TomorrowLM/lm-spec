@@ -11,7 +11,7 @@ import { deriveFlowView, mergePlan } from '../controller/flow-state.js';
 import { runOperation } from '../runtime/client.js';
 import { runtimeEndpoint } from '../runtime/index.js';
 import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
-import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/outputs.js';
+import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/shared/outputs.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../project/init/index.js';
 import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../resources/skills/index.js';
 import { probeResources } from '../resources/probe.js';
@@ -182,13 +182,13 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '路径用 {home}、{appData}、{root}、{profile} 锚点表示，不写死本机绝对路径。',
   ],
   task: [
-    'lm-spec task start|status|next|confirm|reject|check|archive',
+    'lm-spec task start|status [--full]|next|confirm|reject|check|archive',
     'lm-spec task dispatch|submit|review|rework|resume <taskId>',
     'lm-spec task reset <taskId[,taskId...]> --note "原因" [--design <slug>]',
     'lm-spec task configure --task-scopes "taskId=绝对路径;taskId=绝对路径" --mode subagent --parallel --note "原因" [--design <slug>]',
     'lm-spec task progress <taskId> --message "..." [--source agent|host] [--host-status running|completed|failed|unknown] [--tool "..."] [--run-id <id>] [--session-id <id>] [--design <slug>]',
     'lm-spec task add <node> --title "..." [--id task-x] [--bugs BUG-001,BUG-002] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent] [--manual] [--parallel --write-scope path,...]',
-    'lm-spec task list [--status <state>]',
+    'lm-spec task list [--status <state>] [--full]',
     'lm-spec task show <taskId>',
     '',
     'tasks.mode=plan 按 target 登记到 execute 节点；普通 agent 阶段用 node complete 登记 outputs；execution.mode 选择 agent 节点执行方式，execution.parallel/group 标记同依赖的子代理并行组。',
@@ -199,8 +199,9 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '仅用于 bugfix 流程；按 bugfix/bug-record 模板创建单 Bug 文档，并登记到需求 tasks.json 的 bugs 列表。',
   ],
   node: [
-    'lm-spec node prompt <node> [--design <slug>]   输出就绪节点输入卡，执行前原文展示到聊天窗',
-    'lm-spec node input <node> --answers-json <JSON> [--design <slug>]   校验并保存聊天窗收集的节点输入',
+    'lm-spec node prompt <node> [--design <slug>]   输出指定节点执行卡',
+    'lm-spec node prompt --next [--design <slug>]   唯一节点就绪时一步获取当前执行卡',
+    'lm-spec node input <node> --answers-json <JSON> [--prompt] [--full] [--design <slug>]   保存当前轮答案；--prompt 附带更新后的节点卡',
     'lm-spec node complete <node> [--result-json <JSON>] [--design <slug>]   校验已声明的 outputs 并登记阶段完成',
   ],
   guide: [
@@ -226,10 +227,10 @@ const COMMAND_USAGE: Record<string, string[]> = {
     '安装用户级 Copilot agentStop hook；setup 也会自动同步。账本中仍有未审查或未解决的任务时，Copilot 会要求主 Agent 继续处理。',
   ],
   flow: [
-    'lm-spec flow wait [--design <标识>] [--interval-ms 1000] [--timeout-ms <毫秒>]',
+    'lm-spec flow wait [--design <标识>] [--interval-ms 1000] [--timeout-ms <毫秒>] [--full]',
     'lm-spec flow active-tasks            列出所有需求账本中尚未 reviewed 的任务（JSON）',
     '',
-    '等待账本出现有意义的状态变化，再返回节点、任务状态及 nextActions。普通进度心跳不会重复唤醒。',
+    '默认仅返回变化的节点和任务；nextActions 仅在变化时返回，--full 返回完整快照。普通进度心跳不会重复唤醒。',
     '默认持续等待有效账本变化；可用 --timeout-ms 设置单次等待上限（0 表示立即返回），Ctrl+C 可中断。没有运行中任务时，存在可处理动作会立即返回；仍有并行任务运行时，即使流程整体 blocked 也继续等待状态变化。',
     'DSH 可由宿主插件在子代理结束时通知主会话；没有通知 API 的宿主使用此命令轮询。',
   ],
@@ -265,7 +266,7 @@ export async function main(argv: string[]): Promise<void> {
     const handlers: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
       add: commandTaskAdd, configure: commandTaskConfigure, list: commandTaskList, show: commandTaskShow,
       reset: commandTaskReset,
-      start: commandStart, status: async (r, p) => renderStatus(r, await resolveDesign(r, p, 'status')),
+      start: commandStart, status: async (r, p) => renderStatus(r, await resolveDesign(r, p, 'status'), hasFlag(p.flags, 'full')),
       progress: commandTaskProgress,
       next: commandNext, confirm: (r, p) => commandApproval(r, p, true), reject: (r, p) => commandApproval(r, p, false),
       check: commandCheck, archive: commandArchive, dispatch: commandDispatch, submit: commandSubmit,

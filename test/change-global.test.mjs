@@ -64,8 +64,8 @@ test('change global 更新团队流程资源和推荐 Agent，但保留本机流
     ].join('\n');
     await writeFile(path.join(spec, 'config.yaml'), configBefore);
     await writeFile(path.join(spec, 'user.yaml'), userBefore);
-    const alphaFlow = 'version: 1\nname: alpha\ntitle: Alpha\nnodes:\n  - id: alpha-node\n    name: Alpha\n    type: agent\n    prerequisites: { skills: [alpha], mcp: [{ server: alpha-mcp, required: true }] }\n';
-    const betaFlow = 'version: 1\nname: beta\ntitle: Beta\nnodes:\n  - id: beta-node\n    name: Beta\n    type: agent\n    prerequisites: { skills: [beta], mcp: [{ server: beta-mcp, required: true }] }\n';
+    const alphaFlow = 'version: 2\nname: alpha\ntitle: Alpha\nnodes:\n  - id: alpha-node\n    name: Alpha\n    type: agent\n    resources:\n      mode: all\n      items: [{ type: skill, name: alpha }, { type: mcp, name: alpha-mcp, required: true }]\n';
+    const betaFlow = 'version: 2\nname: beta\ntitle: Beta\nnodes:\n  - id: beta-node\n    name: Beta\n    type: agent\n    resources:\n      mode: all\n      items: [{ type: skill, name: beta }, { type: mcp, name: beta-mcp, required: true }]\n';
     await writeFile(path.join(spec, 'flows', 'alpha.yaml'), alphaFlow);
     await writeFile(path.join(spec, 'flows', 'beta.yaml'), betaFlow);
 
@@ -97,7 +97,7 @@ test('change global 更新团队流程资源和推荐 Agent，但保留本机流
     const cacheConfig = parse(await readFile(path.join(spec, '.cache', 'config.yaml'), 'utf8'));
     assert.deepEqual(cacheConfig.flows, { enabled: ['alpha'], default: 'alpha' });
     const cachedFlow = parse(await readFile(path.join(spec, '.cache', 'flow', 'alpha.yaml'), 'utf8'));
-    assert.deepEqual(cachedFlow.nodes[0].prerequisites.skills, ['alpha']);
+    assert.deepEqual(cachedFlow.nodes[0].resources.items.filter(item => item.type === 'skill').map(item => item.name), ['alpha']);
     assert.deepEqual(JSON.parse(await readFile(path.join(root, '.vscode', 'mcp.json'), 'utf8')), mcpConfig);
   } finally {
     await cleanupWorkspace(root);
@@ -124,11 +124,11 @@ test('change global 首次启用内置流程时复制模板且不覆盖个人 Ag
     const bundledFlow = await readFile(new URL('../assets/flows/front-end.yaml', import.meta.url), 'utf8');
     const parsedFlow = parse(bundledFlow);
     const skills = [...new Set(parsedFlow.nodes.flatMap(node => {
-      const declared = node.resources?.items.filter(i=>i.type==='skill') ?? node.resourceSelection?.skills ?? node.prerequisites?.skills ?? [];
+      const declared = node.resources?.items.filter(i=>i.type==='skill') ?? [];
       return declared.map(item => typeof item === 'string' ? item : item.name);
     }))];
     const mcps = [...new Set(parsedFlow.nodes.flatMap(node => {
-      const declared = node.resources?.items.filter(i=>i.type==='mcp').map(i=>i.name) ?? node.resourceSelection?.mcp ?? node.prerequisites?.mcp ?? [];
+      const declared = node.resources?.items.filter(i=>i.type==='mcp').map(i=>i.name) ?? [];
       return declared.map(item => typeof item === 'string' ? item : item.server);
     }))];
     for (const skill of skills) {
@@ -153,7 +153,7 @@ test('change global 首次启用内置流程时复制模板且不覆盖个人 Ag
       'resources: { skills: [], mcps: [], skillInstall: shared, mcpMode: local, mcpTargets: [{ agent: copilot, scope: project }] }',
       '',
     ].join('\n'));
-    await writeFile(path.join(spec, 'flows', 'standard.yaml'), 'version: 1\nname: standard\ntitle: Custom standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
+    await writeFile(path.join(spec, 'flows', 'standard.yaml'), 'version: 2\nname: standard\ntitle: Custom standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
 
     const preview = spawnSync(process.execPath, [bin, 'change', 'global', '--flows', 'front-end', '--default-flow', 'front-end', '--agent', 'codex', '--preview', '--cwd', root], {
       encoding: 'utf8', env, timeout: 20000,
@@ -168,7 +168,7 @@ test('change global 首次启用内置流程时复制模板且不覆盖个人 Ag
     assert.equal(applied.status, 0, `${applied.stdout}\n${applied.stderr}`);
     assert.equal(await readFile(path.join(spec, 'flows', 'front-end.yaml'), 'utf8'), bundledFlow);
     assert.match(applied.stdout, /\.spec\/flows\/front-end\.yaml/);
-    assert.equal(await readFile(path.join(spec, 'flows', 'standard.yaml'), 'utf8'), 'version: 1\nname: standard\ntitle: Custom standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
+    assert.equal(await readFile(path.join(spec, 'flows', 'standard.yaml'), 'utf8'), 'version: 2\nname: standard\ntitle: Custom standard\nnodes: [{ id: work, name: Work, type: agent }]\n');
     const config = parse(await readFile(path.join(spec, 'config.yaml'), 'utf8'));
     assert.equal(config.agents.recommended, 'codex');
     const user = parse(await readFile(path.join(spec, 'user.yaml'), 'utf8'));

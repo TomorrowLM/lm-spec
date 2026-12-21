@@ -130,20 +130,22 @@ test('项目已有流程副本时不覆盖，但缺失资源不登记且提示�
     await writeFile(mcpConfig, JSON.stringify({ servers: { 'present-mcp': {} } }));
     await mkdir(path.join(project, '.spec', 'flows'), { recursive: true });
     const flow = [
+      'version: 2',
       'name: custom',
       'nodes:',
       '  - id: design',
       '    type: agent',
-      '    prerequisites:',
+      '    resources:',
+      '      mode: all',
+      '      items:',
       '      # 保留注释，验证剔除不破坏文件其余内容',
-      '      skills: [present-skill, absent-skill]',
-      '      mcp:',
-      '        - { server: present-mcp, tools: [a], required: true }',
-      '        - { server: absent-mcp, tools: [b], required: false }',
+      '        - { type: skill, name: present-skill }',
+      '        - { type: skill, name: absent-skill }',
+      '        - { type: mcp, name: present-mcp, tools: [a], required: true }',
+      '        - { type: mcp, name: absent-mcp, tools: [b], required: false }',
       '  - id: only-missing',
       '    type: agent',
-      '    prerequisites:',
-      '      skills: [absent-skill]',
+      '    resources: { mode: all, items: [{ type: skill, name: absent-skill }] }',
       '',
     ].join('\n');
     await writeFile(path.join(project, '.spec', 'flows', 'custom.yaml'), flow);
@@ -152,15 +154,15 @@ test('项目已有流程副本时不覆盖，但缺失资源不登记且提示�
       flows: ['custom'], defaultFlow: 'custom', agentsMd: 'skip', templates: 'skip',
     });
     assert.deepEqual(preview.removed, [], '初始化不改写流程源文件');
-    assert.deepEqual(preview.flowResources.custom.nodes.design, { skills: ['present-skill', 'absent-skill'], mcp: [{ server: 'present-mcp', tools: ['a'], required: true }, { server: 'absent-mcp', tools: ['b'], required: false }] });
-    assert.deepEqual(preview.flowResources.custom.nodes['only-missing'], { skills: ['absent-skill'], mcp: [] });
+    assert.deepEqual(preview.flowResources.custom.nodes.design, { skills: ['present-skill', 'absent-skill'], mcp: [{ server: 'present-mcp', tools: ['a'], required: true }, { server: 'absent-mcp', tools: ['b'], required: false }], resourceInstructions: [] });
+    assert.deepEqual(preview.flowResources.custom.nodes['only-missing'], { skills: ['absent-skill'], mcp: [], resourceInstructions: [] });
 
     await applyInit(project, preview);
     assert.equal(await readFile(path.join(project, '.spec', 'flows', 'custom.yaml'), 'utf8'), flow, '已有副本必须原样保留');
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
     assert.ok(teamConfig.resources.skills.includes('absent-skill'), '团队资源集保留源流程依赖');
     assert.ok(teamConfig.resources.mcps.includes('absent-mcp'), '团队资源集保留源流程依赖');
-    assert.deepEqual(teamConfig.flowResources.custom.nodes.design, { skills: ['present-skill', 'absent-skill'], mcp: [{ server: 'present-mcp', tools: ['a'], required: true }, { server: 'absent-mcp', tools: ['b'], required: false }] });
+    assert.deepEqual(teamConfig.flowResources.custom.nodes.design, { skills: ['present-skill', 'absent-skill'], mcp: [{ server: 'present-mcp', tools: ['a'], required: true }, { server: 'absent-mcp', tools: ['b'], required: false }], resourceInstructions: [] });
   } finally {
     restore(previous);
     await cleanupWorkspace(root);
@@ -176,7 +178,7 @@ test('全部资源可用时不生成流程副本，内置模板保持原样', as
     await writeSkill(shared, 'present-skill');
     await writeFile(mcpConfig, JSON.stringify({ mcpServers: { 'present-mcp': {} } }));
     await mkdir(path.join(project, '.spec', 'flows'), { recursive: true });
-    const flow = 'name: custom\nnodes:\n  - id: design\n    type: agent\n    prerequisites:\n      skills: [present-skill]\n      mcp: [present-mcp]\n';
+    const flow = 'version: 2\nname: custom\nnodes:\n  - id: design\n    type: agent\n    resources: { mode: all, items: [{ type: skill, name: present-skill }, { type: mcp, name: present-mcp }] }\n';
     await writeFile(path.join(project, '.spec', 'flows', 'custom.yaml'), flow);
     const preview = await previewInit(project, { flows: ['custom'], defaultFlow: 'custom', agentsMd: 'skip', templates: 'skip' });
     assert.deepEqual(preview.removed, []);

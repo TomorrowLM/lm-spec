@@ -16,10 +16,11 @@ export async function waitForFlowChange(input: {
 }): Promise<FlowWaitResult> {
   const startedAt = Date.now();
   let current = await readLedger(input.ledgerFile);
+  const baselineLedger = current;
   // A blocked sibling can make the whole flow actionable while parallel tasks still run.
   // In that case the caller must keep observing the ledger instead of returning immediately.
   if (hasActionableWork(current, input.flow) && !hasInFlightTasks(current)) {
-    return { reason: 'actionable', changed: false, waitedMs: 0, ledger: current };
+    return { reason: 'actionable', changed: false, waitedMs: 0, baselineLedger, ledger: current };
   }
   const baseline = flowStateSignature(current, input.flow);
   const deadline = input.timeoutMs === undefined ? Number.POSITIVE_INFINITY : startedAt + input.timeoutMs;
@@ -28,8 +29,8 @@ export async function waitForFlowChange(input: {
     await new Promise(resolve => setTimeout(resolve, Math.min(input.intervalMs, Math.max(1, deadline - Date.now()))));
     current = await readLedger(input.ledgerFile);
     if (flowStateSignature(current, input.flow) !== baseline) {
-      return { reason: 'state_changed', changed: true, waitedMs: Date.now() - startedAt, ledger: current };
+      return { reason: 'state_changed', changed: true, waitedMs: Date.now() - startedAt, baselineLedger, ledger: current };
     }
   }
-  return { reason: 'timeout', changed: false, waitedMs: Date.now() - startedAt, ledger: current };
+  return { reason: 'timeout', changed: false, waitedMs: Date.now() - startedAt, baselineLedger, ledger: current };
 }
