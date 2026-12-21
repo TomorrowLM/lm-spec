@@ -8,7 +8,7 @@ import { runOperation } from '../runtime/client.js';
 export async function advanceDocumentNodes(root: string, context: DesignContext, target: string, advanced: string[]): Promise<void> {
   const relative = await ledgerPath(context);
   const ledger = await syncNodeStatuses(root, context, relative);
-  const pending = ledger.nodes.filter(node => node.type === 'doc' && node.status === 'ready');
+  const pending = ledger.nodes.filter(node => (node.type === 'doc'||node.action==='guide.sync') && node.status === 'ready');
   for (const node of pending) {
     const declaration = context.flow.nodes.find(item => item.id === node.id);
     if (!declaration) continue;

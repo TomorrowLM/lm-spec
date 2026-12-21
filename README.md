@@ -75,29 +75,52 @@ lm-spec init
 
 流程节点在每个 `outputs[]` 中显式填写完整模板 ID。所有内置模板都按流程或用途命名，例如 `standard/requirements`、`front-end/feature-design` 和 `guide/capability`；项目地图默认写入 `docs/guide/`，由 `.spec/project.yaml` 的 `output.guide` 配置路径。项目可在 `.spec/templates/guide/` 定制地图模板。初始化时复制所选流程声明的模板；可用 `lm-spec template guide/capability` 查看骨架。
 
-节点的技能、MCP、工具、执行顺序及用户输入统一写在 `resourceSelection` 下。`mode` 可设为 `choose`（询问用户）、`all`（使用全部声明资源）或 `none`（不启用资源）；`skills`、`mcp`、`tools` 分别声明资源，`order` 用 `skill:<name>`、`mcp:<server>`、`tool:<name>` 指定执行顺序。资源专属说明和输入放在对应技能或 MCP 项内；`resourceSelection.inputs` 只放与具体资源无关的通用输入。旧流程的 `prerequisites`、`resourceInstructions` 和 `userInputs` 仍可读取；新格式不使用 `steps`。
+## 流程节点与资源
+
+流程文件使用 `version: 2`。按依赖进入节点，在 `node prompt` 查看可回答的问题、上游产物和条件资源。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
+
+| 配置 | 运行含义 |
+| --- | --- |
+| `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
+| `dependsOn`、`references` | 前者控制就绪并提供直接上游输入，后者补充其他祖先产物。任务结果、确认记录和普通输出按来源推导 |
+| `execution` | 阶段使用 `inline` 或 `subagent`。编码节点的执行方式由每条任务单独决定 |
+| `tasks` | `mode: plan` 允许登记任务。指定 `target` 时归属下游 `mode: execute` 节点，省略时由本节点执行。`executionModeRequired: true` 要求显式选择方式 |
+| `interactions` | 按序提问，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
+| `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
+| `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
+| `transitions` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交 |
+
+`when` 对多个键取交集，单个键的候选数组表示任选其一。支持 `answers.<字段>`、`result.status`、`nodes.<上游ID>.answers.<字段>`、`config.<路径>` 和 `output.<路径>`。配置条件只比较标量。下例只在选择自动或混合验收时要求浏览器技能。
 
 ```yaml
-- id: p1-discovery
+- id: verify
+  name: 回归验证
   type: agent
-  resourceSelection:
-    mode: choose
-    skills: [brainstorming]
-    mcp:
-      - server: yunxiao
-        tools: [get_work_item, get_workitem_file]
-        required: false
-        inputs:
-          - { id: workItemId, label: 云效工作项 ID, type: text, required: false }
-      - server: figma
-        tools: [get_node]
-        required: false
-        inputs:
-          - { id: figmaReference, label: Figma 设计稿地址或节点 ID, type: text, required: true }
-    tools: [read, search]
-    order: [skill:brainstorming, mcp:yunxiao, mcp:figma, tool:read, tool:search]
-    inputs: []
+  interactions:
+    - id: validationMode
+      type: select
+      label: 请选择验收方式
+      options:
+        - { value: automatic, label: 自动 }
+        - { value: manual, label: 人工 }
+        - { value: mixed, label: 混合 }
+  resources:
+    mode: all
+    items:
+      - type: skill
+        name: browser-verification
+        required: true
+        when:
+          answers.validationMode: [automatic, mixed]
+  instructions: 按选择执行并记录验证证据。
+  transitions:
+    - when: { result.status: passed }
+      action: complete
+    - when: { result.status: [failed, blocked] }
+      action: pause
 ```
+
+交互答案可分次提交，改变选择会清除失效答案。`answers.resources` 使用 `skill:名称`、`mcp:名称`、`tool:名称` 或独占的 `all`、`none`。检查器只接收本次需求实际改动且仍存在的文件路径。排除无关改动和删除项，无法限定范围时记录未验证。不得用全仓 lint、类型检查或构建替代。`.cache/flow` 只包含可用资源，缺失诊断以 `node prompt` 为准。MCP 服务名登记不代表已连通。
 
 ## 团队配置与个人配置
 
@@ -188,7 +211,7 @@ lm-spec task confirm discovery-approval --note "需求范围已确认"
 lm-spec node complete design-and-plan
 lm-spec task confirm plan-approval --note "方案和计划已确认"
 
-# 在 taskSplit 规划节点登记编码 task；可用 --mode 明确记录执行方式
+# 在 tasks.mode 为 plan 的规划节点登记编码 task；可用 --mode 明确记录执行方式
 lm-spec task add implementation --title "实现登录功能" --id task-0001 --mode inline --write-scope src/pages/login
 
 # 按任务说明交给当前会话内联执行
@@ -248,11 +271,40 @@ lm-spec task confirm discovery-approval --note "需求范围已确认"
 
 任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent），通过 `task add --mode inline|subagent` 传入并由 CLI 写入账本。节点声明 `executionModeRequired: true` 时必须明确选择；派发时 CLI 按账本中的模式执行。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
 
-`tasks.json` 中，`nodes` 记录流程阶段或确认门禁，`tasks` 只记录编码实现工作。普通 agent/check 阶段写入 `outputs` 后用 `lm-spec node complete` 登记完成；没有 outputs 的阶段也可登记完成。`taskSplit: true` 的规划节点可登记编码 task，配置 `taskTarget` 时任务归属目标执行节点；`taskExecution: true` 的节点根据所属 task 的执行和审查状态推进。例如列表任务已审查通过、详情任务仍在运行时，执行节点仍显示 `running`。确认节点由确认操作推进，不派发执行任务。
+`tasks.json` 中的 `nodes` 表示阶段与门禁，`tasks` 仅表示编码任务。普通阶段用 `node complete` 登记产出，任务执行节点由所属 task 的审查结果推进。
 
 `writeScope` 是任务计划修改的项目内文件或目录。例如 `src/pages/users/list` 与 `src/pages/users/detail` 不重叠；`src/pages/users` 与前者存在父子包含，不能同时派发。该检查不覆盖接口或数据库等非文件共享资源，需要在拆分任务时另外判断。节点与任务的关系和流程图见 [设计文档](./DESIGN.md#71-账本结构)。
 
-实际可执行节点、任务和确认点以所选流程、当前账本状态与 `lm-spec task next` 的输出为准。只有流程节点声明 `taskSplit: true` 才会提示创建编码 task；`taskTarget` 指定任务归属，`taskExecution: true` 标记任务执行节点。未配置 `taskTarget` 的旧流程仍允许任务直接归属 taskSplit 节点。Copilot、DSH 的自动派发还取决于当前宿主和适配器是否可用。
+按 `lm-spec task next` 选择下一步。实际派发能力取决于当前宿主与适配器。
+
+### 代码审查、验证与返工
+
+下面是 standard 流程的示例。每步先查看 `lm-spec task next` 并运行相应的 `node prompt`，只在用户已给出决定、证据已写入后提交。交互可分次回答，重新读取输入卡查看新增问题。
+
+```powershell
+lm-spec node complete review --result-json '{"status":"passed"}'
+lm-spec node input verification --answers-json '{"validationMode":"manual"}'
+# 等待人工反馈并写入本轮验收记录
+lm-spec node complete verification --result-json '{"status":"partial","reason":"仅验证 Windows"}'
+lm-spec node input verification-approval --answers-json '{"decision":"accept"}'
+```
+
+验收确认有三个互斥选择。`accept` 接受当前结论，`supplement` 返回验证阶段，`rework` 对选中的编码任务返工。下例是其他分支，不能在已接受后继续执行。
+
+```powershell
+# 只补测，不修改代码
+lm-spec node input verification-approval --answers-json '{"decision":"supplement","reason":"补测空列表"}'
+
+# 或者选择返工。先查看待选任务，再填写任务和原因
+lm-spec node input verification-approval --answers-json '{"decision":"rework"}'
+lm-spec node prompt verification-approval
+lm-spec node input verification-approval --answers-json '{"tasks":["task-0001"],"reason":"保存后列表未刷新"}'
+lm-spec task rework task-0001
+```
+
+审查或验证发现代码问题时，用 `--result-json '{"status":"failed","tasks":["task-0001"],"reason":"保存后列表未刷新"}'` 提交。CLI 创建返工文档，重置相关下游阶段，保留历史。按原会话续接并用新 runId 提交，再审查任务、更新证据、重新验收。缺少环境时提交 `blocked` 及原因，处理后用 `lm-spec node input <节点> --answers-json '{}'` 恢复，再查询状态。
+
+项目地图先运行 `guide preview`。得到用户许可后使用 `task confirm guide-approval --note "同意更新"`，再运行 `guide apply --design <需求标识>`。最后写入 README，并完成交付摘要和交付确认。前端流程使用 `p6-guide-approval` 和 `p6-delivery`。
 
 ## MCP 接入
 
@@ -301,8 +353,9 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task reject` | 拒绝流程确认点 |
 | `lm-spec task check` | 检查流程状态和产物 |
 | `lm-spec task archive` | 查看归档计划，当前不自动移动文件 |
-| `lm-spec task add` | 在声明 `taskSplit: true` 的规划节点添加 task；可通过 `taskTarget` 指向执行节点 |
-| `lm-spec node complete` | 校验阶段输出并登记非 task 节点完成 |
+| `lm-spec task add` | 在 `tasks.mode: plan` 节点登记任务，`tasks.target` 指向执行节点 |
+| `lm-spec node input <node> --answers-json <JSON>` | 保存回答并处理人工决策 |
+| `lm-spec node complete <node> [--result-json <JSON>]` | 校验产物并处理业务结论 |
 | `lm-spec task list` | 查看子任务列表 |
 | `lm-spec task show` | 查看单个任务和执行说明 |
 | `lm-spec task dispatch` | 将任务派发到宿主或交给主会话内联执行 |

@@ -191,7 +191,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'lm-spec task list [--status <state>]',
     'lm-spec task show <taskId>',
     '',
-    'taskSplit 节点可按 taskTarget 将编码 task 登记到 taskExecution 节点；普通 agent/check 阶段用 node complete 登记 outputs；execution.mode 选择 agent 节点执行方式，execution.parallel/group 标记同依赖的子代理并行组。',
+    'tasks.mode=plan 按 target 登记到 execute 节点；普通 agent 阶段用 node complete 登记 outputs；execution.mode 选择 agent 节点执行方式，execution.parallel/group 标记同依赖的子代理并行组。',
   ],
   bug: [
     'lm-spec bug add --source-id <云效工作项ID> --title "..." [--url <工作项地址>] [--design <slug>]',
@@ -201,7 +201,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
   node: [
     'lm-spec node prompt <node> [--design <slug>]   输出就绪节点输入卡，执行前原文展示到聊天窗',
     'lm-spec node input <node> --answers-json <JSON> [--design <slug>]   校验并保存聊天窗收集的节点输入',
-    'lm-spec node complete <node> [--design <slug>]   校验已声明的 outputs 并登记阶段完成',
+    'lm-spec node complete <node> [--result-json <JSON>] [--design <slug>]   校验已声明的 outputs 并登记阶段完成',
   ],
   guide: [
     'lm-spec guide preview --target <相对 guide 目录路径> --content "..." | --file <f>',

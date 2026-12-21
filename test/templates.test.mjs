@@ -31,7 +31,7 @@ test('init 按流程命名空间复制模板，项目覆盖只影响对应流程
     assert.equal(projectSettings.output.root, 'docs');
     assert.deepEqual(projectSettings.variables, {});
     await assert.rejects(() => readFile(path.join(root, '.spec', 'variables.yaml'), 'utf8'), { code: 'ENOENT' });
-    for (const name of ['feature-design', 'task-result', 'rework', 'evidence']) {
+    for (const name of ['feature-design', 'task-result', 'rework', 'review', 'verification']) {
       assert.ok(init.json.created.includes(`.spec/templates/front-end/${name}.md`), `未复制模板 front-end/${name}`);
       assert.match(await readFile(path.join(root, '.spec', 'templates', 'front-end', `${name}.md`), 'utf8'), /#\s/);
     }
@@ -82,7 +82,7 @@ test('upgrade 只同步 config.flows.enabled 流程及其引用的模板', async
     await writeFile(configFile, `${initialConfig.trimEnd()}\nagents:\n  recommended: copilot\noutput:\n  root: docs-legacy\n  features: { dir: old-pages }\n  design: { dir: old-design }\n`, 'utf8');
     await rm(projectFile, { force: true }); // 模拟旧项目仍把输出配置留在 config.yaml。
     const builtinTemplate = path.join(root, '.spec', 'templates', 'front-end', 'feature-design.md');
-    const missingTemplate = path.join(root, '.spec', 'templates', 'front-end', 'evidence.md');
+    const missingTemplate = path.join(root, '.spec', 'templates', 'front-end', 'verification.md');
     const customTemplate = path.join(root, '.spec', 'templates', 'custom', 'review.md');
     await mkdir(path.dirname(builtinTemplate), { recursive: true });
     await writeFile(builtinTemplate, '# local edit\n');
@@ -90,12 +90,12 @@ test('upgrade 只同步 config.flows.enabled 流程及其引用的模板', async
     await writeFile(customTemplate, '# team custom\n');
     const upgraded = cli(root, 'upgrade');
     assert.equal(upgraded.status, 0, upgraded.text);
-    assert.ok(upgraded.json.updated.includes('.spec/templates/front-end/evidence.md'), 'upgrade 应补齐启用流程引用的缺失模板');
+    assert.ok(upgraded.json.updated.includes('.spec/templates/front-end/verification.md'), 'upgrade 应补齐启用流程引用的缺失模板');
     assert.ok(await readFile(path.join(root, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
     await assert.rejects(() => readFile(path.join(root, '.spec', 'flows', 'standard.yaml'), 'utf8'), { code: 'ENOENT' });
     await assert.rejects(() => readFile(path.join(root, '.spec', 'templates', 'standard', 'requirements.md'), 'utf8'), { code: 'ENOENT' });
     assert.match(await readFile(builtinTemplate, 'utf8'), /需求概述/);
-    assert.match(await readFile(missingTemplate, 'utf8'), /节点证据/);
+    assert.match(await readFile(missingTemplate, 'utf8'), /验证与验收/);
     assert.equal(await readFile(customTemplate, 'utf8'), '# team custom\n');
     assert.match(await readFile(configFile, 'utf8'), /recommended: copilot/, 'upgrade 必须保留团队推荐 Agent');
     const projectSettings = parse(await readFile(projectFile, 'utf8'));

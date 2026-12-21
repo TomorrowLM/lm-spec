@@ -1,0 +1,167 @@
+import type { FlowDefinition, PlainObject } from './types.ts';
+
+export function selectionFor(items: PlainObject[], mode: string, inputs: PlainObject[]) {
+  return {
+    mode,
+    inputs,
+    order: items.map((i) => i.type + ':' + i.name),
+    skills: items.filter((i) => i.type === 'skill').map(({ type, ...skill }) => skill),
+    mcp: items.filter((i) => i.type === 'mcp').map(({ type, name, ...entry }) => ({ server: name, ...entry })),
+    tools: items.filter((i) => i.type === 'tool').map((i) => i.name),
+  };
+}
+
+// 只生成内部执行字段。模板和执行缓存保留同一份公开协议。
+export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
+  if (flow.version !== 2) return;
+  const nodes = new Map(flow.nodes.map((n) => [n.id, n]));
+  for (const node of flow.nodes) {
+    const fail = (why: string) => {
+      throw Error('节点 ' + node.id + ' ' + why);
+    };
+    if (!['human', 'agent', 'action'].includes(node.type)) fail('类型无效');
+    if (node.type === 'action' ? node.action !== 'guide.sync' : node.action !== undefined)
+      fail('未知或不适用的 action');
+    for (const key of ['references', 'interactions', 'transitions', 'dependsOn']) {
+      if (node[key] !== undefined && !Array.isArray(node[key])) fail(key + ' 必须是列表');
+    }
+    if (node.transitions?.length && (node.type === 'action' || (node.tasks && !node.tasks.target)))
+      fail('此节点的结论由专用命令管理，不支持 transitions');
+    if (node.type === 'human' && !node.interactions?.length) fail('需要 interactions');
+    if (node.tasks) {
+      const { mode, target, executionModeRequired } = node.tasks;
+      if (node.type !== 'agent' || !['plan', 'execute'].includes(mode)) fail('tasks.mode 无效');
+      if (mode === 'plan') Object.assign(node, { taskSplit: true, taskTarget: target, executionModeRequired });
+      else if (target || executionModeRequired) fail('执行节点不能指定规划参数');
+      else node.taskExecution = true;
+    }
+    const ancestors = new Set<string>();
+    function visit(id: string) {
+      if (ancestors.has(id)) return;
+      ancestors.add(id);
+      for (const dep of nodes.get(id)?.dependsOn ?? []) visit(dep);
+    }
+    for (const dep of node.dependsOn ?? []) visit(dep);
+    for (const ref of node.references ?? []) if (!ancestors.has(ref)) fail('references 必须指向上游节点 ' + ref);
+    node.inputs = [...new Set<string>([...(node.dependsOn ?? []), ...(node.references ?? [])])].map((id) => {
+      const src = nodes.get(id);
+      const artifact =
+        src?.type === 'human'
+          ? 'decision'
+          : src?.tasks && !src.tasks.target
+          ? 'results'
+          : src?.outputs?.length
+          ? 'outputs'
+          : 'conversation';
+      return { node: id, artifact };
+    });
+    const items = node.resources?.items ?? [];
+    if (
+      node.resources &&
+      (!Array.isArray(node.resources.items) || !['choose', 'none', 'all'].includes(node.resources.mode))
+    )
+      fail('resources 格式无效');
+    for (const item of items) {
+      if (
+        !['skill', 'tool', 'mcp'].includes(item.type) ||
+        typeof item.name !== 'string' ||
+        !item.name.trim() ||
+        (item.required !== undefined && typeof item.required !== 'boolean')
+      )
+        fail('资源格式无效');
+    }
+    const ids = new Set((node.interactions ?? []).map((i: PlainObject) => i.id));
+    for (const i of node.interactions ?? []) {
+      if (i.when && Object.hasOwn(i.when, 'answers.' + i.id)) fail('交互条件不能依赖自身');
+      if (i.id === 'resources' || (i.source && (i.source !== 'ledger.tasks' || i.type !== 'multiSelect')))
+        fail('交互配置无效');
+    }
+    for (const t of node.transitions ?? []) {
+      if (!['complete', 'pause', 'retry', 'rework'].includes(t.action) || !t.when) fail('流转规则无效');
+      if (
+        t.action === 'retry'
+          ? !ancestors.has(t.target) || nodes.get(t.target)?.type !== 'agent' || nodes.get(t.target)?.tasks
+          : t.target !== undefined
+      )
+        fail('retry 只支持上游阶段节点');
+      if (t.action === 'complete' && [t.when['result.status']].flat().includes('partial')) {
+        const consumers = flow.nodes.filter((n) => n.dependsOn?.includes(node.id));
+        if (!consumers.length || consumers.some((n) => n.type !== 'human')) fail('partial 必须转人工确认');
+      }
+    }
+    for (const entry of [...items, ...(node.interactions ?? []), ...(node.transitions ?? [])]) {
+      if (entry.when === undefined) continue;
+      if (
+        !entry.when ||
+        typeof entry.when !== 'object' ||
+        Array.isArray(entry.when) ||
+        !Object.keys(entry.when).length
+      )
+        fail('when 条件无效');
+      for (const [key, value] of Object.entries(entry.when)) {
+        const [scope, field, sub, name] = key.split('.');
+        if (['answers', 'result'].includes(scope) && key.split('.').length !== 2) fail('条件字段路径无效 ' + key);
+        if (
+          scope === 'nodes' &&
+          (key.split('.').length !== 4 ||
+            (!nodes.get(field)?.interactions?.some((q: PlainObject) => q.id === name) && name !== 'resources'))
+        )
+          fail('上游交互字段无效 ' + key);
+        if (
+          !field ||
+          !['answers', 'result', 'nodes', 'config', 'output'].includes(scope) ||
+          (scope === 'answers' && field !== 'resources' && !ids.has(field)) ||
+          (scope === 'nodes' && (!ancestors.has(field) || sub !== 'answers' || !name)) ||
+          (scope === 'result' && (node.type !== 'agent' || !entry.action)) ||
+          ![value].flat().length ||
+          [value].flat().some((v) => !['string', 'boolean', 'number'].includes(typeof v))
+        )
+          fail('when 条件无效 ' + key);
+        if (config && ['config', 'output'].includes(scope)) {
+          const path = scope === 'config' ? key.split('.').slice(1) : key.split('.');
+          const current = path.reduce((v: any, k) => (v && Object.hasOwn(v, k) ? v[k] : undefined), config);
+          if (!['boolean', 'string', 'number'].includes(typeof current)) fail('条件配置缺失或非标量 ' + key);
+          (node.conditionValues ??= {})[key] = current;
+        }
+      }
+    }
+    node.protocol = 2;
+    node.userInputs = node.interactions ?? [];
+    if (node.resources || node.type === 'agent')
+      node.resourceSelection = selectionFor(items, node.resources?.mode ?? 'all', node.userInputs);
+  }
+}
+
+/** Reconcile config overrides without losing item order, conditional rules or required flags. */
+export function reconcile(node: PlainObject, selection: PlainObject) {
+  const original: PlainObject[] = node.resources?.items ?? [];
+  const old = new Map(original.map((i) => [i.type + ':' + i.name, i]));
+  const items = selection.order.map((id: string) => {
+    const [type, ...rest] = id.split(':');
+    const name = rest.join(':');
+    const extra =
+      type === 'skill'
+        ? selection.skills.find((s: any) => s.name === name)
+        : type === 'mcp'
+        ? selection.mcp.find((m: any) => m.server === name)
+        : {};
+    const { server, ...metadata } = extra ?? {};
+    return { type, name, ...old.get(id), ...metadata };
+  });
+  const missingResources =
+    node.missingResources ??
+    original
+      .filter((i) => i.required && !selection.order.includes(i.type + ':' + i.name))
+      .map(({ type, name, when }) => ({ type, name, ...(when ? { when } : {}) }));
+  const interactions = (node.interactions ?? []).filter(
+    (q: PlainObject) =>
+      !q.when?.['answers.resources'] ||
+      [q.when['answers.resources']].flat().some((id) => selection.order.includes(id))
+  );
+  return {
+    ...(items.length || node.resources ? { resources: { mode: selection.mode, items } } : {}),
+    ...(missingResources.length ? { missingResources } : {}),
+    ...(node.interactions ? { interactions } : {}),
+    userInputs: interactions,
+  };
+}

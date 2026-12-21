@@ -621,12 +621,14 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     const pageStart = cli(root, 'task', 'start', 'page', '--title', '订单页', '--flow', 'front-end');
     assert.ok(pageStart.json.next.some(action => action.includes('node prompt p1-discovery')));
     const id = await changeId(root);
+    assert.equal(cli(root,'node','input','p1-discovery','--answers-json','{"resources":["none"]}').status,0);
     assert.equal(cli(root, 'node', 'complete', 'p1-discovery', '--change', id).status, 0);
     assert.equal(cli(root, 'task', 'confirm', 'p1-approval', '--note', '需求范围已确认', '--change', id).status, 0);
     const summaryPrompt = cli(root, 'node', 'prompt', 'p2-summary', '--change', id);
     assert.equal(summaryPrompt.status, 0, summaryPrompt.text);
     assert.match(summaryPrompt.text, /api-contract/);
     assert.doesNotMatch(summaryPrompt.text, /lm-swagger/);
+    assert.equal(cli(root,'node','input','p2-summary','--answers-json','{"resources":["none"]}').status,0);
     assert.equal(cli(root, 'node', 'complete', 'p2-summary', '--change', id).status, 0);
     const pendingPrompt = cli(root, 'node', 'prompt', 'p3-split', '--change', id);
     assert.equal(pendingPrompt.status, 1, '未就绪节点不能生成执行输入');
@@ -652,11 +654,13 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     assert.equal(added.status, 0, added.text);
     const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
     assert.equal(cli(root, 'node', 'complete', 'p3-split', '--change', id).status, 0);
+    assert.equal(cli(root,'node','input','p4-implement','--answers-json','{"resources":["skill:gitnexus"]}').status,0);
     const dispatched = cli(root, 'task', 'dispatch', taskId, '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
     const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', `${taskId}.md`), 'utf8');
     assert.ok(!/\{[a-zA-Z_][\w.]*\}/.test(brief), `页面简报残留占位符:\n${brief}`);
-    assert.match(brief, /test-driven-development/);
+    assert.doesNotMatch(brief, /test-driven-development/);
+    assert.deepEqual(dispatched.json.resources.map(i=>i.name), ['gitnexus']);
     assert.match(brief, new RegExp(`docs/design/${id}/results/${taskId}\\.md`));
   } finally { await rmAll(root); }
 });

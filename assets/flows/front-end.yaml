@@ -1,11 +1,8 @@
-# lm-spec 内置流程：页面与完整功能模块开发
-# 结构参考 D:/LM/lm-skills/.archived/page-development-workflow 的六阶段门控。
-# type 表示节点职责；execution.mode 表示 agent 节点执行方式；dependsOn 控制先后，execution.group 标出并行组。
-version: 1
+# 节点按依赖推进。只在 tasks.mode 为 plan 的阶段登记编码任务。
+version: 2
 name: front-end
 title: 页面与完整功能模块开发
 requiredTemplates: [guide/README, guide/glossary, guide/capability, guide/scenario]
-
 classify:
   full:
     - { name: new_page, keywords: [新增页面, 新页面, 页面开发, 列表页, 详情页, 编辑页] }
@@ -16,74 +13,54 @@ classify:
   default: full
   lightweight:
     mergeApprovals: [p1-approval, p2-approval]
-
 defaults:
-  # 首次执行计入总次数；缺少权限或资料时先阻塞，不自动反复返工。
   maxAttempts: 3
-
 nodes:
-  # ── Phase 1 需求调研与现状分析 ──────────────────────────────
+
   - id: p1-discovery
     name: 需求调研与现状分析
     type: agent
-    resourceSelection:
+    interactions:
+      - { id: yunxiaoWorkItemId, label: 云效工作项 ID, type: text, required: true, placeholder: 如 12345, when: { answers.resources: mcp:yunxiao } }
+      - { id: figmaReference, label: Figma 设计稿地址或节点 ID, type: text, required: true, placeholder: 粘贴 Figma 文件或节点链接, when: { answers.resources: mcp:figma } }
+    resources:
       mode: choose
-      inputs: []
-      skills:
-        - { name: brainstorming, instructions: 使用 brainstorming 技能梳理需求与待确认问题。 }
-      mcp:
-        - server: yunxiao
-          tools: [get_work_item, get_workitem_file]
-          required: false
-          instructions: 根据需求提供的工作项获取需求资料。
-          inputs:
-            - { id: yunxiaoWorkItemId, label: 云效工作项 ID, type: text, required: true, placeholder: 如 12345 }
-        - server: figma
-          tools: [get_node]
-          required: false
-          instructions: 设计稿本阶段只用于调研，不下载完整设计资源。
-          inputs:
-            - { id: figmaReference, label: Figma 设计稿地址或节点 ID, type: text, required: true, placeholder: 粘贴 Figma 文件或节点链接 }
-      tools: [read, search]
-      order: [skill:brainstorming, mcp:yunxiao, mcp:figma, tool:read, tool:search]
+      items:
+        - { type: skill, name: brainstorming, instructions: 使用 brainstorming 技能梳理需求与待确认问题。 }
+        - { type: mcp, name: yunxiao, tools: [get_work_item, get_workitem_file], required: false, instructions: 根据需求提供的工作项获取需求资料。 }
+        - { type: mcp, name: figma, tools: [get_node], required: false, instructions: 设计稿本阶段只用于调研，不下载完整设计资源。 }
+        - { type: tool, name: read }
+        - { type: tool, name: search }
     instructions: |
       产出需求共识、范围取舍、待决策点与技术调研摘要。
       能从源码或既有文档确认的事实不反问用户。
       外部 PRD / 设计稿的技术细节与现行源码冲突时，列出偏差交下一步确认。
-      用户选择 yunxiao 时，使用 userInputs.yunxiaoWorkItemId 查询工作项；选择 figma 时，使用 userInputs.figmaReference 获取对应节点。未选择对应 MCP 时不询问该输入。
+      用户选择 yunxiao 时，使用 answers.yunxiaoWorkItemId 查询工作项；选择 figma 时，使用 answers.figmaReference 获取对应节点。未选择对应 MCP 时不询问该输入。
       截图本阶段只用于调研。
       本阶段不生成文档、不创建编码 task；整理调研结论与待确认问题后，
       执行 lm-spec node complete p1-discovery（本节点没有 outputs），再进入 Phase1 确认。
 
   - id: p1-approval
     name: Phase1 确认
-    type: approval
-    dependsOn: [p1-discovery]
-    inputs:
-      - { node: p1-discovery, artifact: conversation }
-    prompt: 需求共识、范围边界与待决策点是否确认？
+    type: human
+    dependsOn:
+      - p1-discovery
+    interactions:
+      - { id: confirmed, type: confirm, label: 需求共识、范围边界与待决策点是否确认？, required: true }
 
-  # ── Phase 2 技术方案 ───────────────────────────────────────
   - id: p2-summary
     name: 技术方案要点
     type: agent
-    resourceSelection:
+    dependsOn:
+      - p1-approval
+    references:
+      - p1-discovery
+    resources:
       mode: choose
-      inputs: []
-      skills:
-        - { name: api-contract, instructions: 核对影响方案的接口契约并汇总关键字段。 }
-        - { name: gitnexus, instructions: 评估现有代码影响范围并归纳技术重点。 }
-      mcp:
-        - server: lm-swagger
-          tools: [get_swagger_mcp]
-          required: false
-          instructions: 需要核对接口契约时，调用 get_swagger_mcp 获取并确认接口信息。
-      tools: []
-      order: [skill:api-contract, skill:gitnexus, mcp:lm-swagger]
-    dependsOn: [p1-approval]
-    inputs:
-      - { node: p1-discovery, artifact: conversation }
-      - { node: p1-approval, artifact: decision }
+      items:
+        - { type: skill, name: api-contract, instructions: 核对影响方案的接口契约并汇总关键字段。 }
+        - { type: skill, name: gitnexus, instructions: 评估现有代码影响范围并归纳技术重点。 }
+        - { type: mcp, name: lm-swagger, tools: [get_swagger_mcp], required: false, instructions: 需要核对接口契约时，调用 get_swagger_mcp 获取并确认接口信息。 }
     instructions: |
       基于已确认需求与现状，简要描述重点前端技术实现，覆盖路由、组件拆分、hooks/utils、类型常量、
       接口字段映射与状态展示映射；说明关键取舍、风险和待确认项。若涉及接口，简要记录已核实的接口来源
@@ -92,24 +69,21 @@ nodes:
 
   - id: p2-approval
     name: Phase2 技术要点确认
-    type: approval
-    dependsOn: [p2-summary]
-    inputs:
-      - { node: p2-summary, artifact: conversation }
-    prompt: 技术实现要点、取舍与风险是否确认？
+    type: human
+    dependsOn:
+      - p2-summary
+    interactions:
+      - { id: confirmed, type: confirm, label: 技术实现要点、取舍与风险是否确认？, required: true }
 
   - id: p2-document
     name: 完整技术文档
     type: agent
-    dependsOn: [p2-approval]
-    inputs:
-      - { node: p1-discovery, artifact: conversation }
-      - { node: p1-approval, artifact: decision }
-      - { node: p2-summary, artifact: conversation }
-      - { node: p2-approval, artifact: decision }
-    sources:
-      - { kind: api, required: true, record: [tool, source, result, fallbackReason] }
-      - { kind: design, required: false, record: [nodeRef, referenceImage] }
+    dependsOn:
+      - p2-approval
+    references:
+      - p1-discovery
+      - p1-approval
+      - p2-summary
     instructions: |
       使用 lm-spec template front-end/feature-design 获取完整前端技术文档骨架（项目覆盖从 config.templates.dir 读取，默认 .spec/templates），
       结合 Phase1 已确认的需求共识与 Phase2 已确认的技术要点，完整填写技术文档；说明路由、组件拆分、hooks/utils、
@@ -120,164 +94,182 @@ nodes:
       将完整技术文档写入 {entryFile}；不保留模板占位符；检查内容无内部矛盾和明显歧义。
       本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete p2-document。
     outputs:
-      - { template: front-end/feature-design, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
+      - template: front-end/feature-design
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}"
 
-  # ── Phase 3 任务拆分与登记 ────────────────────────────────
   - id: p3-split
     name: 任务拆分与登记
     type: agent
-    dependsOn: [p2-document]
-    taskSplit: true
-    taskTarget: p4-implement
-    executionModeRequired: true
-    inputs:
-      - { node: p2-document, artifact: outputs }
-      - { node: p2-approval, artifact: decision }
+    dependsOn:
+      - p2-document
+    references:
+      - p2-approval
+    tasks:
+      mode: plan
+      target: p4-implement
+      executionModeRequired: true
     instructions: |
       基于已通过技术评审的 feature-design.md「任务拆分」章节，提出 3-5 个可执行的任务拆分方案，必须包含「不拆分」；不得改变已确认的需求和技术范围。
       说明各方案的任务边界、目标文件、依赖、可并行批次、禁止并行项、合流检查点、验收条件与风险。
+      拆分时检查文件范围和业务依赖。以下改动不得并行，即使分布在不同文件中：
+      - 修改同一文件、目录入口、函数、组件、Hook、store、service 方法或类型定义。
+      - 同时改动同一 API 契约的请求参数、响应类型与调用方。
+      - 同时改动共享样式、全局状态、鉴权、PWA、SSE 或构建配置。
       在聊天窗用简洁表格展示方案差异，并请用户确认拆分方案及执行方式：内联或子代理；多窗口统一按子代理执行。聊天窗用于方案确认，不另写 implementation-plan.md。
       未得到用户明确选择前，不创建 task，也不完成本节点。
       确认后，按用户确认的拆分登记正式 task。若选择「不拆分」，登记一个覆盖完整实现范围的 task；否则每个可独立交付的实现单元登记一个 task。
-      对每个任务填写清晰标题、范围、验收条件、依赖、资源与 write-scope；只有依赖关系和文件范围确实不冲突时才标记 parallel。
+      登记时为每个任务写明标题、范围、验收条件、资源和修改路径。用 --depends-on 记录前后顺序，用 --write-scope 记录实际修改范围。
+      只有同批次任务相互独立且修改范围明确、不重叠时才设置 --parallel。无法确认时串行执行。
       每个任务均在本节点登记并归属 p4-implement，命令格式：
       `lm-spec task add p3-split --title "任务标题" --mode inline` 或 `--mode subagent`（按用户选择填写）；再按任务情况填写 `--depends-on`、`--resource`、`--write-scope` 和 `--parallel`。
       tasks.json 与任务说明是正式执行记录。所有任务登记完成后，在聊天窗简要汇报确认方案、执行方式和 task ID，再执行 lm-spec node complete p3-split。
 
-  # ── Phase 4 计划确认与编码实现 ──────────────────────────────
   - id: p4-implement
-    name: 计划确认与编码实现
+    name: 编码实现
     type: agent
-    resourceSelection:
+    dependsOn:
+      - p3-split
+    references:
+      - p2-document
+    tasks:
+      mode: execute
+    resources:
       mode: choose
-      inputs: []
-      skills: [test-driven-development, gitnexus]
-      mcp: []
-      tools: []
-      order: [skill:test-driven-development, skill:gitnexus]
-    taskExecution: true
-    dependsOn: [p3-split]
-    forbidParallel:
-      - 修改同一文件或同一目录入口文件
-      - 修改同一函数、组件、Hook、store、service 方法或类型定义
-      - 同时改动同一 API 契约的请求参数、响应类型与调用方
-      - 同时改动共享样式、全局状态、鉴权、PWA、SSE 或构建配置
-    mergeChecks: [组件导出, props 类型, 页面集成 import, 样式作用域]
+      items:
+        - { type: skill, name: test-driven-development }
+        - { type: skill, name: gitnexus }
     instructions: |
       只执行 p3-split 已登记并归属本节点的 tasks；拆分方案和执行方式已在 p3 确认，不要再次询问、拆分或登记 task。
       dispatch 前确认 task 的依赖均已 reviewed，并遵守已登记的 write-scope 与 parallel 设置。
-      inline task 由当前 Agent 按简报实现；subagent task 使用 lm-spec dispatch 输出的原生子代理交接信息执行。
-      每项实现严格遵守任务范围和验收条件，按 test-driven-development 技能执行红-绿-重构。
+      inline task 由当前 Agent 按简报实现；subagent task 使用 lm-spec task dispatch 输出的原生子代理交接信息执行。
+      每项实现严格遵守任务范围和验收条件，如已选择测试驱动开发技能，按红-绿-重构执行。
       子任务完成后必须按简报执行 lm-spec task submit；由主 Agent review，返工通过对应任务流程处理。
-      所有任务完成后核对文件变更、组件导出、props 类型、页面集成 import 和样式作用域；本节点状态由所属 tasks 的 review 结果推导，不执行 node complete。
+      每批任务提交后，主 Agent 在审查通过前核对本批改动的组件导出、props 类型、页面集成 import 和样式作用域，将结论写入任务审查记录。
+      本节点状态由所属 tasks 的 review 结果推导，不执行 node complete。
     outputs:
-      - { template: front-end/task-result, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.results}" }
+      - template: front-end/task-result
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.results}"
 
-  - id: p4-merge-check
-    name: Phase4 合流门禁
-    type: check
-    dependsOn: [p4-implement]
-    inputs:
-      - { node: p4-implement, artifact: results }
-    commands:
-      - "git status --short --untracked-files=all"
-    instructions: |
-      用 Git 状态、需求起点以来的提交差异和各 task 结果核对文件清单。仅检查本次需求新增、修改及重命名后仍存在的文件。
-      包含暂存、未暂存和未跟踪的新文件，排除无关改动、已删除文件和未改动的调用方。无法确定归属时先核实。
-      按项目配置和文件类型，将具体路径逐个传给 ESLint、Stylelint 或 Prettier 等检查器。类型检查仅查看清单内文件的诊断。
-      不执行全仓 lint、格式化、类型检查或构建。某类文件清单为空时跳过，禁止空参数调用。工具无法限定范围时记录未验证及原因。
-      在证据文件中记录实际检查的文件、命令、结果和未覆盖项。仅列出 Git 状态不能证明检查通过。
-      本阶段不创建编码 task。写入证据后执行 lm-spec node complete p4-merge-check。
-    outputs:
-      - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
-
-  # ── Phase 5 代码审查与最终验收 ───────────────────────────────
   - id: p5-review
     name: 代码审查
     type: agent
-    execution: { mode: subagent }
-    resourceSelection:
-      mode: choose
-      inputs: []
-      skills: [requesting-code-review]
-      mcp: []
-      tools: []
-      order: [skill:requesting-code-review]
-    dependsOn: [p4-merge-check]
-    inputs:
-      - { node: p2-document, artifact: outputs }
-      - { node: p4-implement, artifact: results }
-      - { node: p4-merge-check, artifact: outputs }
+    dependsOn:
+      - p4-implement
+    references:
+      - p2-document
+    execution:
+      mode: inline
+    resources:
+      mode: all
+      items:
+        - { type: skill, name: requesting-code-review, instructions: 组织独立审查，核实问题与影响。 }
     instructions: |
-      对照技术文档、任务结果和合流检查证据，独立审查代码变更及其影响范围。
-      Critical / Important 问题交主 Agent 安排返工，修复后重跑受影响的检查并执行 Delta Review。Minor 记录处理状态。
-      审查通过后将结论写入本节点的证据文件，由主 Agent 核对后执行 lm-spec node complete p5-review。
+      按已确认范围核对任务结果、实际差异、依赖和集成风险。记录问题、证据、对应的任务 ID 及结论。
+      执行 lm-spec node complete p5-review --result-json，提交 passed、failed 或 blocked。代码问题须列出 tasks 和 reason。
     outputs:
-      - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - template: front-end/review
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}"
+    transitions:
+      - { when: { result.status: passed }, action: complete }
+      - { when: { result.status: failed }, action: rework }
+      - { when: { result.status: blocked }, action: pause }
 
   - id: p5-verify
-    name: 自动化与浏览器验收
+    name: 验证与验收
     type: agent
-    execution: { mode: subagent }
-    resourceSelection:
-      mode: choose
-      inputs: []
-      skills: [verification-before-completion, browser-verification, visual-workflow]
-      mcp: []
-      tools: []
-      order: [skill:verification-before-completion, skill:browser-verification, skill:visual-workflow]
-    dependsOn: [p5-review]
-    inputs:
-      - { node: p2-document, artifact: outputs }
-      - { node: p4-implement, artifact: results }
-      - { node: p4-merge-check, artifact: outputs }
-      - { node: p5-review, artifact: outputs }
+    dependsOn:
+      - p5-review
+    references:
+      - p2-document
+      - p4-implement
+    execution:
+      mode: inline
+    interactions:
+      - { id: validationMode, type: select, label: 请选择验收方式, required: true, options: [ { value: automatic, label: 自动验收 }, { value: manual, label: 人工验收 }, { value: mixed, label: 自动与人工结合 } ] }
+      - { id: visualVerification, type: confirm, label: 是否核对视觉还原？, required: true }
+      - { id: browserUrl, type: text, label: 页面访问地址, required: false, when: { answers.validationMode: [automatic, mixed] } }
+      - { id: designUrl, type: text, label: 设计稿地址, required: false, when: { answers.visualVerification: true } }
+    resources:
+      mode: all
+      items:
+        - { type: skill, name: verification-before-completion, instructions: 逐项核对验收证据。 }
+        - { type: skill, name: browser-verification, required: true, when: { answers.validationMode: [automatic, mixed] }, instructions: 使用已有服务验证页面交互与状态。 }
+        - { type: skill, name: visual-workflow, required: true, when: { answers.validationMode: [automatic, mixed], answers.visualVerification: true }, instructions: 对照设计稿验证视觉还原。 }
     instructions: |
-      读取审查结论，针对审查通过后的代码，按 p2-document 的「测试用例与验收清单」执行验收，不临时扩展范围。
-      文件检查沿用合流门禁的范围，纳入审查返工的改动。仅检查本次需求改动的文件，不自动运行全仓检查或构建。
-      禁止自行启动 dev server；服务已启动时复用现有服务与页面，不占新端口。
-      每项记录通过 / 失败 / 未验证 / 阻塞；工具能力缺失导致无法验证的写未验证，不推断为通过。
-      验收失败时记录证据并交主 Agent 处理，修复后先复审改动，再重新验收受影响部分。
-      将验收结果写入本节点的证据文件，由主 Agent 核对后执行 lm-spec node complete p5-verify。
+      根据任务记录、需求起点以来的提交差异及 Git 状态确定本次改动，包含暂存、未暂存、未跟踪的新文件和重命名后仍存在的文件。排除无关改动、删除项和未改动的调用方。
+      仅对清单内适用文件按具体路径执行 lint、格式检查和类型诊断。清单为空时跳过，不运行全仓检查、格式化或构建。工具无法限定范围时记录未验证及原因。
+      按验收标准核对实际行为。人工或混合验收需等待用户提供人工结果。未获授权不得启动服务，记录命令、证据、结论和未覆盖项。
+      执行 lm-spec node complete p5-verify --result-json。passed 表示通过，partial 列明限制交用户确认，failed 写明 tasks 和 reason，blocked 说明阻塞原因。
     outputs:
-      - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - template: front-end/verification
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}"
+    transitions:
+      - { when: { result.status: [passed, partial] }, action: complete }
+      - { when: { result.status: failed }, action: rework }
+      - { when: { result.status: blocked }, action: pause }
 
   - id: p5-approval
-    name: Phase5 确认验收结论
-    type: approval
-    dependsOn: [p5-verify]
-    inputs:
-      - { node: p5-review, artifact: outputs }
-      - { node: p5-verify, artifact: outputs }
-    onReject: p4-implement
-    prompt: 验收证据与审查结论是否接受？失败项是否返工？
+    name: 验收确认
+    type: human
+    dependsOn:
+      - p5-verify
+    references:
+      - p5-review
+    interactions:
+      - { id: decision, type: select, label: 是否接受本次验收结果？, required: true, options: [ { value: accept, label: 接受验收结果 }, { value: supplement, label: 补充验证 }, { value: rework, label: 代码返工 } ] }
+      - { id: tasks, type: multiSelect, label: 选择需要返工的任务, required: true, source: ledger.tasks, when: { answers.decision: rework } }
+      - { id: reason, type: textarea, label: 说明需补充的验证或返工要求, required: true, when: { answers.decision: [supplement, rework] } }
+    instructions: 展示审查和验证结论、证据及未覆盖项，再收集用户决定。部分通过须说明风险。
+    transitions:
+      - { when: { answers.decision: accept }, action: complete }
+      - { when: { answers.decision: supplement }, action: retry, target: p5-verify }
+      - { when: { answers.decision: rework }, action: rework }
 
-  # ── Phase 6 收尾交付 ───────────────────────────────────────
+  - id: p6-guide-approval
+    name: 项目地图更新确认
+    type: human
+    dependsOn:
+      - p5-approval
+    references:
+      - p2-document
+      - p4-implement
+      - p5-review
+      - p5-verify
+    interactions:
+      - { id: confirmed, type: confirm, label: 已查看项目地图变更预览，是否允许写入？, required: true }
+    instructions: 先执行 lm-spec guide preview，展示拟更新的文档、差异和影响范围，用户明确确认后再写入。
+
   - id: p6-feature-sync
     name: 项目指南同步
-    type: doc
-    dependsOn: [p5-approval]
-    source: ["{entryFile}", "{tasksDir}/", "{designDir}/evidence/"]
-    inputs:
-      - { node: p2-document, artifact: outputs }
-      - { node: p4-implement, artifact: results }
-      - { node: p5-review, artifact: outputs }
-      - { node: p5-verify, artifact: outputs }
+    type: action
+    dependsOn:
+      - p6-guide-approval
+    references:
+      - p2-document
+      - p4-implement
+      - p5-review
+      - p5-verify
+    action: guide.sync
+    source:
+      - "{entryFile}"
+      - "{tasksDir}/"
+      - "{designDir}/evidence/"
     confirmRequired: true
     instructions: |
       根据已确认需求、实现结果、审查与验收证据，更新受影响的 guide 能力文档；必要时新增跨能力场景文档。
       能力文档路径按 .spec/.cache/config.yaml 的 output.guide.capability 生成，场景文档路径按 output.guide.scenario 生成。
       新建文档先用 lm-spec template guide/capability、guide/scenario 或 guide/glossary 获取对应骨架，再按项目事实填写。
-      预览并应用每个需要更新的文档：lm-spec guide preview --target <相对 guide 目录的路径> --file <内容文件>，确认后执行 lm-spec guide apply。
+      预览并应用每个需要更新的文档：lm-spec guide preview --target <相对 guide 目录的路径> --file <内容文件>，确认后执行 lm-spec guide apply --design {designId}。
       README 只维护能力摘要、代码入口、能力文档链接，以及能力与需求设计的关联链接；相关设计链接只写在 README 的对应能力小节。
       最后更新配置中的 output.guide.readme 指向的 README，并最后执行该文件的 preview/apply，以推进本节点。
     outputs:
-      - { template: guide/README, file: "{output.root}/{output.guide.dir}/{output.guide.readme}" }
+      - template: guide/README
+        file: "{output.root}/{output.guide.dir}/{output.guide.readme}"
 
   - id: p6-delivery
     name: 收尾交付
-    type: approval
-    dependsOn: [p6-feature-sync]
-    inputs:
-      - { node: p6-feature-sync, artifact: outputs }
-    prompt: 是否提交？推送、PR、合并、发布需再次确认。
+    type: human
+    dependsOn:
+      - p6-feature-sync
+    interactions:
+      - { id: confirmed, type: confirm, label: 是否提交？推送、PR、合并、发布需再次确认。, required: true }

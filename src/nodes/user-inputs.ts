@@ -1,3 +1,4 @@
+import { activeNode, requireResources } from './conditions.ts';
 import type { FlowNode, Ledger, UserInputDefinition } from '../storage/ledger/types.ts';
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -5,6 +6,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function resourceIds(node: FlowNode): Set<string> {
+  if (Array.isArray((node as any).availableResourceIds)) return new Set(['all','none',...(node as any).availableResourceIds]);
   const prereq = isObject((node as any).prerequisites) ? (node as any).prerequisites : {};
   const skills = Array.isArray(prereq.skills) ? prereq.skills.map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean).map((name: string) => `skill:${name}`) : [];
   const mcps = Array.isArray(prereq.mcp) ? prereq.mcp.map((item: any) => typeof item === 'string' ? item : item?.server).filter(Boolean).map((name: string) => `mcp:${name}`) : [];
@@ -44,12 +46,14 @@ export function validateNodeAnswers(node: FlowNode, answers: Record<string, unkn
       if (requireAll && required) throw new Error(`缺少必填项：${definition.label} (${definition.id})`);
       continue;
     }
-    if (definition.type === 'text' && typeof value !== 'string') throw new Error(`${definition.id} 必须是文本`);
+    if (definition.type === 'number' && !Number.isFinite(value)) throw Error(definition.id+' 必须为数字');
+    if (['text','textarea','file'].includes(definition.type) && (typeof value !== 'string' || !value.trim())) throw new Error(`${definition.id} 必须是文本`);
     if (definition.type === 'confirm' && typeof value !== 'boolean') throw new Error(`${definition.id} 必须是 true 或 false`);
     if (definition.type === 'select' || definition.type === 'multiSelect') {
       const values = definition.type === 'select' ? [value] : value;
       if (!Array.isArray(values) || values.some(item => typeof item !== 'string')) throw new Error(`${definition.id} 选项值格式无效`);
       if (definition.type === 'select' && typeof value !== 'string') throw new Error(`${definition.id} 必须选择一个选项`);
+      if (definition.type === 'multiSelect' && required && !values.length) throw Error(definition.id+' 不能为空');
       if (definition.type === 'multiSelect' && new Set(values).size !== values.length) throw new Error(`${definition.id} 不能重复选择`);
       const options = new Set((definition.options ?? []).map(item => item.value));
       if (values.some(item => !options.has(item))) throw new Error(`${definition.id} 包含未声明的选项`);
@@ -61,7 +65,7 @@ export function validateNodeAnswers(node: FlowNode, answers: Record<string, unkn
     if (values === undefined) {
       if (requireAll) throw new Error('尚未回答资源选择项：resources');
     } else {
-      if (!Array.isArray(values) || values.some(item => typeof item !== 'string')) throw new Error('resources 必须是字符串列表');
+      if (!Array.isArray(values) || !values.length || values.some(item => typeof item !== 'string')) throw new Error('resources 必须是字符串列表');
       if (new Set(values).size !== values.length || values.some(item => !resourceIds(node).has(item))) throw new Error('resources 包含重复或未声明的资源选项');
       if (values.includes('all') && values.length !== 1 || values.includes('none') && values.length !== 1) throw new Error('resources 的 all 和 none 必须单独选择');
     }
@@ -100,12 +104,17 @@ export function assertNodeInputsComplete(ledger: Ledger, nodeId: string): void {
     seen.add(id);
     const node = byId.get(id);
     if (!node) return;
-    for (const dependency of node.dependsOn ?? []) visit(dependency, seen);
+    for (const dependency of node.dependsOn ?? []) {
+      if (ledger.mergeWindow?.includes(id) && ledger.mergedApprovals?.includes(dependency)) continue;
+      visit(dependency,seen);
+    }
     if (['completed', 'reviewed', 'confirmed', 'rejected'].includes(node.status ?? '')) return;
     const answers = node.inputAnswers ?? {};
-    const missing = missingNodeInputs(node);
+    const active = activeNode(node,ledger);
+    requireResources(active);
+    const missing = missingNodeInputs(active);
     if (missing.length) throw new Error(`节点 ${id} 缺少必填用户输入：${missing.join('、')}`);
-    validateNodeAnswers(node, answers, false);
+    validateNodeAnswers(active, answers, false);
   };
   visit(nodeId);
 }

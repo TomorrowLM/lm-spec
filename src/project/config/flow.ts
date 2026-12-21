@@ -1,3 +1,4 @@
+import { compileProtocol } from './protocol.js';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { PlainObject, FlowDefinition } from './index.js';
@@ -50,6 +51,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   const flow = resolveVariables(raw, projectVars, flowVars, configTree) as FlowDefinition;
   // variables 块替换为解析后的值，缓存与下游读到的都是实际路径。
   (flow as PlainObject).variables = flowVars;
+  compileProtocol(flow, configTree);
   flow.nodes = flow.nodes.map(candidate => {
     const node = object(candidate, '流程节点');
     const execution = node.execution === undefined ? {} : object(node.execution, `节点 ${node.id ?? '?'} execution`);
@@ -76,7 +78,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   for (const candidate of flow.nodes) {
     const node = object(candidate, '流程节点'); validName(node.id, '节点 ID');
     if (nodes.has(node.id)) throw new Error(`流程 ${name} 存在重复节点: ${node.id}`);
-    if (!['agent', 'approval', 'check', 'doc'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
+    if (!['agent', 'approval', 'check', 'doc', 'human', 'action'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效`);
     if (node.execution !== undefined) {
       const execution = object(node.execution, `节点 ${node.id} execution`);
       if (execution.mode !== undefined && !['inline', 'subagent'].includes(execution.mode)) throw new Error(`节点 ${node.id} 的 execution.mode 只能是 inline 或 subagent`);
@@ -148,9 +150,10 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
         if (typeof input.id !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(input.id) || inputIds.has(input.id)) throw new Error(`节点 ${node.id} 的 userInputs[${index}].id 无效或重复`);
         inputIds.add(input.id);
         if (typeof input.label !== 'string' || !input.label.trim()) throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.label 必须是非空文本`);
-        if (!['text', 'select', 'multiSelect', 'confirm'].includes(input.type)) throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.type 只能是 text、select、multiSelect 或 confirm`);
+        if (!['text', 'textarea', 'file', 'number', 'select', 'multiSelect', 'confirm'].includes(input.type)) throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.type 类型无效`);
         if (input.required !== undefined && typeof input.required !== 'boolean') throw new Error(`节点 ${node.id} 的 userInputs.${input.id}.required 必须是布尔值`);
         if (input.type === 'select' || input.type === 'multiSelect') {
+          if (input.source === 'ledger.tasks') continue;
           if (!Array.isArray(input.options) || input.options.length < 1) throw new Error(`节点 ${node.id} 的 userInputs.${input.id} 必须声明 options`);
           const values = new Set<string>();
           for (const candidateOption of input.options) {
@@ -168,7 +171,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
       if (node.userInputs.length && selectionMode === 'choose' && inputIds.has('resources')) throw new Error(`节点 ${node.id} 的 userInputs.id 不能使用保留值 resources`);
     }
     if (node.bugApproval !== undefined && typeof node.bugApproval !== 'boolean') throw new Error(`节点 ${node.id} 的 bugApproval 必须是布尔值`);
-    if (node.bugApproval === true && node.type !== 'approval') throw new Error(`节点 ${node.id} 声明 bugApproval 时必须是 approval 类型`);
+    if (node.bugApproval === true && !['human','approval'].includes(node.type)) throw new Error(`节点 ${node.id} 声明 bugApproval 时必须是 approval 类型`);
     if (node.taskSplit !== undefined && typeof node.taskSplit !== 'boolean') throw new Error(`节点 ${node.id} 的 taskSplit 必须是布尔值`);
     if (node.executionModeRequired !== undefined && typeof node.executionModeRequired !== 'boolean') throw new Error(`节点 ${node.id} 的 executionModeRequired 必须是布尔值`);
     if (node.executionModeRequired === true && node.taskSplit !== true) throw new Error(`节点 ${node.id} 设置 executionModeRequired 时必须声明 taskSplit: true`);

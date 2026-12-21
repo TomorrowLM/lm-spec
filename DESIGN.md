@@ -85,8 +85,9 @@ flowchart TB
     Controller -.->|输出可执行动作<br/>由主 Agent 经 CLI 选择执行| Executor["节点执行器"]
     CLI <-->|执行节点命令 / 执行结果| Executor
     CLI <-->|task 命令 / 状态| Tasks
-    Executor --> Local["内置节点<br/>文档、确认、检查"]
-    Executor --> AgentNode["Agent 任务节点"]
+    Executor --> Local["action · 注册操作"]
+    Executor --> Human["human · 用户决策"]
+    Executor --> AgentNode["agent · 阶段工作或编码任务"]
     AgentNode --> Adapter["Agent 适配层"]
     Adapter --> Copilot["Copilot 适配器"]
     Adapter --> DSH["DSH 适配器"]
@@ -122,6 +123,41 @@ flowchart TB
 ```
 
 图从上到下按「用户/主 Agent → CLI → 流程中控」排列，双向箭头表示命令和结果经同一条关系往返。一般命令通过 IPC 向运行进程查询或提交账本操作；运行进程返回 `tasks.json` 快照给 CLI，再由 CLI 把流程定义和快照交给中控。账本包含节点、task 与 runtime 状态。中控按 task 状态聚合所属节点，结合依赖关系计算节点状态和 `nextActions`；CLI 将结果返回同一个主 Agent，由主 Agent 决定下一条命令。因此 IPC 与中控有关联，但它只连接 CLI 和账本运行进程，不是中控本身。`flow wait` 是另一条路径：主 Agent 发起 CLI 命令，等待器持续轮询账本，只有显式指定 `--timeout-ms` 才在时限到达后返回；CLI 再将等待结果、状态快照和 `nextActions` 返回同一个主 Agent；等待器不会自行推送消息或决定下一步。中控由 CLI 命令处理和 `controller/`、`orchestration/` 模块共同实现，不是自动派发任务的常驻进程；运行进程只处理账本请求，连续空闲后自行退出（见 §7.4）。图中的「DSH 插件（宿主侧，非 lm-spec）」负责启动 DSH 原生子代理，并在完成时把通知排回发起会话；通知只唤醒主 Agent。之后仍由主 Agent 查询账本、提交结果并审查；lm-spec 不直接调用宿主的 `SessionController`。
+
+### 节点执行与回退（流程模板 v2）
+
+流程模板声明业务规则，CLI 在派发和提交前校验规则。主 Agent 展示提问、收集回答并执行工作。运行进程串行提交账本变更，等待器只观察状态。节点类型与是否提问相互独立。
+
+```mermaid
+flowchart TB
+    Main["用户 / 主 Agent"] <--> CLI["lm-spec CLI"]
+    CLI <--> Control["流程中控"]
+    Cache["生效配置与流程"] --> Control
+    Control <-->|经 CLI 和 IPC| Store["运行进程与任务账本"]
+    Control --> Dep["检查依赖，读取直接产物及 references"]
+    Dep --> Ask{"还有必填交互？"}
+    Ask -->|有| Wait["返回待答问题，保存回答后重新判断"]
+    Wait --> Control
+    Ask -->|无| Type{"节点类型"}
+    Type -->|agent| Res["按条件和本机可用性选择资源"]
+    Res -->|必要资源缺失| Pause["暂停并提示"]
+    Res -->|可执行| Run["阶段执行或编码任务派发与审查"]
+    Type -->|human| Decision["用户决定"]
+    Type -->|action| Action["已注册操作，写入前校验确认"]
+    Decision --> Rules{"匹配流转规则"}
+    Action --> Rules
+    Run --> Rules
+    Rules -->|complete| Done["完成并解锁依赖"]
+    Rules -->|pause| Pause
+    Rules -->|retry| Retry["重开验证节点及其下游"]
+    Rules -->|rework| Rework["记录指定任务返工，撤销下游通过状态"]
+    Done --> Control
+    Retry --> Control
+    Rework --> Control
+    Pause --> Control
+```
+
+运行状态和业务结论分别记录。失败或阻塞不能解锁下游，部分通过只能送人工确认。补充验证保留任务审查结论。代码返工保留历史，重新审查受影响的任务与产物，无法确认原子会话时暂停。没有自定义规则时正常成功即可完成，无需为每个节点重复声明。
 
 ### 3.1 分层职责
 
@@ -214,18 +250,24 @@ flowchart TB
     MainAgent["用户 / 主 Agent<br/>确认、审查与决定下一步"] <-->|命令 / 状态、nextActions| CLI["lm-spec CLI"]
     CLI <-->|流程定义、账本快照 / 状态、nextActions| FlowControl["流程中控<br/>CLI 命令 + controller/orchestration"]
     FlowControl -->|根据流程与账本计算| State["节点状态、依赖、门禁<br/>以及可执行的下一步"]
-    State -->|节点就绪：由主 Agent 经 CLI 执行| Phase["阶段节点<br/>调研、方案、检查"]
-    State -->|等待确认：由用户确认| Approval["确认节点<br/>确认或拒绝"]
+    State -->|节点就绪：由主 Agent 经 CLI 执行| Phase["agent 阶段节点<br/>调研、方案、审查与验证"]
+    State -->|等待确认：由用户确认| Approval["human 用户决策<br/>交互与条件问题"]
     State -->|编码节点：按已登记 task 执行| Tasks["任务管理<br/>依赖、并行范围与运行记录"]
     State -->|执行中或未确认：观察状态| Observe["等待与状态查询"]
-    State -->|文档节点就绪| DocNode["项目地图<br/>guide preview / 确认 / apply"]
+    State -->|文档节点就绪| DocNode["action · guide.sync<br/>预览并确认后写入"]
 
     Phase --> PhaseMode{"阶段执行方式"}
     PhaseMode -->|inline| PhaseInline["主 Agent 执行阶段"]
     PhaseMode -->|subagent| PhaseChild["按节点声明交给子代理"]
     PhaseInline -->|写入阶段产物| Complete["node complete<br/>校验 outputs 并记录"]
     PhaseChild -->|主 Agent 检查产物| Complete
-    Approval -->|通过 CLI 记录确认结论| Runner
+    Approval -->|用户回答| Rules{"流程中控匹配流转规则"}
+    Complete -->|执行结论| Rules
+    Rules -->|complete| Runner
+    Rules -->|retry| Retry["重开验证及其下游"]
+    Retry --> Runner
+    Rules -->|rework| Rework
+    Rules -->|pause| Pause
     DocNode -.->|确认后经 CLI 记录| Runner
     Tasks -->|主 Agent 调用 dispatch| Mode{"task 执行方式"}
     Mode -->|inline| Inline["当前主 Agent 执行"]
@@ -245,7 +287,6 @@ flowchart TB
     CLI <-->|账本查询或操作 IPC / 返回快照| Runner["按需运行进程<br/>串行校验和写入"]
     FlowControl -.->|经 CLI / IPC 获取和同步状态| Runner
     Runner <-->|读取与写入| Ledger[("tasks.json<br/>nodes / tasks / runtimes")]
-    Complete -.->|经 CLI 和 IPC 写入| Runner
     Submit -.->|经 CLI 和 IPC 写入| Runner
     Reviewed -.->|经 CLI 和 IPC 写入| Runner
     Rework -.->|经 CLI 和 IPC 写入| Runner
@@ -259,7 +300,7 @@ flowchart TB
     Lifecycle --> Subscribers["显式注册的订阅者"]
 ```
 
-图中的阶段执行、确认、任务、等待和返工是中控计算出的不同处理场景；具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 `tasks.json`；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 `nextActions`。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。节点结果由 CLI 通过运行进程校验并写入账本；主 Agent 审查通过才可标记 `reviewed`。确认、检查与文档节点由 CLI 调用相应内置节点能力处理，不要求经过 Agent 适配器。`flow wait` 则由主 Agent 通过 CLI 主动调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent。它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
+图中的阶段执行、确认、任务、等待和返工是中控计算出的不同处理场景；具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 `tasks.json`；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 `nextActions`。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。节点结果由 CLI 通过运行进程校验并写入账本；主 Agent 审查通过才可标记 `reviewed`。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。`flow wait` 则由主 Agent 通过 CLI 主动调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent。它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
 
 ### 3.2 架构要点
 
@@ -362,7 +403,7 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
 
 如果项目已有配置，初始化保留原内容，不静默改动默认流程或资源选择；用户的新选择与已有配置冲突时，报告未应用的内容。非交互场景应由调用方明确提供选择和确认，无法确定时暂停并提示，不把预选项当作已确认。
 
-内置流程随 `lm-spec` 分发，提供通用开发 `standard` 和前端专项 `front-end` 两种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent、流程、文档根目录、`AGENTS.md` 是否注入、技能和 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`init` 会把所选内置流程 YAML 复制到 `.spec/flows/`；同名项目流程保留。`AGENTS.md` 只提供注入与不注入两项；资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 写入本机 `user.yaml`；节点级依赖仍以 `.spec/config.yaml` 的 `flowResources` 和流程节点声明为准。非交互参数方式见 §8。
+内置流程随 `lm-spec` 分发，提供通用开发 `standard` 、前端专项 `front-end` 和缺陷修复 `bugfix` 三种模板。向导的流程候选**动态发现**：包内 `assets/flows/*.yaml` 与项目 `.spec/flows/*.yaml` 的并集（标题取 YAML `title`），支持多选，不写死模板名单；选中多个时再选默认流程。技能与 MCP 的推荐项由**所选流程的节点声明**汇总而来（回退改流程后重算），清单其余资源仅作为候选补充。交互终端直接运行 `lm-spec init`，按提示选择 Agent、流程、文档根目录、`AGENTS.md` 是否注入、技能和 MCP；缺失资源可按提示补齐，最后预览并确认初始化。`init` 会把所选内置流程 YAML 复制到 `.spec/flows/`；同名项目流程保留。`AGENTS.md` 只提供注入与不注入两项；资源补齐各自确认并即时应用，取消最后的初始化确认不会撤销已经确认的安装或配置。额外选中的技能和 MCP 写入本机 `user.yaml`；节点级依赖仍以 `.spec/config.yaml` 的 `flowResources` 和流程节点声明为准。非交互参数方式见 §8。
 
 流程 YAML 的占位符直接引用**合并配置树**：整个 YAML 就是变量空间，`{output.root}`、`{output.guide.dir}`、`{agents.default}` 等带点路径按层取值，无需预注册变量；用户改配置后自动跟随。`{project.*}` 读项目 `variables`，`{flow.*}` 读本流程 `variables`（其值先按配置树解析）。项目地图的 README、术语表、能力和场景路径由 `output.guide` 配置直接确定，不维护单独的页面注册表。dispatch 简报的 instructions 同样展开这些路径占位符。
 
@@ -523,7 +564,7 @@ resources:
 Agent 不自己合并两层配置，也不按原始流程推断可用资源；CLI 负责生成合并结果缓存：
 
 - `.spec/.cache/config.yaml`：合并 `config.yaml`、`project.yaml` 和 `user.yaml` 后的完整生效配置。
-- `.spec/.cache/flow/<name>.yaml`：每个本机启用流程的执行模板，按个人 `resources.skills/mcps` 过滤节点 `prerequisites`。setup 将本机实际可用清单写进 user 层，因此缺失资源不会进入该电脑的执行模板；团队源流程与共享配置不变。停用流程的缓存文件会被清理。
+- `.spec/.cache/flow/<name>.yaml`：每个本机启用流程的执行模板，按个人 `resources.skills/mcps` 过滤节点 `resources.items`。setup 将本机实际可用清单写进 user 层，因此缺失资源不会进入该电脑的执行模板；团队源流程与共享配置不变。停用流程的缓存文件会被清理。
 
 缓存生成时会将 `outputs[].file` 中的配置引用展开为当前项目的有效路径。例如源模板写 `{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}`，配置为 `docs`、`design`、`{date}-{slug}-design` 和 `index.md`，缓存流程会得到 `docs/design/{date}-{slug}-design/index.md`。只有日期、需求标识、任务编号等运行期值会保留到需求或任务创建后展开；输出声明不使用 `{designDir}` 这类 CLI 运行期别名。
 
@@ -619,166 +660,62 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 ### 5.3 流程 YAML
 
-流程文件负责「有哪些节点、依赖什么、需要什么能力、产出到哪里」。
+流程文件使用 `version: 2`。按依赖进入节点，在 `node prompt` 查看可回答的问题、上游产物和条件资源。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
 
-缓存中的节点字段顺序包含 `id`、`name`、`type`、`dependsOn`、`taskSplit`、`taskTarget`、`taskExecution`，以及节点控制字段、`inputs`、`prerequisites`、`resourceInstructions`、`instructions`、`prompt`、`outputs`。未使用字段省略；扩展字段排在已知字段后并按名称排序。`taskSplit: true` 表示 agent 阶段可登记编码 task；可用 `taskTarget` 指定任务归属的执行节点。`taskExecution: true` 表示节点状态由所属 task 推导；`executionModeRequired: true` 要求登记任务时显式指定执行方式。
+| 配置 | 运行含义 |
+| --- | --- |
+| `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
+| `dependsOn`、`references` | 前者控制就绪并提供直接上游输入，后者补充其他祖先产物。任务结果、确认记录和普通输出按来源推导 |
+| `execution` | 阶段使用 `inline` 或 `subagent`。编码节点的执行方式由每条任务单独决定 |
+| `tasks` | `mode: plan` 允许登记任务。指定 `target` 时归属下游 `mode: execute` 节点，省略时由本节点执行。`executionModeRequired: true` 要求显式选择方式 |
+| `interactions` | 按序提问，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
+| `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
+| `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
+| `transitions` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交 |
+
+`when` 对多个键取交集，单个键的候选数组表示任选其一。支持 `answers.<字段>`、`result.status`、`nodes.<上游ID>.answers.<字段>`、`config.<路径>` 和 `output.<路径>`。配置条件只比较标量。下例只在选择自动或混合验收时要求浏览器技能。
 
 ```yaml
-version: 1
-name: standard
-
-classify:
-  # 命中任一关键词即走完整路径；字符串按名称匹配，映射项可给多语言关键词。
-  full:
-    - { name: api, keywords: [接口, API, 契约] }
-    - { name: permission, keywords: [权限, 鉴权, 角色] }
-  default: full
-  lightweight:
-    # 轻量路径下这些确认点合并为一次评审，均须是 approval 节点。
-    mergeApprovals: [discovery-approval, plan-approval]
-
-nodes:
-  - id: discovery
-    name: 需求调研
-    type: agent
-    prerequisites:
-      skills: [brainstorming]
-      mcp:
-        - server: yunxiao
-          tools: [get_work_item]
-          required: false
-      tools: [read, search]
-    outputs:
-      - template: standard/requirements
-        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}"
-
-  - id: design
-    name: 技术方案
-    type: agent
-    dependsOn: [discovery]
-    prerequisites:
-      skills: [writing-doc, api-contract]
-      mcp:
-        - server: swagger
-          tools: [get_swagger]
-          required: true
-    instructions: |
-      凡能从源码或既有文档确认的事实，不反问用户。
-    outputs:
-      - template: standard/design
-        file: "{output.root}/{output.design.dir}/{output.design.folder}/{seq}-design.md"
-
-  - id: design-approval
-    name: 方案确认
-    type: approval
-    dependsOn: [design]
-
-  - id: implementation
-    name: 编码实现
-    type: agent
-    dependsOn: [design-approval]
-    maxAttempts: 3
-    onFail: rework # 记录失败并交主 Agent 判断；阻塞不自动返工
-
-  - id: review
-    name: 综合代码审查
-    type: agent
-    dependsOn: [implementation]
-
-  - id: verification
-    name: 最终验证与验收
-    type: agent
-    dependsOn: [review]
-
-  - id: feature-sync
-    name: 项目地图同步
-    type: doc
-    dependsOn: [verification]
+- id: verify
+  name: 回归验证
+  type: agent
+  interactions:
+    - id: validationMode
+      type: select
+      label: 请选择验收方式
+      options:
+        - { value: automatic, label: 自动 }
+        - { value: manual, label: 人工 }
+        - { value: mixed, label: 混合 }
+  resources:
+    mode: all
+    items:
+      - type: skill
+        name: browser-verification
+        required: true
+        when:
+          answers.validationMode: [automatic, mixed]
+  instructions: 按选择执行并记录验证证据。
+  transitions:
+    - when: { result.status: passed }
+      action: complete
+    - when: { result.status: [failed, blocked] }
+      action: pause
 ```
 
-`type` 是唯一决定「由谁执行」的字段，其余字段按类型各取所需：
-
-| type | 独有字段 | 中控等待什么 | 结果判定 |
-| --- | --- | --- | --- |
-| `agent` | `taskSplit`、`taskTarget`、`taskExecution`、`executor`、`prerequisites`、`instructions`、`outputs`、`batches`、`forbidParallel`、`mergeChecks`、`sources`、`maxAttempts`、`onFail` | 普通阶段与任务规划阶段用 `node complete`；`taskExecution: true` 节点由 task 状态推进 | 普通阶段声明的 outputs 均存在且非空才 `completed`；无 outputs 的阶段可直接完成；执行节点按 task 状态聚合 |
-| `approval` | `prompt`、`onReject` | `confirm` 或 `reject` | 人工决定，无自动通过路径 |
-| `check` | `commands`、`outputs` | 执行声明的命令并写入 outputs，再用 `node complete` | 声明的 outputs 均存在且非空；CLI 不代为执行 `commands`，也不读取退出码 |
-| `doc` | `outputs`、`source`、`confirmRequired` | `guide preview` 后由你确认 `guide apply` | 确认后才写入项目地图；只有写入声明的输出路径才推进节点 |
-
-`agent` 不自动等于编码任务。只有流程节点显式声明 `taskSplit: true` 才允许 `task add`；配置 `taskTarget` 后，任务写入指定执行节点，拆分计划节点本身仍可用 `node complete` 完成。`taskExecution: true` 的 agent 节点根据所属 task 状态推进。未配置 `taskTarget` 的旧流程继续把 taskSplit 节点自身作为任务执行节点。调研、方案、验收、审查等普通 agent 阶段直接执行并用 `node complete` 登记；节点可不声明 outputs。`check` 节点也不创建 task：执行者运行 `commands`、填写 `outputs` 后调用 `node complete`。CLI 校验所有已声明的输出文件存在且非空，但不代为执行命令，也不读取退出码。
-
-四类节点按用途选择推进路径：声明 `taskSplit: true` 的 agent 阶段可登记 task；task 归属 `taskTarget` 或旧式 taskSplit 自身；`taskExecution: true` 节点走 task 生命周期。普通 `agent` 与 `check` 阶段走 `node complete`；`approval` 走 `confirm` / `reject`；`doc` 走 `guide preview` / `apply`。未声明 `taskSplit: true` 的节点调用 `task add` 会被拒绝。
-
-通用字段：
-
-| 字段 | 作用 |
-| --- | --- |
-| `version` / `name` / `title` | 流程格式版本、标识与显示名 |
-| `defaults` | 节点公共默认值，首版生效的是 `executor` 与 `maxAttempts`（节点内可覆盖）；`onFail` 可声明但未生效，失败与阻塞一律由主 Agent 判断 |
-| `classify` | 决定走完整还是轻量路径，以及轻量路径允许合并哪些确认点 |
-| `nodes[].id` | 节点唯一标识，`dependsOn` 与状态查询都以此为准 |
-| `dependsOn` | 前置节点 ID 列表；构成流程拓扑，也是门控的实现方式 |
-| `taskSplit` | agent 任务规划节点标记；设为 `true` 后允许按已确认计划创建编码 task |
-| `taskTarget` | 可选的执行节点 ID；任务登记后归属此节点，目标须为 `taskExecution: true` 的 agent 节点 |
-| `taskExecution` | 标记编码任务执行节点；该节点状态由所属 task 的执行与审查状态推导 |
-| `executionModeRequired` | 要求 `task add` 必须提供 `--mode inline|subagent`；CLI 将人工选择写入账本 |
-| `outputs` | 该节点的文件产物列表，每项用 `file` 声明文件地址；需要套用文档骨架时可声明 `template`。地址按 `output` 配置变量解析 |
-
-公共流程草案使用 `inputs` 按上游节点引用产物：`node` 指向来源节点，`artifact` 标识 `outputs` 或任务 `results`。首版 `dispatch` 会按 `inputs` 列出上游节点与产物类型写入简报，并要求「必须先读取」；产物路径的自动核对按节点 `outputs[].file` 在 `submit` 时执行，`inputs` 的逐文件存在性校验待后续补齐。任务 `results` 路径按项目 `output.design.results` 和账本记录解析，不在流程中写死任务 ID。
-
-结构化字段的作用是让 `check` 能真正校验，而不只靠 `instructions` 提醒 Agent 自觉。首版各字段的实际生效程度如下：
-
-| 字段 | 首版实现 |
-| --- | --- |
-| `sources` | 已实现（`L12`）：按 `required: true` 项的 `record` 字段名在结果文件中逐项检索，缺项即报告 |
-| `batches` | 部分实现（`L11`）：同节点出现多个 `running` 任务时提示人工核对批次，不自动阻止派发 |
-| `mergeChecks` | 部分实现（`L13`）：声明后提示核对批次结束记录，不自动校验 |
-| `onReject` | 部分实现：`reject` 输出回退目标提示，不自动改写上游节点状态 |
-| `maxAttempts` | 已实现：达到上限后任务转 `blocked`，由主 Agent 或用户决定后续 |
-| 按计划登记实现任务 | 自动拆分未实现：需由主 Agent 按计划逐条 `task add` |
-| `forbidParallel` | 未实现：声明保留在 YAML 中，派发前不做资源冲突检查 |
-| `onFail` | 未实现：失败与阻塞一律交主 Agent 判断，不触发自动返工 |
-| `confirmRequired` / `source` | `guide preview` / `apply` 负责确认写入；实际写入仅在目标匹配节点声明的输出时记入账本并推进 |
-
-未实现的字段仍可写在 YAML 中作为团队约定，但 CLI 不会据此阻断，不能视为已生效的门禁。
+交互答案可分次提交，改变选择会清除失效答案。`answers.resources` 使用 `skill:名称`、`mcp:名称`、`tool:名称` 或独占的 `all`、`none`。检查器只接收本次需求实际改动且仍存在的文件路径。排除无关改动和删除项，无法限定范围时记录未验证。不得用全仓 lint、类型检查或构建替代。`.cache/flow` 只包含可用资源，缺失诊断以 `node prompt` 为准。MCP 服务名登记不代表已连通。
 
 ### 5.3.1 内置流程示例
 
-内置流程按需求类型选择，审查和验收的顺序由各自的节点依赖决定。
-
-| 模板 | 适用范围 | 特点 |
-| --- | --- | --- |
-| [standard.yaml](./assets/flows/standard.yaml) | 通用软件开发，如后端、插件和桌面工具 | 调研、方案、确认、实现、综合代码审查、最终验收、指南同步和交付 |
-| [front-end.yaml](./assets/flows/front-end.yaml) | 完整页面或功能模块开发 | 合流检查后先审查代码，再进行自动化与浏览器验收 |
-| [bugfix.yaml](./assets/flows/bugfix.yaml) | 已确认的 Bug 修复 | 主 Agent 审查各修复任务后，再逐条验证 Bug 并写回原记录 |
-
-各模板均可单独启用。初始化时按用户选择配置资源，实际执行以项目生效的流程为准。轻量路径可按配置合并确认点，任务拆分由主 Agent 按计划逐条执行 `task add`。
-
-通用流程通过 `outputs[].file` 声明需求文档、实施计划、任务结果、验收证据和项目地图入口，并使用 `inputs` 将这些产物与确认、执行及后续节点关联。能力、术语和场景文档按 `output.guide` 的命名格式定位；README 写入路径作为 doc 节点的门禁输出。轻量路径的确认合并已实现（组内确认点一起进入待确认，`confirm` 可一次传多个）；产物裁剪规则仍待设计。
-
-页面流程按六阶段展开，包含 13 个节点、4 个 approval 确认闸门：
-
-| 阶段 | 节点 | 类型 |
-| --- | --- | --- |
-| Phase 1 | `p1-discovery` → `p1-approval` | `agent` → `approval` |
-| Phase 2 | `p2-summary` → `p2-approval` → `p2-document` | `agent` → `approval` → `agent` |
-| Phase 3 | `p3-split` | `agent` |
-| Phase 4 | `p4-implement` → `p4-merge-check` | `agent`（计划选择、任务登记与编码）→ `check` |
-| Phase 5 | `p5-review` → `p5-verify` → `p5-approval` | 两个子代理依次执行，验收读取审查证据，最后由用户确认 |
-| Phase 6 | `p6-feature-sync` → `p6-delivery` | `doc` → `approval` |
-
-原工作流的 HARD-GATE 在 YAML 中的落点：
-
-| 规则 | 实现方式 |
+| 流程 | 阶段与门禁 |
 | --- | --- |
-| Phase 4 前禁止写业务代码 | `p4-implement` 依赖 `p3-split`；该节点先取得人工拆分方案与执行方式选择，再登记 task |
-| 关键阶段产出需人工确认 | Phase1、Phase2、Phase5 与交付阶段使用 `approval` 节点；Phase3 计划由 Phase4 在登记任务前确认 |
-| 验收确认被拒绝 | `p5-approval.onReject: p4-implement`；检查或审查失败的返工另见 §7.2 |
-| 依赖任务须前置 `reviewed` | §7.2 全局约束，节点无需重复声明 |
-| 小改动允许合并需求与技术要点确认 | `classify.lightweight.mergeApprovals` 配置 Phase1、Phase2 确认节点 |
-| 统一 `tasks.json` 账本 | `config.yaml` 的 `output.design.ledger` |
+| standard | 调研及确认 → 方案及确认 → implementation 登记与执行 → 审查 → 验证 → 验收确认 → 地图预览确认与写入 → 交付摘要与确认 |
+| front-end | P1 需求与确认 → P2 技术摘要、确认、文档 → P3 规划 → P4 执行 → P5 审查、验证、确认 → P6 地图确认、写入、交付 |
+| bugfix | 缺陷登记及确认 → 修复拆分 → 修复执行 → 审查 → 回归 → 验收与交付确认。详细证据写回各自 Bug 文档 |
 
-前端的 `p4-merge-check` 用 Git 状态、需求期间的提交差异和任务结果确定文件清单。Agent 仅对本次需求实际改动且仍存在的文件执行 lint、格式和类型检查，并记录检查范围和证据。工具无法限定文件时记录未验证及原因。最终验收包含返工改动，功能验证按已确认的验收清单执行。项目可在 `.spec/flows/` 下按技术栈定制检查方式。
+前端 P4 的合流风险随每批任务审查。P5 由主会话组织审查，再选择验收方式。验证依据与审查结论分开存放，按 output.design.evidence 中的节点 ID 生成路径。审查可报告 passed、failed、blocked；验证还可报告 partial，其下游必须为 human。
+
+普通阶段无规则时默认完成，显式失败或阻塞会停止推进。complete 推进流程，pause 等待处理，retry 回到指定上游阶段，rework 按 tasks 列表定位原任务。补充验证保留已审查的编码任务，返工只重开选中的任务，存在已执行的依赖任务时要求一并核实。失效节点原有答案与结论转入 history，重新填写证据并审查。旧版流程仍可按原协议加载。
 
 ### 5.4 MCP 前置机制
 
@@ -789,7 +726,7 @@ MCP 的「声明」与「获取」分离：
   → init / setup / doctor 读 Agent 配置核对服务名是否存在
     → setup 按团队清单补配置，探测结果写入 user.yaml
       → 本机可用清单过滤生成执行缓存
-        → CLI 把可用要求写进任务简报
+        → CLI 在派发时按交互结果生成实际使用的资源清单
           → Agent 通过当前宿主发现并调用工具
             → Agent 回传实际来源与结果
 ```
@@ -844,58 +781,38 @@ MCP 的「声明」与「获取」分离：
 
 ### 6.1 需求研发总体流程
 
-以下以通用流程为例；实际节点与确认点以项目选用的流程 YAML 为准。调研、方案、审查和最终验收是阶段节点，按 outputs（可为空）登记完成；这些 Agent 节点可由主 Agent 内联执行，也可按流程声明交给子代理，完成后由主 Agent 检查并登记 `node complete`。任务经方案确认后由 `taskSplit` 节点登记，再归属 `taskTarget` 指定的 `taskExecution` 节点执行。确认节点与文档节点按各自门禁推进。
+以下展示前端研发路径。具体节点以项目生效模板为准，主 Agent 根据 CLI 返回的 nextActions 选择下一条命令。
 
 ```mermaid
 flowchart TB
-    Start["创建 design<br/>建立需求目录与 tasks.json"] --> Discover["需求调研与现状分析<br/>直接执行阶段，写入 outputs"]
-    Discover --> DiscoverMode{"节点 execution.mode"}
-    DiscoverMode -->|"inline"| DiscoverDone["主 Agent 写 outputs<br/>node complete"]
-    DiscoverMode -->|"subagent"| DiscoverChild["子代理执行节点"]
-    DiscoverChild --> NotifyMode{"宿主提供会话通知 API？"}
-    NotifyMode -->|"提供：DSH 插件通知主会话"| DiscoverDone
-    NotifyMode -->|"未提供：主 Agent 调用 flow wait"| DiscoverDone
-    DiscoverDone --> ReqGate{"需求确认"}
-    ReqGate -->|"确认"| Design["技术方案阶段<br/>直接执行并写入 outputs"]
-    ReqGate -->|"未确认"| Discover
-    Design --> DesignDone["node complete<br/>登记方案阶段完成"]
-    DesignDone --> PlanGate{"方案与任务安排确认"}
-    PlanGate -->|"确认"| Create["任务规划节点 taskSplit: true<br/>登记归属 taskTarget 的编码任务"]
-    PlanGate -->|"未确认"| Design
-    Create --> CreateDone["node complete<br/>规划阶段完成"]
-    CreateDone --> Implement["taskExecution 节点<br/>执行并审查所属任务"]
-    Implement --> Ready{"依赖和并行条件满足？"}
-    Ready -->|"否"| Wait["等待依赖审查或调整冲突范围"]
-    Wait --> Ready
-    Ready -->|"是"| Dispatch["派发任务<br/>记录运行 ID"]
-    Dispatch --> Mode{"执行方式"}
-    Mode -->|"inline"| Inline["主 Agent 执行"]
-    Mode -->|"subagent"| Subagent["适配器派发子 Agent"]
-    Inline --> Submit["提交结论与结果文件<br/>携带本次运行 ID"]
-    Subagent --> Wake["DSH 通知主会话<br/>或 flow wait 轮询"]
-    Wake --> Submit
-    Submit --> Review{"主 Agent 审查"}
-    Review -->|"通过"| Done["任务 reviewed<br/>更新节点状态"]
-    Review -->|"需要返工"| Rework["记录返工要求<br/>关联原任务"]
-    Rework --> Resume{"能确认继续原会话？"}
-    Resume -->|"能"| DispatchRework["继续返工<br/>记录新运行 ID"]
-    Resume -->|"不能"| Pause["暂停并提示<br/>不自动新建会话"]
-    DispatchRework --> Submit
-    Done --> More{"还有待执行任务？"}
-    More -->|"有"| Ready
-    More -->|"无"| CodeReview["综合代码审查<br/>记录审查结论"]
-    CodeReview -->|"审查通过"| Verify["最终验证与验收<br/>读取审查证据并逐项核对"]
-    CodeReview -->|"需要修复"| Fix["主 Agent 安排修复<br/>重跑受影响的检查"]
-    Verify -->|"需要修复"| Fix
-    Fix --> CodeReview
-    Verify -->|"验收通过"| GuideDoc["整理项目地图变更<br/>guide preview 展示"]
-    GuideDoc --> GuideGate{"确认写入？"}
-    GuideGate -->|"确认"| Apply["guide apply 写入项目地图"]
-    GuideGate -->|"未确认"| GuideDoc
-    Apply --> Delivery["交付与收尾<br/>归档按项目配置"]
+    Main["用户 / 主 Agent"] --> CLI["lm-spec CLI"]
+    CLI --> Control["流程中控读取流程与账本"]
+    Control --> Req["调研与确认 → 方案与确认 → 方案文档"]
+    Req --> Plan["确认拆分与执行方式，登记编码任务"]
+    Plan --> Dispatch["依赖已审查且修改范围允许时派发"]
+    Dispatch --> Inline["内联执行"]
+    Dispatch --> Sub["子代理执行，等待通知或 flow wait"]
+    Inline --> Submit["使用本次 runId 提交非空结果"]
+    Sub --> Submit
+    Submit --> Review{"主 Agent 审查 task"}
+    Review -->|通过| All{"全部 reviewed？"}
+    All -->|否| Dispatch
+    All -->|是| Code["整体代码审查"]
+    Code -->|通过| Verify["选择验证方式并记录证据"]
+    Verify -->|通过或部分通过| Decision{"用户验收"}
+    Decision -->|补充验证| Verify
+    Decision -->|接受| Guide["预览地图，确认后写入 README"]
+    Guide --> Delivery["交付确认"]
+    Decision -->|返工| Rework["记录返工任务和原因"]
+    Review -->|不通过| Rework
+    Code -->|代码缺陷| Rework
+    Verify -->|代码缺陷| Rework
+    Rework --> Resume{"可续接原执行会话？"}
+    Resume -->|是| Fix["续接并修复，更新本轮结果"]
+    Fix --> Submit
+    Resume -->|否| Pause["暂停并提示"]
+    Verify -->|阻塞| Pause
 ```
-
-`tasks.json` 持续记录阶段节点、编码 task、返工与运行状态；阶段产物、任务说明、结果和验收证据保存在配置指定的路径。普通阶段通过 `node complete` 写入完成状态；编码节点按其 task 状态聚合。新账本的派发及续接返回运行 ID，提交时必须携带该 ID；旧账本按原协议处理。DSH 子代理完成后由插件排队通知发起它的主会话；没有通知 API 时，主 Agent 用 `lm-spec flow wait` 持续轮询，默认不超时，可显式设置时限或手动中断。通知或轮询只提供状态，不代替主 Agent 审查，也不自动派发下一步。图中的回环表示需要处理后重新判断，不表示 CLI 自动派发或自动回退：`reject` 目前只提示回退意图，不自动改写上游状态。轻量路径可以依照流程配置合并确认；Copilot 和 DSH 的原会话自动续接在无法确认时暂停。
 
 ### 6.2 分级路径
 
@@ -917,14 +834,14 @@ flowchart TB
 
 ### 6.4 项目地图同步
 
-验收通过后按流程 doc 节点同步项目地图：
+验收通过后按流程 `guide.sync` 节点同步项目地图：
 
 1. 根据本次需求的结果更新受影响的能力、术语或场景文档。
-2. 使用 `lm-spec guide preview --target <相对 guide 目录路径> --content "..."` 展示差异；确认后运行 `lm-spec guide apply`。
+2. 使用 `lm-spec guide preview --target <相对 guide 目录路径> --content "..."` 展示差异；得到用户确认后先记录地图确认节点，再运行 `lm-spec guide apply --design <需求标识>`。
 3. 未经确认不改项目地图；README 只保留能力摘要、代码入口和链接，并在相关能力条目中关联设计文档。
-4. 最后应用流程 doc 节点声明的 README 输出。CLI 记录实际目标到 `appliedTargets` 并推进节点；其他 guide 文件已写入也不会单独推进流程。
+4. 最后应用流程 `guide.sync` 节点声明的 README 输出。CLI 记录实际目标到 `appliedTargets` 并推进节点；其他 guide 文件已写入也不会单独推进流程。
 
-没有需求上下文（例如单独维护项目地图）时只写文件；没有待完成 doc 节点或写入目标与节点输出不匹配时，在 `note` 中说明，流程状态不变化。
+没有需求上下文（例如单独维护项目地图）时只写文件；有需求上下文时必须先通过地图确认。写入目标与节点输出不匹配时，在 `note` 中说明，流程状态不变化。
 
 ## 7. 状态模型与账本
 
@@ -962,7 +879,7 @@ flowchart TB
 
 #### 节点与任务的关系
 
-`node` 是流程中的一个阶段或门禁；`task` 只表示编码实现工作，通过 `nodeId` 关联 `taskTarget` 或旧式 `taskSplit` 编码节点。普通 agent/check 阶段不创建 task，执行后写入 outputs 并运行 `lm-spec node complete <node>`；任务规划节点可在计划确认后登记任务，目标编码节点可拆成列表和详情等多个 task，各自执行并审查，节点状态由所属 task 聚合推导。
+`node` 表示流程阶段或门禁。`task` 仅表示编码任务，通过 `nodeId` 关联规划节点指定的执行节点。普通 agent 交付产物后提交结论，human 收集用户决定，guide.sync 在用户确认并实际写入后推进。
 
 ```mermaid
 flowchart TB
@@ -978,7 +895,7 @@ flowchart TB
     AGG -->|"有任务阻塞或失败"| BLOCK["节点 blocked 或 failed"]
 ```
 
-例如，列表 task 已 `reviewed`，详情 task 仍为 `running`，则编码节点为 `running`。`completed` 表示 task 结果已提交；所属 task 全部达到 `reviewed` 才能使编码节点达到 `reviewed`。普通阶段节点由 `node complete` 在校验 outputs 文件存在且非空后记为 `completed`。确认节点使用 `waiting`、`confirmed` 或 `rejected` 等门禁状态，不创建编码 task；`doc` 节点通过确认写入项目地图推进。
+例如，列表 task 已 `reviewed`，详情 task 仍为 `running`，则编码节点为 `running`。`completed` 表示 task 结果已提交；所属 task 全部达到 `reviewed` 才能使编码节点达到 `reviewed`。普通阶段节点由 `node complete` 在校验 outputs 文件存在且非空后记为 `completed`。确认节点使用 `waiting`、`confirmed` 或 `rejected` 等门禁状态，不创建编码 task；`action: guide.sync` 通过确认写入项目地图推进。
 
 #### 修改范围和并行
 
@@ -1038,7 +955,8 @@ completed →(审查不通过) rework_requested → running（新的运行 ID）
 | 节点 | `ready` | 依赖已满足，等待派发或执行 |
 | 节点 | `running` | 已派发，正在执行 |
 | 节点 | `waiting` | 等待人工确认或外部条件 |
-| 节点 | `completed` | 执行者交付结果 |
+| 节点 | `completed` | 普通阶段达到完成条件，编码任务的结果仍需审查 |
+| 节点 | `confirmed` / `rejected` | 人工通过或拒绝，拒绝不能放行 |
 | 节点 | `reviewed` | 结果通过审查 |
 | 节点 | `blocked` / `failed` | 无法继续或执行失败 |
 | 流程 | `running` | 存在就绪或执行中的节点 |
@@ -1143,7 +1061,8 @@ lm-spec task status                                          # 节点状态、�
 lm-spec task next [--limit <n>]                              # 当前 ready / waiting 节点
 lm-spec flow wait [--design <slug>] [--interval-ms 1000] [--timeout-ms <毫秒>] # 默认持续等待有效状态变化
 lm-spec flow active-tasks                                     # 列出所有账本中尚未 reviewed 的任务
-lm-spec node complete <node> [--design <slug>]               # 校验阶段 outputs 并登记完成
+lm-spec node input <node> --answers-json <JSON>             # 记录交互并计算人工决定
+lm-spec node complete <node> [--result-json <JSON>]          # 校验阶段产物并判断结论
 lm-spec task confirm <node>[,<node>...] --note "..."         # 合并确认点可一次传多个
 lm-spec task reject <node> --reason "..."                    # 回退意图取节点 onReject
 lm-spec task check [--report md|json]                        # 门禁报告，error 时退出码非 0
@@ -1333,7 +1252,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 | 版本 | 范围 |
 | --- | --- |
 | 首版 | 已实现：`init` / `setup` / `change user` / `change global` / `upgrade` / `doctor` / `skill` / `catalog` / `agents` / `mcp config` / `template`、三层配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、流程状态快照与可选超时的持续等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、项目地图定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
-| v1.x+ | DSH 可视化界面接入；更多适配器（Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；`inputs` 产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
+| v1.x+ | DSH 可视化界面接入；更多适配器（Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；上游产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
 
 ## 12. 待核实事项
 

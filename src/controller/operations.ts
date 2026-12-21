@@ -1,3 +1,6 @@
+import { transition } from './transitions.js';
+import { activeNode, collectAnswers, requireResources } from '../nodes/conditions.ts';
+import { missingNodeInputs } from '../nodes/user-inputs.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -28,7 +31,7 @@ export function createLedger(designId: string, flow: string, nodes: FlowNode[], 
   for (const node of nodes) visit(node.id);
   const mergedApprovals = merge?.mergedApprovals?.filter(id => nodes.some(node => node.id === id)) ?? [];
   const mergeWindow = merge?.mergeWindow?.filter(id => nodes.some(node => node.id === id)) ?? [];
-  if (mergedApprovals.length && !mergedApprovals.every(id => nodes.find(node => node.id === id)?.type === 'approval')) throw new Error('mergedApprovals 只能包含 approval 节点');
+  if (mergedApprovals.length && !mergedApprovals.every(id => ['approval','human'].includes(nodes.find(node => node.id === id)?.type ?? ''))) throw new Error('mergedApprovals 只能包含 approval 节点');
   return {
     schemaVersion: 2, revision: 0, designId, flow,
     ...(merge?.title ? { title: merge.title } : {}),
@@ -76,6 +79,8 @@ function assertString(value: unknown, field: string): asserts value is string {
 export async function applyOperation(input: Ledger, operation: Operation, workspaceRoot: string): Promise<Ledger> {
   const ledger = structuredClone(input);
   if (operation.type === 'status') return ledger;
+  const revision = 'submission' in operation ? operation.submission?.revision : operation.type==='syncNodes' ? operation.revision : undefined;
+  if (revision !== undefined && revision !== ledger.revision) throw Error('账本已更新，请重新查询后提交');
   if (operation.type === 'addBug') {
     const bug = operation.bug;
     assertString(bug.id, 'bug.id'); assertString(bug.sourceId, 'bug.sourceId'); assertString(bug.title, 'bug.title'); assertString(bug.file, 'bug.file');
@@ -176,14 +181,31 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
   } else if (operation.type === 'setNodeInputs') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
-    if (!['ready', 'waiting'].includes(node.status ?? 'pending')) throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}；只有 ready 或 waiting 节点可以记录用户输入`);
-    if (operation.definition?.userInputs !== undefined) node.userInputs = operation.definition.userInputs;
-    if (operation.definition?.resourceSelection !== undefined) node.resourceSelection = operation.definition.resourceSelection;
-    if (operation.definition?.prerequisites !== undefined) node.prerequisites = operation.definition.prerequisites;
-    const answers = { ...(node.inputAnswers ?? {}), ...operation.answers };
-    validateNodeAnswers(node, answers, true);
-    node.inputAnswers = answers;
-    node.inputAnswersAt = new Date().toISOString();
+    if (!(node.protocol===2 ? ['ready','waiting','blocked','failed'] : ['ready','waiting']).includes(node.status ?? 'pending')) throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}；只有 ready 或 waiting 节点可以记录用户输入`);
+    if (node.protocol===2) {
+      const answers=collectAnswers(node,ledger,operation.answers);
+      const active=activeNode(node,ledger,answers);
+      validateNodeAnswers(active,answers,false);
+      if (['blocked','failed'].includes(node.status!)) {
+        (node.history??=[]).push({status:node.status,result:node.result,inputAnswers:node.inputAnswers});
+        delete node.result;
+        node.status=node.type==='human'?'waiting':'ready';
+      }
+      node.inputAnswers=answers;
+      node.inputAnswersAt=new Date().toISOString();
+      if (node.type==='human' && !missingNodeInputs(active).length) {
+        requireResources(active);
+        await transition(ledger,node,operation.submission,workspaceRoot);
+      }
+    } else {
+      if (operation.definition?.userInputs !== undefined) node.userInputs = operation.definition.userInputs;
+      if (operation.definition?.resourceSelection !== undefined) node.resourceSelection = operation.definition.resourceSelection;
+      if (operation.definition?.prerequisites !== undefined) node.prerequisites = operation.definition.prerequisites;
+      const answers = { ...(node.inputAnswers ?? {}), ...operation.answers };
+      validateNodeAnswers(node, answers, true);
+      node.inputAnswers = answers;
+      node.inputAnswersAt = new Date().toISOString();
+    }
   } else if (operation.type === 'completeNode') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
@@ -194,18 +216,33 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
     if (ledger.tasks.some(task => task.nodeId === operation.nodeId)) throw new Error(`节点 ${operation.nodeId} 已有关联 task，不能通过 node complete 绕过 task 审查`);
     if (!Array.isArray(operation.outputs)) throw new Error(`节点 ${operation.nodeId} 的 outputs 格式无效`);
     const outputs = [...new Set(operation.outputs)];
+    const evidenceHashes:Record<string,string>={};
     for (const output of outputs) {
       assertString(output, 'output');
       const content = await readWorkspaceFile(workspaceRoot, output);
+      if (node.transitions?.some(rule=>Object.hasOwn(rule.when,'result.status'))) {
+        evidenceHashes[output]=createHash('sha256').update(content).digest('hex');
+        if (node.history?.at(-1)?.evidenceHashes?.[output]===evidenceHashes[output]) throw Error('请更新本轮证据，不能复用上一轮文件：'+output);
+      }
       if (!content.trim()) throw new Error(`节点 ${operation.nodeId} 的输出文件为空：${output}`);
     }
-    node.status = 'completed';
+    if (node.protocol===2 && node.taskTarget && !ledger.tasks.some(t=>t.nodeId===node.taskTarget)) throw Error('请先登记编码任务');
     node.completedOutputs = outputs;
-    node.completedAt = new Date().toISOString();
+    if (Object.keys(evidenceHashes).length) node.evidenceHashes=evidenceHashes;
+    if (node.protocol===2) await transition(ledger,node,operation.submission,workspaceRoot,operation.result);
+    else {
+      node.status = 'completed';
+      node.completedAt = new Date().toISOString();
+    }
   } else if (operation.type === 'confirm') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
-    if (!node || node.type !== 'approval') throw new Error('确认节点不存在');
+    if (!node || !['approval','human'].includes(node.type)) throw new Error('确认节点不存在');
     if (node.status !== 'waiting') throw new Error(`确认节点 ${operation.nodeId} 当前为 ${node.status}，尚未进入待确认状态`);
+    if (node.type==='human') {
+      if (node.transitions?.length || node.userInputs?.length!==1 || node.userInputs[0].id!=='confirmed' || node.userInputs[0].type!=='confirm') throw Error('该确认需要使用 node input 提交具体决定');
+      node.inputAnswers={confirmed:operation.approved};
+      node.inputAnswersAt=new Date().toISOString();
+    }
     assertNodeInputsComplete(ledger, operation.nodeId);
     if (node.bugApproval === true) {
       const pendingBugs = ledger.bugs?.filter(bug => bug.status === 'pending_confirmation') ?? [];
@@ -219,13 +256,30 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
   } else if (operation.type === 'docApplied') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
-    if (node.type !== 'doc') throw new Error(`节点 ${operation.nodeId} 不是 doc 类型，不能用项目地图写入推进`);
+    if (node.protocol===2 && node.status!=='ready') throw Error('地图同步节点尚未就绪');
+    if (node.type !== 'doc' && node.action!=='guide.sync') throw new Error(`节点 ${operation.nodeId} 不是 doc 类型，不能用项目地图写入推进`);
     if (!Array.isArray(operation.targets) || !operation.targets.length) throw new Error('项目地图写入记录为空，不能判定节点完成');
     // 只有真正落库的文件才作为完成依据；未确认写入不得推进。
     for (const target of operation.targets) assertInside(workspaceRoot, target);
     node.appliedTargets = [...new Set([...(node.appliedTargets ?? []), ...operation.targets])];
     node.status = 'reviewed';
   } else if (operation.type === 'syncNodes') {
+    for (const binding of operation.bindings ?? []) {
+      const node=ledger.nodes.find(n=>n.id===binding.id);
+      if (!node || node.protocol!==2) throw Error('流程节点版本不一致');
+      node.resources=binding.resources;
+      node.missingResources=binding.missingResources;
+      node.conditionValues=binding.conditionValues;
+      node.userInputs=binding.userInputs;
+      if (node.inputAnswers) {
+        const valid=new Set(node.userInputs?.map(q=>q.id));
+        const available=activeNode(node,ledger,{...node.inputAnswers,resources:undefined}).resources?.items ?? [];
+        const selected=node.inputAnswers.resources;
+        if (Array.isArray(selected) && (!available.length || selected.some(id=>!['none','all'].includes(id) && !available.some(item=>item.type+':'+item.name===id)))) delete node.inputAnswers.resources;
+        for (const key of Object.keys(node.inputAnswers)) if (key!=='resources' && !valid.has(key)) delete node.inputAnswers[key];
+        node.inputAnswers=collectAnswers(node,ledger,{});
+      }
+    }
     for (const [id, status] of Object.entries(operation.statuses)) {
       const node = ledger.nodes.find(item => item.id === id);
       if (!node) throw new Error(`节点不存在：${id}`);
@@ -237,6 +291,10 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
     }
   } else {
     const task = taskFor(ledger, operation.taskId);
+    if (operation.type==='reworkIntent'|| operation.type==='rework') {
+      if (task.dependsOn.some(id=>taskFor(ledger,id).status!=='reviewed')) throw Error('返工依赖尚未 reviewed');
+      if (ledger.tasks.some(t=>t.status==='running' && t.id!==task.id)) throw Error('当前有任务运行，请等待后再执行返工');
+    }
     switch (operation.type) {
       case 'dispatchIntent': {
         if (task.status !== 'pending') throw new Error('只有 pending 任务可以派发');

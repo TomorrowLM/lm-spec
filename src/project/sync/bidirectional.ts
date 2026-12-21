@@ -166,7 +166,24 @@ export async function syncBidirectional(root: string, direction: 'config' | 'tem
           }
         }
         const selection = node.get('resourceSelection');
-        if (isMap(selection)) {
+        if (document.get('version') === 2) {
+          const resources = (node.get('resources') as any)?.toJSON?.() ?? { mode:'all', items:[] };
+          const chosen = new Map<string,any>();
+          for (const name of skillNames) chosen.set('skill:'+name, {type:'skill',name});
+          for (const item of servers) {
+            const {server,...other} = typeof item === 'string' ? {server:item} : item;
+            chosen.set('mcp:'+server, {type:'mcp',name:server,...other});
+          }
+          const items:any[] = [];
+          for (const item of resources.items) {
+            const id = item.type+':'+item.name;
+            if (item.type === 'tool' || chosen.has(id)) items.push({...item,...chosen.get(id)});
+            chosen.delete(id);
+          }
+          items.push(...chosen.values());
+          for (const item of items) if (applicable.has(item.name)) item.instructions = applicable.get(item.name);
+          if (items.length || node.has('resources')) node.set('resources',document.createNode({...resources,items}));
+        } else if (isMap(selection)) {
           const instructionByName = new Map(finalInstructions.map(item => [item.resource, item.instructions]));
           const selectedSkills = skillNames.map(name => ({ name, ...(instructionByName.has(name) ? { instructions: instructionByName.get(name) } : {}) }));
           const selectedMcps = servers.map((entry: any) => {

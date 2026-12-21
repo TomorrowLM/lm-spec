@@ -101,7 +101,7 @@ function lifecycleEvents(operation: RuntimeOperation, ledger: Ledger, before?: L
     if (task) events.push({ ...base, type: 'task.rework.started', nodeId: task.nodeId, taskId: task.id,
       ...(task.runtimes?.at(-1)?.id ? { runId: task.runtimes.at(-1)!.id } : {}), ...(task.currentRework ? { reworkId: task.currentRework } : {}) });
   }
-  if (operation.type === 'completeNode') events.push({ ...base, type: 'node.completed', nodeId: operation.nodeId, outputs: operation.outputs });
+  if (operation.type === 'completeNode' && ledger.nodes.some(n=>n.id===operation.nodeId && n.status==='completed')) events.push({ ...base, type: 'node.completed', nodeId: operation.nodeId, outputs: operation.outputs });
   if (operation.type === 'docApplied') events.push({ ...base, type: 'node.completed', nodeId: operation.nodeId, outputs: operation.targets });
   if (operation.type === 'syncNodes') {
     for (const [nodeId, status] of Object.entries(operation.statuses)) {

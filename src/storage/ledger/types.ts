@@ -6,6 +6,16 @@ export interface BugInput { id: string; source: 'yunxiao'; sourceId: string; tit
 export interface FlowNode {
   id: string;
   type: string;
+  protocol?: number;
+  action?: string;
+  resources?: {mode: string; items: ResourceItem[]};
+  missingResources?: ResourceItem[];
+  conditionValues?: Record<string, unknown>;
+  transitions?: Transition[];
+  result?: NodeResult;
+  evidenceHashes?: Record<string,string>;
+  retryReason?: string;
+  history?: Partial<FlowNode>[];
   /** Planner node that can register implementation tasks; legacy task nodes omit taskTarget. */
   taskSplit?: boolean;
   /** Implementation node that owns tasks registered by a taskSplit planner. */
@@ -43,11 +53,18 @@ export interface ResourceSelectionConfig {
   order: string[];
   inputs: UserInputDefinition[];
 }
+export type Condition = Record<string,unknown>;
+export interface ResourceItem { type:string; name:string; instructions?:string; when?:Condition; required?:boolean; tools?:string[]; }
+export interface Transition { when:Condition; action:'complete'|'pause'|'rework'|'retry'; target?:string; }
+export interface NodeResult { status:'passed'|'partial'|'blocked'|'failed'; reason?:string; tasks?:string[]; }
+export interface FlowSubmission { revision:number; files:Record<string,string>; }
 export interface UserInputOption { value: string; label: string; description?: string; }
 export interface UserInputDefinition {
   id: string;
   label: string;
-  type: 'text' | 'select' | 'multiSelect' | 'confirm';
+  when?: Condition;
+  source?:string;
+  type: 'textarea' | 'file' | 'number' | 'text' | 'select' | 'multiSelect' | 'confirm';
   required?: boolean;
   whenResourceSelected?: string;
   options?: UserInputOption[];
@@ -103,8 +120,8 @@ export type Operation =
   | { type: 'rework'; taskId: string; runId?: string; maxAttempts?: number; resumeConfirmed: boolean; resultFile?: string }
   | { type: 'block'; taskId: string; reason: string }
   | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }
-  | { type: 'completeNode'; nodeId: string; outputs: string[] }
-  | { type: 'setNodeInputs'; nodeId: string; answers: Record<string, unknown>; definition?: Pick<FlowNode, 'userInputs' | 'resourceSelection' | 'prerequisites'> }
+  | { type: 'completeNode'; result?: NodeResult; submission?:FlowSubmission; nodeId: string; outputs: string[] }
+  | { type: 'setNodeInputs'; submission?:FlowSubmission; nodeId: string; answers: Record<string, unknown>; definition?: Pick<FlowNode, 'userInputs' | 'resourceSelection' | 'prerequisites'> }
   | { type: 'docApplied'; nodeId: string; targets: string[] }
-  | { type: 'syncNodes'; statuses: Record<string, NodeStatus> };
+  | { type: 'syncNodes'; bindings?: Partial<FlowNode>[]; revision?: number; statuses: Record<string, NodeStatus> };
 

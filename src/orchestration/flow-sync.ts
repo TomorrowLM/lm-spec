@@ -4,12 +4,47 @@ import { deriveFlowView } from '../controller/flow-state.js';
 import { runOperation } from '../runtime/client.js';
 
 /** Synchronize ledger node statuses with the status derived from the flow and its tasks. */
-export async function syncNodeStatuses(root: string, context: DesignContext, relativeLedger: string): Promise<Ledger> {
+export async function syncNodeStatuses(
+  root: string,
+  context: DesignContext,
+  relativeLedger: string
+): Promise<Ledger> {
   const ledger = await runOperation(root, relativeLedger, { type: 'status' });
+  // 个人资源可在进行中通过 setup 补齐。已完成的节点保留执行时的记录。
+  const binding = (n: Record<string, any>) => ({
+    id: n.id,
+    resources: n.resources,
+    missingResources: n.missingResources,
+    conditionValues: n.conditionValues,
+    userInputs: n.userInputs,
+  });
+  const bindings = [];
+  for (const n of ledger.nodes) {
+    if (n.protocol !== 2 || !['pending', 'ready', 'blocked', 'waiting', 'failed'].includes(n.status ?? ''))
+      continue;
+    const current = context.flow.nodes.find((d) => d.id === n.id);
+    if (
+      !current ||
+      current.type !== n.type ||
+      JSON.stringify(current.dependsOn ?? []) !== JSON.stringify(n.dependsOn ?? [])
+    )
+      throw Error('流程结构与在途需求不一致，请恢复原流程或迁移需求：' + n.id);
+    if (JSON.stringify(binding(n)) !== JSON.stringify(binding(current))) bindings.push(binding(current));
+  }
   const view = deriveFlowView(ledger, context.flow);
-  const statuses = Object.fromEntries(view.nodes.map(node => [node.id, node.status]));
-  if (view.nodes.some(node => node.status !== (ledger.nodes.find(item => item.id === node.id)?.status ?? 'pending'))) {
-    return runOperation(root, relativeLedger, { type: 'syncNodes', statuses });
+  const statuses = Object.fromEntries(view.nodes.map((node) => [node.id, node.status]));
+  if (
+    bindings.length ||
+    view.nodes.some(
+      (node) => node.status !== (ledger.nodes.find((item) => item.id === node.id)?.status ?? 'pending')
+    )
+  ) {
+    return runOperation(root, relativeLedger, {
+      type: 'syncNodes',
+      revision: ledger.revision,
+      statuses,
+      bindings,
+    });
   }
   return ledger;
 }

@@ -16,28 +16,28 @@ const config = {
   },
 }
 
-test('bugfix 流程保持五节点，单 Bug 文档贯穿分析、任务、实现和验证', async t => {
+test('bugfix 流程分离审查与验收，单 Bug 文档贯穿分析、任务、实现和验证', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-bugfix-flow-'))
   t.after(() => rm(root, { recursive: true, force: true }))
 
   const flow = await loadFlow(root, 'bugfix', {}, config)
   assert.deepEqual(flow.nodes.map(node => node.id), [
-    'bug-analysis', 'bug-approval', 'fix-split', 'fix-implementation', 'fix-validation',
+    'bug-analysis', 'bug-approval', 'fix-split', 'fix-implementation', 'fix-review', 'fix-validation', 'fix-approval', 'fix-delivery',
   ])
 
-  const [analysis, approval, split, implementation, validation] = flow.nodes
+  const [analysis, approval, split, implementation, review, validation] = flow.nodes
   assert.equal(analysis.type, 'agent')
   assert.equal(analysis.resourceSelection.mode, 'choose')
   assert.deepEqual(analysis.resourceSelection.skills.map(skill => typeof skill === 'string' ? skill : skill.name), ['mcp-exe', 'gitnexus'])
   assert.deepEqual(analysis.resourceSelection.mcp.map(mcp => typeof mcp === 'string' ? mcp : mcp.server), ['yunxiao'])
   assert.deepEqual(analysis.resourceSelection.order, ['skill:mcp-exe', 'mcp:yunxiao', 'skill:gitnexus'])
-  assert.equal(analysis.resourceSelection.mcp[0].inputs[0].id, 'workItemIds')
-  assert.equal(analysis.userInputs[0].whenResourceSelected, 'mcp:yunxiao')
+  assert.equal(analysis.interactions[0].id, 'workItemIds')
+  assert.equal(analysis.userInputs[0].when['answers.resources'], 'mcp:yunxiao')
   assert.ok(analysis.prerequisites.skills.includes('gitnexus'))
   assert.ok(analysis.prerequisites.skills.includes('mcp-exe'))
   assert.match(analysis.instructions, /每个 Bug 单独一份文档/)
   assert.match(analysis.instructions, /\{designDir\}\/bugfix\//)
-  assert.equal(approval.type, 'approval')
+  assert.equal(approval.type, 'human')
   assert.equal(approval.bugApproval, true)
   assert.deepEqual(approval.dependsOn, ['bug-analysis'])
 
@@ -51,13 +51,13 @@ test('bugfix 流程保持五节点，单 Bug 文档贯穿分析、任务、实�
   assert.deepEqual(implementation.dependsOn, ['fix-split'])
   assert.equal(implementation.outputs, undefined)
 
-  assert.equal(validation.resourceSelection.mode, 'choose')
+  assert.equal(validation.resources.mode, 'all')
   assert.equal(validation.resourceSelection.inputs[0].id, 'validationMode')
-  assert.deepEqual(validation.prerequisites.skills, ['browser-verification'])
-  assert.deepEqual(validation.dependsOn, ['fix-implementation'])
-  assert.match(validation.instructions, /自动浏览器验证/)
-  assert.match(validation.instructions, /手动验证/)
-  assert.match(validation.instructions, /写入同一份 .*bugId/)
+  assert.deepEqual(validation.prerequisites.skills, ['verification-before-completion','browser-verification'])
+  assert.deepEqual(validation.dependsOn, [review.id])
+  assert.deepEqual(validation.resources.items[1].when['answers.validationMode'], ['automatic','mixed'])
+  assert.match(validation.instructions, /人工或混合验收/)
+  assert.match(validation.instructions, /写回对应 Bug 文档/)
 
   const bugTemplate = await resolveTemplate(root, '.spec/templates', 'bugfix/bug-record')
   assert.ok(bugTemplate)

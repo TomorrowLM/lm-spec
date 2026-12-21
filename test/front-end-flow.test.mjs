@@ -26,9 +26,8 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
   const review = flow.nodes.find(node => node.id === 'p5-review')
   const discovery = flow.nodes.find(node => node.id === 'p1-discovery')
 
-  assert.deepEqual(discovery.resourceSelection.mcp[0].inputs.map(input => input.id), ['yunxiaoWorkItemId'])
-  assert.deepEqual(discovery.resourceSelection.mcp[1].inputs.map(input => input.id), ['figmaReference'])
-  assert.deepEqual(discovery.userInputs.map(input => input.whenResourceSelected), ['mcp:yunxiao', 'mcp:figma'])
+  assert.deepEqual(discovery.interactions.map(i=>i.id),['yunxiaoWorkItemId','figmaReference'])
+  assert.deepEqual(discovery.interactions.map(i=>i.when['answers.resources']),['mcp:yunxiao','mcp:figma'])
 
   assert.equal(summary.outputs, undefined)
   assert.match(summary.instructions, /不生成文档/)
@@ -50,7 +49,7 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
 
   assert.equal(implement.taskExecution, true)
   assert.equal(implement.taskSplit, undefined)
-  assert.deepEqual(implement.resourceSelection.skills, ['test-driven-development', 'gitnexus'])
+  assert.deepEqual(implement.resourceSelection.skills.map(i=>i.name), ['test-driven-development', 'gitnexus'])
   assert.deepEqual(implement.resourceSelection.order, ['skill:test-driven-development', 'skill:gitnexus'])
   assert.doesNotMatch(implement.instructions, /请用户选择|task add/)
   assert.match(implement.instructions, /只执行.*已登记/)
@@ -58,10 +57,10 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
 
   assert.equal(verify.type, 'agent')
   assert.equal(review.type, 'agent')
-  assert.deepEqual(verify.execution, { mode: 'subagent' })
-  assert.deepEqual(review.execution, { mode: 'subagent' })
+  assert.deepEqual(verify.execution, { mode: 'inline' })
+  assert.deepEqual(review.execution, { mode: 'inline' })
   assert.deepEqual(verify.dependsOn, ['p5-review'])
-  assert.deepEqual(review.dependsOn, ['p4-merge-check'])
+  assert.deepEqual(review.dependsOn, ['p4-implement'])
   assert.deepEqual(flow.nodes.find(node => node.id === 'p5-approval').dependsOn, ['p5-verify'])
 
   const ledger = {
@@ -75,7 +74,7 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
   assert.equal(statuses.get('p5-verify'), 'pending')
   assert.equal(statuses.get('p5-review'), 'pending')
   ledger.tasks.push({ nodeId: 'p4-implement', status: 'reviewed' })
-  for (const id of ['p1-discovery', 'p1-approval', 'p2-summary', 'p2-approval', 'p2-document', 'p3-split', 'p4-implement', 'p4-merge-check']) {
+  for (const id of ['p1-discovery', 'p1-approval', 'p2-summary', 'p2-approval', 'p2-document', 'p3-split', 'p4-implement']) {
     const item = ledger.nodes.find(node => node.id === id)
     item.status = id.endsWith('approval') ? 'confirmed' : 'completed'
   }
@@ -90,7 +89,7 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
   const afterReview = deriveFlowView(ledger, flow)
   const verifyView = afterReview.nodes.find(node => node.id === 'p5-verify')
   assert.equal(verifyView.status, 'ready')
-  assert.equal(verifyView.executionMode, 'subagent')
+  assert.equal(verifyView.executionMode, 'inline')
   assert.equal(verifyView.parallel, false)
   assert.equal(verifyView.executionGroup, undefined)
   assert.equal(afterReview.nodes.find(node => node.id === 'p5-approval').status, 'pending')

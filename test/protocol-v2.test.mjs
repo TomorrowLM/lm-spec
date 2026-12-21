@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compileProtocol } from '../dist/project/config/protocol.js';
+import { activeNode, collectAnswers, requireResources } from '../dist/nodes/conditions.js';
+import { applyOperation, createLedger } from '../dist/controller/operations.js';
+import { validateNodeAnswers } from '../dist/nodes/user-inputs.js';
+import { filterFlow, orderFlowNodeFields } from '../dist/project/config/flow-resources.js';
+
+test('条件资源按序混排，按配置和上游回答启用，切换方式清除旧输入', () => {
+  const flow = {
+    version: 2,
+    nodes: [
+      { id: 'start', type: 'human', interactions: [{ id: 'scope', type: 'text', label: '范围' }] },
+      {
+        id: 'work',
+        type: 'agent',
+        dependsOn: ['start'],
+        interactions: [
+          { id: 'mode', type: 'text', label: '方式' },
+          { id: 'url', type: 'file', label: '文件', when: { 'answers.mode': 'auto' } },
+          { id: 'count', type: 'number', label: '次数' },
+        ],
+        resources: {
+          mode: 'all',
+          items: [
+            { type: 'tool', name: 'read' },
+            {
+              type: 'mcp',
+              name: 'example',
+              when: {
+                'answers.mode': ['auto', 'mixed'],
+                'nodes.start.answers.scope': 'web',
+                'config.enabled': true,
+                'output.root': 'docs',
+              },
+            },
+            { type: 'skill', name: 'demo', required: true, when: { 'answers.mode': 'auto' } },
+          ],
+        },
+      },
+    ],
+  };
+  compileProtocol(flow, { output: { root: 'docs' }, enabled: true });
+  const work = flow.nodes[1];
+  const ledger = { nodes: [{ id: 'start', inputAnswers: { scope: 'web' } }], tasks: [] };
+  const data = { mode: 'auto', count: 2, url: 'file.txt' };
+  const active = activeNode(work, ledger, data);
+  assert.deepEqual(active.resourceSelection.order, ['tool:read', 'mcp:example', 'skill:demo']);
+  validateNodeAnswers(active, data);
+  assert.throws(() => validateNodeAnswers(active, { ...data, count: '2' }), /数字/);
+  const manual = collectAnswers({ ...work, inputAnswers: data }, ledger, { mode: 'manual' });
+  assert.deepEqual(manual, { mode: 'manual', count: 2 });
+  assert.deepEqual(activeNode(work, ledger, manual).resourceSelection.order, ['tool:read']);
+  work.prerequisites = active.prerequisites;
+  const filtered = filterFlow(flow, new Set(), new Set(['example']));
+  assert.throws(() => requireResources(activeNode(filtered.nodes[1], ledger, data)), /skill:demo/);
+  const cached = orderFlowNodeFields(filtered).nodes[1];
+  assert.deepEqual(
+    cached.resources.items.map((i) => i.name),
+    ['read', 'example']
+  );
+  for (const key of [
+    'userInputs',
+    'inputs',
+    'resourceSelection',
+    'conditionValues',
+    'missingResources',
+    'prerequisites',
+  ])
+    assert.ok(!(key in cached));
+});
+
+test('拒绝无效的引用、模糊流转及过期提交，不能绕过人工验收', async () => {
+  const invalid = (node) => () => compileProtocol({ version: 2, nodes: [{ id: 'a', type: 'agent', ...node }] });
+  assert.throws(invalid({ references: ['missing'] }), /上游/);
+  assert.throws(invalid({ type: 'action', action: 'run.shell' }), /action/);
+  assert.throws(invalid({ transitions: [{ when: { 'result.status': 'partial' }, action: 'complete' }] }), /人工/);
+  const rule = { when: { 'result.status': 'passed' }, action: 'complete' };
+  const ledger = createLedger('demo', 'test', [
+    { id: 'a', protocol: 2, type: 'agent', status: 'ready', transitions: [rule, rule] },
+  ]);
+  const op = { type: 'completeNode', nodeId: 'a', result: { status: 'passed' }, outputs: [] };
+  await assert.rejects(applyOperation(ledger, op, '.'), /唯一|一条/);
+  await assert.rejects(applyOperation(ledger, { ...op, submission: { revision: 42 } }, '.'), /已更新/);
+  assert.equal(ledger.nodes[0].status, 'ready');
+});
+
+test('多人并行修改后，返工不能遗留已审查的下游依赖任务', async () => {
+  const ledger = createLedger('demo', 'test', [
+    { id: 'code', type: 'agent', status: 'reviewed', taskExecution: true },
+    {
+      id: 'review',
+      type: 'agent',
+      protocol: 2,
+      status: 'ready',
+      dependsOn: ['code'],
+      transitions: [{ when: { 'result.status': 'failed' }, action: 'rework' }],
+    },
+  ]);
+  ledger.tasks = ['a', 'b'].map((id) => ({
+    id,
+    nodeId: 'code',
+    status: 'reviewed',
+    reworks: [],
+    dependsOn: id === 'b' ? ['a'] : [],
+  }));
+  await assert.rejects(
+    applyOperation(
+      ledger,
+      {
+        type: 'completeNode',
+        nodeId: 'review',
+        outputs: [],
+        result: { status: 'failed', tasks: ['a'], reason: '接口变动' },
+        submission: { revision: 0, files: { a: 'a.md' } },
+      },
+      '.'
+    ),
+    /依赖任务.*b/
+  );
+  assert.equal(ledger.tasks[0].status, 'reviewed');
+});

@@ -1,12 +1,9 @@
-# 通用开发流程；具体资源和验证方式由项目及需求决定。
-version: 1
+# 节点按依赖推进。只在 tasks.mode 为 plan 的阶段登记编码任务。
+version: 2
 name: standard
 title: 通用软件开发
 requiredTemplates: [guide/README, guide/glossary, guide/capability, guide/scenario]
-
-# 复杂度分流及确认合并的具体执行规则仍待设计。
 classify:
-  # 命中任一关键词即走完整路径；关键词可按项目补充。
   full:
     - { name: api, keywords: [接口, API, api, endpoint, 契约] }
     - { name: schema, keywords: [表结构, 数据模型, schema, 迁移, migration] }
@@ -16,159 +13,216 @@ classify:
   default: full
   lightweight:
     mergeApprovals: [discovery-approval, plan-approval]
-
 defaults:
-  # 首次执行计入总次数；缺少权限或资料时先阻塞。
   maxAttempts: 3
-
 nodes:
+
   - id: discovery
     name: 需求与现状调研
     type: agent
-    resourceSelection:
+    resources:
       mode: choose
-      inputs: []
-      skills:
-        - { name: brainstorming, instructions: 使用 brainstorming 技能梳理需求和待确认问题。 }
-      mcp: []
-      order: [skill:brainstorming]
+      items:
+        - { type: skill, name: brainstorming, instructions: 使用 brainstorming 技能梳理需求和待确认问题。 }
     instructions: |
       明确目标、范围、约束和验收标准，调研相关文档与现有实现。
       能从资料确认的事实不重复询问；无法确认的关键问题交用户决定。
       按需求和项目选择技能、MCP 及工具；不要假定某种技术栈。
       本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete discovery。
     outputs:
-      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
+      - template: standard/requirements
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}"
 
   - id: discovery-approval
     name: 需求确认
-    type: approval
-    dependsOn: [discovery]
-    prompt: 需求范围和验收标准是否确认？
-    inputs:
-      - { node: discovery, artifact: outputs }
+    type: human
+    dependsOn:
+      - discovery
+    interactions:
+      - { id: confirmed, type: confirm, label: 需求范围和验收标准是否确认？, required: true }
 
   - id: design-and-plan
     name: 技术方案与实施计划
     type: agent
-    dependsOn: [discovery-approval]
-    inputs:
-      - { node: discovery, artifact: outputs }
-    resourceSelection:
+    dependsOn:
+      - discovery-approval
+    references:
+      - discovery
+    resources:
       mode: choose
-      inputs: []
-      skills:
-        - { name: gitnexus, instructions: 使用 gitnexus 技能分析相关代码与调用关系，确定方案涉及的文件和影响范围。 }
-      mcp: []
-      order: [skill:gitnexus]
+      items:
+        - { type: skill, name: gitnexus, instructions: 使用 gitnexus 技能分析相关代码与调用关系，确定方案涉及的文件和影响范围。 }
     instructions: |
       根据已确认需求确定技术方案、文件范围、任务依赖和验证方式，将方案追加到 {entryFile}，保留已有需求内容。
-      有可选实现方式时说明取舍；仅在任务相互独立时规划并行。
+      有可选实现方式时说明取舍。规划任务时核对修改路径和业务依赖，涉及同一文件、共享状态或同一接口契约的关联改动安排串行执行。
+      只为相互独立且修改范围明确、不重叠的任务规划并行，并在方案中写明执行顺序和修改范围。
       按项目和本次变更的实际情况确定所需资源与检查命令。
       本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete design-and-plan。
     outputs:
-      - { template: standard/design-plan, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
+      - template: standard/design-plan
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}"
 
   - id: plan-approval
     name: 方案和计划确认
-    type: approval
-    dependsOn: [design-and-plan]
-    prompt: 技术方案、实施计划和验收方式是否确认？
-    inputs:
-      - { node: design-and-plan, artifact: outputs }
+    type: human
+    dependsOn:
+      - design-and-plan
+    interactions:
+      - { id: confirmed, type: confirm, label: 技术方案、实施计划和验收方式是否确认？, required: true }
 
   - id: implementation
     name: 实现任务
     type: agent
-    taskSplit: true
-    dependsOn: [plan-approval]
-    inputs:
-      - { node: design-and-plan, artifact: outputs }
+    dependsOn:
+      - plan-approval
+    references:
+      - design-and-plan
+    tasks:
+      mode: plan
     instructions: |
       根据已确认方案使用 lm-spec task add 登记任务，并在 {tasksDir} 中完善每个任务说明；调度规则记录在任务账本中。
-      依赖任务须经主 Agent 审查后才可解锁；仅计划明确允许的任务可以并行。
+      登记时按已确认方案用 --depends-on 记录依赖，用 --write-scope 记录修改范围，仅为计划明确允许并行的任务设置 --parallel。
+      派发时遵守任务账本中的执行设置，前置任务须经主 Agent 审查通过后才可解锁后续任务。
       任务结果和返工迭代按账本记录；原会话不能确认续接时暂停并提示。
     outputs:
-      - { template: standard/task-result, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.results}" }
+      - template: standard/task-result
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.results}"
 
   - id: review
-    name: 综合代码审查
+    name: 代码审查
     type: agent
-    dependsOn: [implementation]
-    inputs:
-      - { node: discovery, artifact: outputs }
-      - { node: design-and-plan, artifact: outputs }
-      - { node: implementation, artifact: results }
-    resourceSelection:
-      mode: choose
-      inputs: []
-      skills:
-        - { name: requesting-code-review, instructions: 按 requesting-code-review 技能组织独立审查。 }
-      mcp: []
-      order: [skill:requesting-code-review]
+    dependsOn:
+      - implementation
+    references:
+      - discovery
+      - design-and-plan
+    execution:
+      mode: inline
+    resources:
+      mode: all
+      items:
+        - { type: skill, name: requesting-code-review, instructions: 组织独立审查，核实问题与影响。 }
     instructions: |
-      在各 task 审查通过后，对照已确认的需求与方案，综合审查实际变更、跨任务影响和基础检查结果。
-      发现阻断问题时记录证据并交主 Agent 安排返工，修复后重跑受影响的检查并复审改动。
-      本阶段不创建编码 task。审查通过并写入 outputs 后执行 lm-spec node complete review。
+      按已确认范围核对任务结果、实际差异、依赖和集成风险。记录问题、证据、对应的任务 ID 及结论。
+      执行 lm-spec node complete review --result-json，提交 passed、failed 或 blocked。代码问题须列出 tasks 和 reason。
     outputs:
-      - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - template: standard/review
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}"
+    transitions:
+      - { when: { result.status: passed }, action: complete }
+      - { when: { result.status: failed }, action: rework }
+      - { when: { result.status: blocked }, action: pause }
 
   - id: verification
-    name: 最终验证与验收
+    name: 验证与验收
     type: agent
-    dependsOn: [review]
-    inputs:
-      - { node: discovery, artifact: outputs }
-      - { node: design-and-plan, artifact: outputs }
-      - { node: implementation, artifact: results }
-      - { node: review, artifact: evidence }
-    resourceSelection:
-      mode: choose
-      inputs: []
-      skills:
-        - { name: verification-before-completion, instructions: 使用 verification-before-completion 技能核对验证证据。 }
-      mcp: []
-      order: [skill:verification-before-completion]
+    dependsOn:
+      - review
+    references:
+      - discovery
+      - design-and-plan
+      - implementation
+    execution:
+      mode: inline
+    interactions:
+      - { id: validationMode, type: select, label: 请选择验收方式, required: true, options: [ { value: automatic, label: 自动验收 }, { value: manual, label: 人工验收 }, { value: mixed, label: 自动与人工结合 } ] }
+    resources:
+      mode: all
+      items:
+        - { type: skill, name: verification-before-completion, instructions: 逐项核对验收证据。 }
     instructions: |
-      读取审查结论，针对审查通过后的代码，按已确认的验收标准逐项验证并记录证据。
-      对照任务结果和版本差异，仅对本次需求改动且仍存在的文件执行 lint、格式和类型检查。清单为空时跳过，工具无法限定范围时记录未验证，不自动运行全仓检查或构建。
-      区分通过、失败、未验证和不适用。验收失败时记录问题并交主 Agent 处理，修复后先复审改动，再重新验收受影响部分。
-      本阶段不创建编码 task。写入 outputs 后执行 lm-spec node complete verification。
+      根据任务记录、需求起点以来的提交差异及 Git 状态确定本次改动，包含暂存、未暂存、未跟踪的新文件和重命名后仍存在的文件。排除无关改动、删除项和未改动的调用方。
+      仅对清单内适用文件按具体路径执行 lint、格式检查和类型诊断。清单为空时跳过，不运行全仓检查、格式化或构建。工具无法限定范围时记录未验证及原因。
+      按验收标准核对实际行为。人工或混合验收需等待用户提供人工结果。未获授权不得启动服务，记录命令、证据、结论和未覆盖项。
+      执行 lm-spec node complete verification --result-json。passed 表示通过，partial 列明限制交用户确认，failed 写明 tasks 和 reason，blocked 说明阻塞原因。
     outputs:
-      - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+      - template: standard/verification
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}"
+    transitions:
+      - { when: { result.status: [passed, partial] }, action: complete }
+      - { when: { result.status: failed }, action: rework }
+      - { when: { result.status: blocked }, action: pause }
+
+  - id: verification-approval
+    name: 验收确认
+    type: human
+    dependsOn:
+      - verification
+    references:
+      - review
+    interactions:
+      - { id: decision, type: select, label: 是否接受本次验收结果？, required: true, options: [ { value: accept, label: 接受验收结果 }, { value: supplement, label: 补充验证 }, { value: rework, label: 代码返工 } ] }
+      - { id: tasks, type: multiSelect, label: 选择需要返工的任务, required: true, source: ledger.tasks, when: { answers.decision: rework } }
+      - { id: reason, type: textarea, label: 说明需补充的验证或返工要求, required: true, when: { answers.decision: [supplement, rework] } }
+    instructions: 展示审查和验证结论、证据及未覆盖项，再收集用户决定。部分通过须说明风险。
+    transitions:
+      - { when: { answers.decision: accept }, action: complete }
+      - { when: { answers.decision: supplement }, action: retry, target: verification }
+      - { when: { answers.decision: rework }, action: rework }
+
+  - id: guide-approval
+    name: 项目地图更新确认
+    type: human
+    dependsOn:
+      - verification-approval
+    references:
+      - discovery
+      - design-and-plan
+      - implementation
+      - review
+      - verification
+    interactions:
+      - { id: confirmed, type: confirm, label: 已查看项目地图变更预览，是否允许写入？, required: true }
+    instructions: 先执行 lm-spec guide preview，展示拟更新的文档、差异和影响范围，用户明确确认后再写入。
 
   - id: feature-sync
     name: 项目指南同步
-    type: doc
-    dependsOn: [verification]
+    type: action
+    dependsOn:
+      - guide-approval
+    references:
+      - discovery
+      - design-and-plan
+      - implementation
+      - review
+      - verification
+    action: guide.sync
     confirmRequired: true
-    inputs:
-      - { node: discovery, artifact: outputs }
-      - { node: design-and-plan, artifact: outputs }
-      - { node: implementation, artifact: results }
-      - { node: review, artifact: evidence }
-      - { node: verification, artifact: evidence }
     instructions: |
       根据已确认需求、实现结果、审查与验收证据，更新受影响的 guide 能力文档；必要时新增跨能力场景文档。
       能力文档路径按 .spec/.cache/config.yaml 的 output.guide.capability 生成，场景文档路径按 output.guide.scenario 生成。
       新建文档先用 lm-spec template guide/capability、guide/scenario 或 guide/glossary 获取对应骨架，再按项目事实填写。
-      预览并应用每个需要更新的文档：lm-spec guide preview --target <相对 guide 目录的路径> --file <内容文件>，确认后执行 lm-spec guide apply。
+      预览并应用每个需要更新的文档：lm-spec guide preview --target <相对 guide 目录的路径> --file <内容文件>，确认后执行 lm-spec guide apply --design {designId}。
       README 只维护能力摘要、代码入口、能力文档链接，以及能力与需求设计的关联链接；相关设计链接只写在 README 的对应能力小节。
       最后更新配置中的 output.guide.readme 指向的 README，并最后执行该文件的 preview/apply，以推进本节点。
     outputs:
-      - { template: guide/README, file: "{output.root}/{output.guide.dir}/{output.guide.readme}" }
+      - template: guide/README
+        file: "{output.root}/{output.guide.dir}/{output.guide.readme}"
 
   - id: delivery
     name: 交付与收尾
     type: agent
-    dependsOn: [feature-sync]
-    inputs:
-      - { node: implementation, artifact: results }
-      - { node: review, artifact: evidence }
-      - { node: verification, artifact: evidence }
+    dependsOn:
+      - feature-sync
+    references:
+      - implementation
+      - review
+      - verification
     instructions: |
       汇总实际改动、验证结果、迭代记录和未解决问题。
       提交、推送或发布等操作遵循用户授权及项目约定。
       本阶段不创建编码 task；将交付摘要追加到需求入口后执行 lm-spec node complete delivery。
     outputs:
-      - { template: standard/delivery, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }
+      - template: standard/delivery
+        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}"
+
+  - id: delivery-approval
+    name: 交付确认
+    type: human
+    dependsOn:
+      - delivery
+    interactions:
+      - id: confirmed
+        type: confirm
+        label: 核对交付摘要、证据和限制后，是否确认交付？
+        required: true

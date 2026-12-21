@@ -1,3 +1,4 @@
+import { activeNode } from './conditions.js';
 import type { PlainObject } from '../project/config/index.js';
 import type { Ledger } from '../storage/ledger/types.js';
 import { evidencePath, nodeVariables, type DesignContext } from '../documents/design/context.js';
@@ -56,6 +57,8 @@ function inputArtifacts(context: DesignContext, ledger: Ledger, node: PlainObjec
 
 /** Assemble the node-specific prompt card for display and reuse by the executing agent. */
 export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: PlainObject): string {
+  node = activeNode(node,ledger);
+  const recorded = ledger.nodes.find(item=>item.id===node.id);
   const prereqs = (node.prerequisites ?? {}) as PlainObject;
   const selection = node.resourceSelection && typeof node.resourceSelection === 'object' && !Array.isArray(node.resourceSelection)
     ? node.resourceSelection as PlainObject : undefined;
@@ -144,17 +147,19 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     '',
     `## 用户输入${missingQuestionInput ? '（开始前必须完成）' : ''}`,
     ...(Object.keys(inputContext).length ? ['已收集的本节点及上游输入：', '```json', JSON.stringify(inputContext, null, 2), '```'] : []),
+    ...(!missingQuestionInput && node.protocol===2 ? configuredInputs.filter((q:PlainObject)=>q.required===false && currentAnswers[q.id]===undefined)
+      .map((q:PlainObject)=>'- '+q.id+'（'+q.label+'，可选）') : []),
     ...(missingQuestionInput ? [
-      '先收集本节点尚缺的输入，再继续当前节点。资源按 resourceSelection.order 顺序执行；先确定资源选择，再按 inputs 声明顺序询问适用的条件输入。宿主支持批量提问时也保持 inputs 配置顺序。优先使用当前会话实际提供的原生提问工具；不要根据 Agent 名称推测工具存在。没有可用工具，或工具不能准确表达字段类型/多选要求时，在聊天窗用普通文字提出同样的问题并等待用户回复。只使用当前会话实际提供的工具，不得声称已经弹框。用户回答前不要读取按选择才启用的技能、调用 MCP/工具或开始节点任务。',
-      `收到完整答案后，按下方 ID 整理成 JSON，并执行 node input 命令：lm-spec node input ${node.id} --design ${context.designId} --answers-json '{"<id>":"<value>","resources":["<resource-id>"]}'。命令成功后再继续这个节点；不可猜答案或跳过必填项。`,
-      ...(hasResourceInput ? [
+      '先收集本节点尚缺的输入，再继续当前节点。资源按模板声明顺序执行；先确定资源选择，再按声明顺序询问适用的条件输入。宿主支持批量提问时也保持 inputs 配置顺序。优先使用当前会话实际提供的原生提问工具；不要根据 Agent 名称推测工具存在。没有可用工具，或工具不能准确表达字段类型/多选要求时，在聊天窗用普通文字提出同样的问题并等待用户回复。只使用当前会话实际提供的工具，不得声称已经弹框。用户回答前不要读取按选择才启用的技能、调用 MCP/工具或开始节点任务。',
+      `收到当前问题的答案后，按下方 ID 整理成 JSON，并执行 node input 命令：lm-spec node input ${node.id} --design ${context.designId} --answers-json '<JSON>'。命令成功后重新读取节点状态及条件问题；不可猜答案或跳过必填项。`,
+      ...(hasResourceInput && currentAnswers.resources === undefined ? [
         '资源选择字段名为 resources，值为以下 ID 的字符串数组；all 和 none 是独占值。',
         '只读取或调用用户所选资源；all 表示全部，none 表示不使用声明资源。',
         '- all：使用全部声明资源。',
         ...resourceChoices.map(item => `- ${item.id}：${item.kind} ${item.name}${item.detail ? `（${item.detail}）` : ''}`),
         '- none：不使用声明资源。',
       ] : []),
-      ...configuredInputs.flatMap((item: PlainObject) => [
+      ...configuredInputs.filter((q:PlainObject)=>currentAnswers[q.id] === undefined).flatMap((item: PlainObject) => [
         `- ${item.id}（${item.label}，${item.type}${item.required === false ? '，可选' : typeof item.whenResourceSelected === 'string' ? `，仅当选择 ${item.whenResourceSelected} 时必填` : '，必填'}）${item.help ? `：${item.help}` : ''}`,
         ...(Array.isArray(item.options) ? item.options.map((option: PlainObject) => `  - ${option.value}：${option.label}${option.description ? `（${option.description}）` : ''}`) : []),
         ...(typeof item.placeholder === 'string' ? [`  - 输入提示：${item.placeholder}`] : []),
@@ -177,6 +182,12 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     ...(execution.parallel === true && group ? [`- 并行组：${group}${peers.length ? `；同时执行：${peers.join('、')}` : ''}`] : []),
     '',
     '## 节点指令',
+    ...(recorded?.retryReason ? ['本次补充或返工要求：'+recorded.retryReason] : []),
+    ...(node.missingResources?.length ? ['必要资源缺失，请调整选择或补齐：'+node.missingResources.map((i:PlainObject)=>i.name).join('、')] : []),
+    ...((node.dependsOn ?? []).flatMap((id:string)=>{
+      const result = ledger.nodes.find(item=>item.id===id)?.result;
+      return result ? [id+' 结论：'+JSON.stringify(result)] : [];
+    })),
     resolvedText(context, node, node.instructions),
     ...(typeof node.prompt === 'string' ? ['', '## 确认问题', resolvedText(context, node, node.prompt)] : []),
     '',
@@ -186,9 +197,10 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
       ? ['', '## 来源要求', '```json', JSON.stringify(resolveStructured(context, node, node.sources ?? node.source), null, 2), '```']
       : []),
     ...(Array.isArray(node.commands) && node.commands.length ? ['', '## 必须执行的命令', ...node.commands.map((command: string) => `- ${command}`)] : []),
-    ...(selectionOrder.length ? ['', '## resourceSelection 的执行顺序', ...selectionOrder] : []),
+    ...(selectionOrder.length ? ['', node.protocol === 2 ? '## 资源执行顺序' : '## resourceSelection 的执行顺序', ...selectionOrder] : []),
     '',
-    ...(inputLines.length ? inputLines : [
+    ...inputLines,
+    ...(missingQuestionInput ? [] : [
       '',
       '## 可用资源',
       `- 技能：${skills.length ? skills.join('、') : '无声明'}`,

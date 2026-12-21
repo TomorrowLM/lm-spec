@@ -1,3 +1,4 @@
+import { activeNode, requireResources } from '../../nodes/conditions.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -54,6 +55,8 @@ export async function commandStart(root: string, parsed: ParsedArgs): Promise<vo
   const context = await createDesignContext(root, slug, flow, flagValue(parsed.flags, 'date'));
   const nodes: FlowNode[] = context.flow.nodes.map(node => ({ id: node.id, type: node.type, taskSplit: node.taskSplit === true,
     ...(typeof node.taskTarget === 'string' ? { taskTarget: node.taskTarget } : {}), taskExecution: node.taskExecution === true,
+    ...(node.protocol === 2 ? {protocol:2, action:node.action, userInputs:node.userInputs, resources:node.resources,
+      missingResources:node.missingResources, transitions:node.transitions, conditionValues:node.conditionValues} : {}),
     ...(node.bugApproval === true ? { bugApproval: true } : {}), dependsOn: node.dependsOn ?? [] }));
   const relative = await ledgerPath(context);
   const title = flagValue(parsed.flags, 'title') ?? slug;
@@ -287,9 +290,10 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const pendingTask = current.tasks.find(item => item.id === taskId);
   if (!pendingTask) throw new Error(`任务不存在：${taskId}`);
   await registerActiveTaskProject(root);
-  const node = context.flow.nodes.find(item => item.id === pendingTask.nodeId);
+  const original = context.flow.nodes.find(item => item.id === pendingTask.nodeId);
+  const node = original && activeNode(original,current);
   if (!node) throw new Error(`任务 ${taskId} 关联的流程节点不存在：${pendingTask.nodeId}`);
-  try { assertNodeInputsComplete(current, pendingTask.nodeId); }
+  try { requireResources(node as FlowNode); assertNodeInputsComplete(current, pendingTask.nodeId); }
   catch (error: any) { throw new Error(`${error.message}；先运行 lm-spec node prompt ${node.id} --design ${context.designId}，收集并保存答案后再派发`); }
   const inline = pendingTask.execution?.mode === 'inline' || hasFlag(parsed.flags, 'manual');
   const agents = context.config.agents as PlainObject | undefined;
@@ -314,9 +318,10 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const filePaths = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) || path.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
   const files = filePaths.map(item => path.isAbsolute(item) ? item : path.resolve(root, item));
   let prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。开始工作和每个重要阶段完成后，执行 lm-spec --cwd "${root}" task progress ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。完成后必须执行 lm-spec --cwd "${root}" task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
+  if (node.protocol === 2) prompt += '\n本次生效资源（按序执行）：'+JSON.stringify(node.resources.items);
   if (inline) {
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
-    output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
+    output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, resources:node.resources?.items, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
     return;
   }
   requireDispatchAgent(kind);
@@ -545,6 +550,19 @@ export async function commandGuide(root: string, parsed: ParsedArgs): Promise<vo
     return;
   }
   const preview = JSON.parse(await readFile(stateFile, 'utf8')) as GuidePreview;
+  const selected = await resolveDesign(root,parsed,'guide apply').catch(error=>{
+    if (!flagValue(parsed.flags,'design') && error.message.includes('找不到任何需求')) return undefined;
+    throw error;
+  });
+  if (selected) {
+    const context = selected;
+    const {ledger} = await currentLedger(root,context);
+    const guide=ledger.nodes.find(n=>n.action==='guide.sync');
+    if (guide) {
+      if (guide.status!=='ready') throw Error('项目地图尚未确认或节点未就绪');
+      assertNodeInputsComplete(ledger,guide.id);
+    }
+  }
   const applied = await applyGuide(root, preview, true);
   // 只有写入流程 doc 节点声明的输出时才推进节点；能力/术语文档可先更新，README 作为入口最后更新。
   const advanced: string[] = [];
@@ -575,8 +593,8 @@ export async function commandCheck(root: string, parsed: ParsedArgs): Promise<vo
   for (const node of view.nodes) {
     if (node.status === 'running') findings.push({ level: 'error', code: 'L02', message: `节点 ${node.name} 仍有 running 任务未回写结论；中断后需先核对结果文件与宿主会话，不自动重发` });
     else if (['blocked', 'failed'].includes(node.status)) findings.push({ level: 'error', code: 'L02', message: `节点 ${node.name} 处于 ${node.status}${node.tasks.find(task => task.diagnostic)?.diagnostic ? `：${node.tasks.find(task => task.diagnostic)!.diagnostic}` : ''}` });
-    else if (node.type === 'approval' && ['pending', 'ready', 'rejected'].includes(node.status)) findings.push({ level: 'error', code: 'L02', message: `确认节点 ${node.name} 尚未确认（${node.status}）` });
-    else if (node.type !== 'approval' && ['pending', 'ready'].includes(node.status)) findings.push({ level: 'error', code: 'L02', message: `节点 ${node.name} 尚无结果（${node.status}）` });
+    else if (['approval','human'].includes(node.type) && ['pending', 'ready', 'rejected'].includes(node.status)) findings.push({ level: 'error', code: 'L02', message: `确认节点 ${node.name} 尚未确认（${node.status}）` });
+    else if (!['approval','human'].includes(node.type) && ['pending', 'ready'].includes(node.status)) findings.push({ level: 'error', code: 'L02', message: `节点 ${node.name} 尚无结果（${node.status}）` });
   }
 
   for (const task of ledger.tasks) {
@@ -597,7 +615,7 @@ export async function commandCheck(root: string, parsed: ParsedArgs): Promise<vo
     }
   }
 
-  for (const node of view.nodes.filter(item => item.type === 'approval')) {
+  for (const node of view.nodes.filter(item => ['approval','human'].includes(item.type))) {
     if (node.status === 'waiting') findings.push({ level: 'error', code: 'L05', message: `确认节点 ${node.name} 尚未有结论` });
     if (['ready', 'running', 'pending'].includes(node.status) && ledger.tasks.some(task => task.nodeId === node.dependsOn[0] && task.status === 'reviewed')) findings.push({ level: 'warn', code: 'L05', message: `确认节点 ${node.name} 需要人工确认` });
     if (['confirmed', 'rejected'].includes(node.status)) {

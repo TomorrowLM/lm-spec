@@ -1,35 +1,28 @@
-# 以云效 Bug 为入口的轻量修复流程；每个 Bug 只维护一份记录文档。
-version: 1
+# 节点按依赖推进。只在 tasks.mode 为 plan 的阶段登记编码任务。
+version: 2
 name: bugfix
 title: Bug 修复
-requiredTemplates: [bugfix/bug-record]
-
+requiredTemplates:
+  - bugfix/bug-record
 classify:
   default: lightweight
-
 defaults:
   maxAttempts: 3
-
 nodes:
+
   - id: bug-analysis
     name: Bug 获取与分析
     type: agent
-    resourceSelection:
+    interactions:
+      - { id: workItemIds, label: 云效工作项 ID（多个用逗号分隔）, type: text, placeholder: 例如 12345,12346, when: { answers.resources: mcp:yunxiao } }
+    resources:
       mode: choose
-      inputs: []
-      skills:
-        - { name: mcp-exe, instructions: 按云效工作项读取技能获取完整 Bug 内容、元信息和附件。 }
-        - { name: gitnexus, instructions: 使用 GitNexus 追踪相关代码和影响范围，辅助定位根因。 }
-      mcp:
-        - server: yunxiao
-          tools: [get_work_item, get_workitem_file]
-          required: true
-          instructions: 从云效读取用户指定的 Bug 工作项及其附件。
-          inputs:
-            - { id: workItemIds, label: 云效工作项 ID（多个用逗号分隔）, type: text, placeholder: "例如 12345,12346" }
-      order: [skill:mcp-exe, mcp:yunxiao, skill:gitnexus]
+      items:
+        - { type: skill, name: mcp-exe, instructions: 按云效工作项读取技能获取完整 Bug 内容、元信息和附件。 }
+        - { type: mcp, name: yunxiao, tools: [get_work_item, get_workitem_file], required: true, instructions: 从云效读取用户指定的 Bug 工作项及其附件。 }
+        - { type: skill, name: gitnexus, instructions: 使用 GitNexus 追踪相关代码和影响范围，辅助定位根因。, required: true }
     instructions: |
-      支持一次处理多个 Bug。使用已保存的 userInputs.workItemIds，按逗号分隔后逐条获取完整内容、验收描述和附件；不要凭标题猜测或重复询问。
+      支持一次处理多个 Bug。使用已保存的 answers.workItemIds，按逗号分隔后逐条获取完整内容、验收描述和附件；不要凭标题猜测或重复询问。
       获取 Bug 需要云效 MCP，分析代码需要 GitNexus；资源选择时使用「全部」或同时选中这两项，缺少任一项就暂停并说明缺失，不能凭记忆补造。
       对每条候选 Bug 使用 GitNexus 分析相关符号、调用链和影响面，并回到源码核实。
       判断是否为可复现的产品缺陷，排除重复项、误用、环境问题或需求变更；尚不能确认的事实标明待核实。
@@ -40,26 +33,28 @@ nodes:
 
   - id: bug-approval
     name: 确认 Bug 判断
-    type: approval
+    type: human
+    dependsOn:
+      - bug-analysis
     bugApproval: true
-    dependsOn: [bug-analysis]
-    inputs:
-      - { node: bug-analysis, artifact: conversation }
-    prompt: 请逐条确认本批次登记的 Bug 是否属于需要修复的真实缺陷；确认后才进入任务拆分。
+    interactions:
+      - { id: confirmed, type: confirm, label: 请逐条确认本批次登记的 Bug 是否属于需要修复的真实缺陷；确认后才进入任务拆分。, required: true }
 
   - id: fix-split
     name: 修复任务拆分
     type: agent
-    taskSplit: true
-    taskTarget: fix-implementation
-    executionModeRequired: true
-    dependsOn: [bug-approval]
-    inputs:
-      - { node: bug-approval, artifact: decision }
+    dependsOn:
+      - bug-approval
+    tasks:
+      mode: plan
+      target: fix-implementation
+      executionModeRequired: true
     instructions: |
       只为已确认的 Bug 登记最少量的可执行修复 task。task 描述保持简短，写明目标、范围和验收条件；
       详细根因、TDD、验证证据与 review 均写回对应 Bug 文档，不复制到 task 或另建计划文档。
       一个 task 可以通过 `--bugs bug-0001,bug-0002` 关联多个 Bug；一个 Bug 也可关联多个 task。ID 使用 bug add 返回的实际值。
+      拆分时核对各修复的根因、修改路径和业务依赖。涉及同一文件、共享状态或同一接口契约的关联修复安排串行执行。
+      仅为相互独立且修改范围明确、不重叠的修复任务设置 --parallel。无法确认时串行执行。
       每个 task 选择执行方式并登记到本节点，归属 fix-implementation：
       `lm-spec task add fix-split --title "简短修复目标" --bugs BUG-001 --mode inline`
       或 `--mode subagent`；按实际依赖、资源、修改范围和无冲突情况填写 `--depends-on`、`--resource`、`--write-scope`、`--parallel`。
@@ -68,17 +63,16 @@ nodes:
   - id: fix-implementation
     name: 修复实现
     type: agent
-    taskExecution: true
-    resourceSelection:
+    dependsOn:
+      - fix-split
+    references:
+      - bug-approval
+    tasks:
+      mode: execute
+    resources:
       mode: choose
-      inputs: []
-      skills:
-        - { name: test-driven-development, instructions: 对修复行为先建立失败证据，再做最小修复并复测。 }
-      mcp: []
-      order: [skill:test-driven-development]
-    dependsOn: [fix-split]
-    inputs:
-      - { node: bug-approval, artifact: decision }
+      items:
+        - { type: skill, name: test-driven-development, instructions: 对修复行为先建立失败证据，再做最小修复并复测。 }
     instructions: |
       只执行 fix-split 已登记并归属本节点的 task，遵守任务范围、依赖和并行声明。
       对每个关联 Bug 按 TDD 修复：先在 Bug 文档记录能复现问题的测试或检查及失败结果，再实现最小修改并记录通过结果。
@@ -86,25 +80,75 @@ nodes:
       task 结果文件只写简短完成摘要和关联 Bug 文档路径，不重复详细证据。完成后按任务简报提交 task；主 Agent 负责 review。
       本节点状态由所属 task 的 review 结果推导，不执行 node complete。
 
-  - id: fix-validation
-    name: 修复验证与总结
+  - id: fix-review
+    name: 代码审查
     type: agent
-    dependsOn: [fix-implementation]
-    resourceSelection:
-      mode: choose
-      inputs:
-        - { id: validationMode, label: 验证方式, type: select, options: [{ value: automatic, label: 自动浏览器验证, description: 使用 browser-verification 检查页面交互。 }, { value: manual, label: 手动验证, description: 由用户按验收步骤操作并提供结果。 }] }
-      skills:
-        - { name: browser-verification, instructions: 选择此技能表示自动浏览器验证；选择“都不选”表示手动验证。仅在用户选择后读取并遵循该技能。 }
-      mcp: []
-      order: [skill:browser-verification]
-    inputs:
-      - { node: bug-approval, artifact: decision }
-      - { node: fix-implementation, artifact: results }
+    dependsOn:
+      - fix-implementation
+    references:
+      - bug-approval
+    execution:
+      mode: inline
+    resources:
+      mode: all
+      items:
+        - { type: skill, name: requesting-code-review, instructions: 组织独立审查，核实问题与影响。 }
     instructions: |
-      按已保存的 userInputs.validationMode 执行。automatic 表示自动浏览器验证，manual 表示手动验证；不要重复询问或改写用户选择。
-      仅当 Bug 涉及可访问的页面交互时执行自动浏览器验证。如果用户选 automatic 但当前环境没有 browser-verification 技能，暂停说明并等待用户补齐技能或重新选择 manual。
-      用户选择前不要读取 browser-verification 技能、操作浏览器或开始验证。若问题不涉及浏览器页面，说明原因并采用用户选定的验证方式；
-      页面或服务不可用时不要自行启动服务，记录为未验证或阻塞，不推断为通过。
-      对每个已确认 Bug 核对修复结果、验收条件、TDD 红绿证据和任务 review；把验证方式、步骤、命令/页面证据、结论及限制写入同一份 `{designDir}/bugfix/<bugId>.md`。
-      不创建额外验证报告或汇总文档。在聊天窗逐条给出 Bug 结论和证据位置，写入完成后执行 lm-spec node complete fix-validation。
+      按已确认范围核对任务结果、实际差异、依赖和集成风险。逐条把结论写回原 Bug 文档。
+      执行 lm-spec node complete fix-review --result-json，提交 passed、failed 或 blocked。代码问题须列出 tasks 和 reason。
+    transitions:
+      - { when: { result.status: passed }, action: complete }
+      - { when: { result.status: failed }, action: rework }
+      - { when: { result.status: blocked }, action: pause }
+
+  - id: fix-validation
+    name: 验证与验收
+    type: agent
+    dependsOn:
+      - fix-review
+    references:
+      - bug-approval
+      - fix-implementation
+    execution:
+      mode: inline
+    interactions:
+      - { id: validationMode, type: select, label: 请选择验收方式, required: true, options: [ { value: automatic, label: 自动验收 }, { value: manual, label: 人工验收 }, { value: mixed, label: 自动与人工结合 } ] }
+    resources:
+      mode: all
+      items:
+        - { type: skill, name: verification-before-completion, instructions: 逐项核对验收证据。 }
+        - { type: skill, name: browser-verification, required: true, when: { answers.validationMode: [automatic, mixed] }, instructions: 使用已有服务验证页面交互与状态。 }
+    instructions: |
+      根据任务记录、需求起点以来的提交差异及 Git 状态确定本次改动，包含暂存、未暂存、未跟踪的新文件和重命名后仍存在的文件。排除无关改动、删除项和未改动的调用方。
+      仅对清单内适用文件按具体路径执行 lint、格式检查和类型诊断。清单为空时跳过，不运行全仓检查、格式化或构建。工具无法限定范围时记录未验证及原因。
+      按验收标准核对实际行为。人工或混合验收需等待用户提供人工结果。未获授权不得启动服务，记录命令、证据、结论和未覆盖项。重新执行原始复现步骤，每条证据写回对应 Bug 文档，不另建报告。
+      执行 lm-spec node complete fix-validation --result-json。passed 表示通过，partial 列明限制交用户确认，failed 写明 tasks 和 reason，blocked 说明阻塞原因。
+    transitions:
+      - { when: { result.status: [passed, partial] }, action: complete }
+      - { when: { result.status: failed }, action: rework }
+      - { when: { result.status: blocked }, action: pause }
+
+  - id: fix-approval
+    name: 验收确认
+    type: human
+    dependsOn:
+      - fix-validation
+    references:
+      - fix-review
+    interactions:
+      - { id: decision, type: select, label: 是否接受本次验收结果？, required: true, options: [ { value: accept, label: 接受验收结果 }, { value: supplement, label: 补充验证 }, { value: rework, label: 代码返工 } ] }
+      - { id: tasks, type: multiSelect, label: 选择需要返工的任务, required: true, source: ledger.tasks, when: { answers.decision: rework } }
+      - { id: reason, type: textarea, label: 说明需补充的验证或返工要求, required: true, when: { answers.decision: [supplement, rework] } }
+    instructions: 展示审查和验证结论、证据及未覆盖项，再收集用户决定。部分通过须说明风险。
+    transitions:
+      - { when: { answers.decision: accept }, action: complete }
+      - { when: { answers.decision: supplement }, action: retry, target: fix-validation }
+      - { when: { answers.decision: rework }, action: rework }
+
+  - id: fix-delivery
+    name: 交付确认
+    type: human
+    dependsOn:
+      - fix-approval
+    interactions:
+      - { id: confirmed, type: confirm, label: 核对交付摘要、证据和限制后，是否确认交付？, required: true }
