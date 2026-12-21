@@ -680,10 +680,15 @@ nodes:
     maxAttempts: 3
     onFail: rework # 记录失败并交主 Agent 判断；阻塞不自动返工
 
-  - id: verification
-    name: 测试验收
-    type: check
+  - id: review
+    name: 综合代码审查
+    type: agent
     dependsOn: [implementation]
+
+  - id: verification
+    name: 最终验证与验收
+    type: agent
+    dependsOn: [review]
 
   - id: feature-sync
     name: 项目地图同步
@@ -739,14 +744,15 @@ nodes:
 
 ### 5.3.1 内置流程示例
 
-两个内置模板已被 CLI 实际加载与派发，`standard` 的完整生命周期与 `front-end` 的节点、技能与 MCP 解析均有自动化测试覆盖：
+内置流程按需求类型选择，审查和验收的顺序由各自的节点依赖决定。
 
 | 模板 | 适用范围 | 特点 |
 | --- | --- | --- |
-| [standard.yaml](./assets/flows/standard.yaml) | 通用软件开发，如后端、插件和桌面工具 | 调研、方案、确认、实现、验证审查和交付；不绑定特定技术栈 |
-| [front-end.yaml](./assets/flows/front-end.yaml) | 完整页面或功能模块开发 | 参考页面开发工作流，包含页面专项的资源和验收要求 |
+| [standard.yaml](./assets/flows/standard.yaml) | 通用软件开发，如后端、插件和桌面工具 | 调研、方案、确认、实现、综合代码审查、最终验收、指南同步和交付 |
+| [front-end.yaml](./assets/flows/front-end.yaml) | 完整页面或功能模块开发 | 合流检查后先审查代码，再进行自动化与浏览器验收 |
+| [bugfix.yaml](./assets/flows/bugfix.yaml) | 已确认的 Bug 修复 | 主 Agent 审查各修复任务后，再逐条验证 Bug 并写回原记录 |
 
-通用模板不预设执行宿主、技能、MCP 或项目验证命令；初始化时根据用户选择生成项目使用的流程。两个模板都可以单独启用，配置示例不代表初始化时自动选择。轻量确认合并（`classify.lightweight.mergeApprovals`）与返工回流（`maxAttempts`、迭代记录、返工文档）已实现并有测试；自动任务拆分尚未实现，需由主 Agent 按计划逐条 `task add`。
+各模板均可单独启用。初始化时按用户选择配置资源，实际执行以项目生效的流程为准。轻量路径可按配置合并确认点，任务拆分由主 Agent 按计划逐条执行 `task add`。
 
 通用流程通过 `outputs[].file` 声明需求文档、实施计划、任务结果、验收证据和项目地图入口，并使用 `inputs` 将这些产物与确认、执行及后续节点关联。能力、术语和场景文档按 `output.guide` 的命名格式定位；README 写入路径作为 doc 节点的门禁输出。轻量路径的确认合并已实现（组内确认点一起进入待确认，`confirm` 可一次传多个）；产物裁剪规则仍待设计。
 
@@ -758,7 +764,7 @@ nodes:
 | Phase 2 | `p2-summary` → `p2-approval` → `p2-document` | `agent` → `approval` → `agent` |
 | Phase 3 | `p3-split` | `agent` |
 | Phase 4 | `p4-implement` → `p4-merge-check` | `agent`（计划选择、任务登记与编码）→ `check` |
-| Phase 5 | `p5-verify` + `p5-review` → `p5-approval` | `subagent`（`parallelGroup: p5-checks`）→ `approval` |
+| Phase 5 | `p5-review` → `p5-verify` → `p5-approval` | 两个子代理依次执行，验收读取审查证据，最后由用户确认 |
 | Phase 6 | `p6-feature-sync` → `p6-delivery` | `doc` → `approval` |
 
 原工作流的 HARD-GATE 在 YAML 中的落点：
@@ -772,7 +778,7 @@ nodes:
 | 小改动允许合并需求与技术要点确认 | `classify.lightweight.mergeApprovals` 配置 Phase1、Phase2 确认节点 |
 | 统一 `tasks.json` 账本 | `config.yaml` 的 `output.design.ledger` |
 
-项目可直接选用该内置流程，也可在 `.spec/flows/` 下同名覆盖。换技术栈时保持 `type` 与阶段结构，只调整 `commands`、`prerequisites` 和 `sources`；例如 VS Code 插件项目把 `p4-merge-check` 的命令换成 `npm run build` 加启动冒烟，并删除浏览器验收相关技能声明。
+前端的 `p4-merge-check` 用 Git 状态、需求期间的提交差异和任务结果确定文件清单。Agent 仅对本次需求实际改动且仍存在的文件执行 lint、格式和类型检查，并记录检查范围和证据。工具无法限定文件时记录未验证及原因。最终验收包含返工改动，功能验证按已确认的验收清单执行。项目可在 `.spec/flows/` 下按技术栈定制检查方式。
 
 ### 5.4 MCP 前置机制
 
@@ -838,7 +844,7 @@ MCP 的「声明」与「获取」分离：
 
 ### 6.1 需求研发总体流程
 
-以下以通用流程为例；实际节点与确认点以项目选用的流程 YAML 为准。调研、方案、验证和审查是阶段节点，按 outputs（可为空）登记完成；这些 Agent 节点可由主 Agent 内联执行，也可按流程声明交给子代理，完成后由主 Agent 检查并登记 `node complete`。任务经方案确认后由 `taskSplit` 节点登记，再归属 `taskTarget` 指定的 `taskExecution` 节点执行。确认节点与文档节点按各自门禁推进。
+以下以通用流程为例；实际节点与确认点以项目选用的流程 YAML 为准。调研、方案、审查和最终验收是阶段节点，按 outputs（可为空）登记完成；这些 Agent 节点可由主 Agent 内联执行，也可按流程声明交给子代理，完成后由主 Agent 检查并登记 `node complete`。任务经方案确认后由 `taskSplit` 节点登记，再归属 `taskTarget` 指定的 `taskExecution` 节点执行。确认节点与文档节点按各自门禁推进。
 
 ```mermaid
 flowchart TB
@@ -877,8 +883,12 @@ flowchart TB
     DispatchRework --> Submit
     Done --> More{"还有待执行任务？"}
     More -->|"有"| Ready
-    More -->|"无"| Verify["验证与审查阶段<br/>写入 outputs 后 node complete"]
-    Verify --> GuideDoc["整理项目地图变更<br/>guide preview 展示"]
+    More -->|"无"| CodeReview["综合代码审查<br/>记录审查结论"]
+    CodeReview -->|"审查通过"| Verify["最终验证与验收<br/>读取审查证据并逐项核对"]
+    CodeReview -->|"需要修复"| Fix["主 Agent 安排修复<br/>重跑受影响的检查"]
+    Verify -->|"需要修复"| Fix
+    Fix --> CodeReview
+    Verify -->|"验收通过"| GuideDoc["整理项目地图变更<br/>guide preview 展示"]
     GuideDoc --> GuideGate{"确认写入？"}
     GuideGate -->|"确认"| Apply["guide apply 写入项目地图"]
     GuideGate -->|"未确认"| GuideDoc

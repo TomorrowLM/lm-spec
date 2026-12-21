@@ -7,7 +7,7 @@ import { loadFlow } from '../dist/project/config/flow.js'
 import { resolveTemplate } from '../dist/documents/templates/index.js'
 import { deriveFlowView } from '../dist/controller/flow-state.js'
 
-test('front-end Phase 2 分摘要、确认、文档；Phase 5 显式并行并等待汇合', async t => {
+test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收，最后等待确认', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-front-end-flow-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const flow = await loadFlow(root, 'front-end', {}, {
@@ -58,11 +58,11 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 显式并行并等
 
   assert.equal(verify.type, 'agent')
   assert.equal(review.type, 'agent')
-  assert.deepEqual(verify.execution, { mode: 'subagent', parallel: true, group: 'p5-checks' })
-  assert.deepEqual(review.execution, { mode: 'subagent', parallel: true, group: 'p5-checks' })
-  assert.deepEqual(verify.dependsOn, ['p4-merge-check'])
+  assert.deepEqual(verify.execution, { mode: 'subagent' })
+  assert.deepEqual(review.execution, { mode: 'subagent' })
+  assert.deepEqual(verify.dependsOn, ['p5-review'])
   assert.deepEqual(review.dependsOn, ['p4-merge-check'])
-  assert.deepEqual(flow.nodes.find(node => node.id === 'p5-approval').dependsOn, ['p5-verify', 'p5-review'])
+  assert.deepEqual(flow.nodes.find(node => node.id === 'p5-approval').dependsOn, ['p5-verify'])
 
   const ledger = {
     nodes: flow.nodes.map(node => ({
@@ -81,19 +81,20 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 显式并行并等
   }
   const ready = deriveFlowView(ledger, flow)
   const phase5 = new Map(ready.nodes.map(node => [node.id, node.status]))
-  const verifyView = ready.nodes.find(node => node.id === 'p5-verify')
-  assert.equal(phase5.get('p5-verify'), 'ready')
+  assert.equal(phase5.get('p5-verify'), 'pending')
   assert.equal(phase5.get('p5-review'), 'ready')
   assert.equal(phase5.get('p5-approval'), 'pending')
-  assert.equal(verifyView.executionMode, 'subagent')
-  assert.equal(verifyView.parallel, true)
-  assert.equal(verifyView.executionGroup, 'p5-checks')
-  assert.match(verifyView.hint, /子代理阶段.*并行组 p5-checks.*代码审查/)
-  assert.ok(ready.nextActions.some(action => action.includes('p5-verify')))
+  assert.ok(!ready.nextActions.some(action => action.includes('p5-verify')))
   assert.ok(ready.nextActions.some(action => action.includes('p5-review')))
-  ledger.nodes.find(node => node.id === 'p5-verify').status = 'completed'
-  assert.equal(new Map(deriveFlowView(ledger, flow).nodes.map(node => [node.id, node.status])).get('p5-approval'), 'pending')
   ledger.nodes.find(node => node.id === 'p5-review').status = 'completed'
+  const afterReview = deriveFlowView(ledger, flow)
+  const verifyView = afterReview.nodes.find(node => node.id === 'p5-verify')
+  assert.equal(verifyView.status, 'ready')
+  assert.equal(verifyView.executionMode, 'subagent')
+  assert.equal(verifyView.parallel, false)
+  assert.equal(verifyView.executionGroup, undefined)
+  assert.equal(afterReview.nodes.find(node => node.id === 'p5-approval').status, 'pending')
+  ledger.nodes.find(node => node.id === 'p5-verify').status = 'completed'
   assert.equal(new Map(deriveFlowView(ledger, flow).nodes.map(node => [node.id, node.status])).get('p5-approval'), 'waiting')
 })
 

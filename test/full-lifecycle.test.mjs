@@ -45,10 +45,10 @@ test('standard 全流程可走到 completed，check 通过', async () => {
     assert.equal(cli(root, 'task', 'submit', taskId, '--status', 'succeeded', '--summary', '实现完成').status, 0);
     assert.equal(cli(root, 'task', 'review', taskId, '--pass', '--note', '通过').status, 0);
 
-    await writeOutput(root, `${ref}/evidence/verification.md`, '# 验收证据\n检查通过。\n');
-    assert.equal(cli(root, 'node', 'complete', 'verification').status, 0);
     await writeOutput(root, `${ref}/evidence/review.md`, '# 审查证据\n通过。\n');
     assert.equal(cli(root, 'node', 'complete', 'review').status, 0);
+    await writeOutput(root, `${ref}/evidence/verification.md`, '# 验收证据\n检查通过。\n');
+    assert.equal(cli(root, 'node', 'complete', 'verification').status, 0);
     const guidePreview = cli(root, 'guide', 'preview', '--target', 'README.md', '--content', '# 项目能力地图\n\n- [订单导出](capabilities/orders-export.md)\n');
     assert.equal(guidePreview.status, 0, guidePreview.text);
     const applied = cli(root, 'guide', 'apply');
@@ -102,10 +102,10 @@ test('check 节点要写证据并完成；approval 与 doc 使用专用命令', 
     assert.equal(missing.status, 1, '缺少检查证据时应拒绝');
     await writeOutput(root, evidence, '# 合流证据\n\ntypecheck / lint / build 已通过。\n');
     assert.equal(cli(root, 'node', 'complete', 'p4-merge-check').status, 0);
-    await writeOutput(root, `${ref}/evidence/p5-verify.md`);
-    assert.equal(cli(root, 'node', 'complete', 'p5-verify').status, 0);
     await writeOutput(root, `${ref}/evidence/p5-review.md`);
     assert.equal(cli(root, 'node', 'complete', 'p5-review').status, 0);
+    await writeOutput(root, `${ref}/evidence/p5-verify.md`);
+    assert.equal(cli(root, 'node', 'complete', 'p5-verify').status, 0);
     assert.equal(cli(root, 'task', 'confirm', 'p5-approval', '--note', '验收与审查通过').status, 0);
     assert.match(cli(root, 'task', 'status').text, /Phase4 合流门禁\s+completed|Phase4 合流门禁\s+reviewed/);
   } finally { await cleanupWorkspace(root); }

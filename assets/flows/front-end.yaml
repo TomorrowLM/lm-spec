@@ -17,12 +17,6 @@ classify:
   lightweight:
     mergeApprovals: [p1-approval, p2-approval]
 
-variables:
-  # 合流门禁命令随技术栈变化，覆盖本流程时替换为实际检查，如 npm run build。
-  typecheck: pnpm exec tsc --noEmit
-  lint: pnpm lint
-  build: pnpm build
-
 defaults:
   # 首次执行计入总次数；缺少权限或资料时先阻塞，不自动反复返工。
   maxAttempts: 3
@@ -186,46 +180,22 @@ nodes:
     inputs:
       - { node: p4-implement, artifact: results }
     commands:
-      - "{flow.typecheck}"
-      - "{flow.lint}"
-      - "{flow.build}"
+      - "git status --short --untracked-files=all"
     instructions: |
-      运行声明的检查命令并记录实际结果；本检查阶段不创建编码 task。
-      写入 evidence outputs 后执行 lm-spec node complete p4-merge-check。
+      用 Git 状态、需求起点以来的提交差异和各 task 结果核对文件清单。仅检查本次需求新增、修改及重命名后仍存在的文件。
+      包含暂存、未暂存和未跟踪的新文件，排除无关改动、已删除文件和未改动的调用方。无法确定归属时先核实。
+      按项目配置和文件类型，将具体路径逐个传给 ESLint、Stylelint 或 Prettier 等检查器。类型检查仅查看清单内文件的诊断。
+      不执行全仓 lint、格式化、类型检查或构建。某类文件清单为空时跳过，禁止空参数调用。工具无法限定范围时记录未验证及原因。
+      在证据文件中记录实际检查的文件、命令、结果和未覆盖项。仅列出 Git 状态不能证明检查通过。
+      本阶段不创建编码 task。写入证据后执行 lm-spec node complete p4-merge-check。
     outputs:
       - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
-  # ── Phase 5 验收与审查 ─────────────────────────────────────
-  - id: p5-verify
-    name: 自动化与浏览器验收
-    type: agent
-    execution: { mode: subagent, parallel: true, group: p5-checks }
-    resourceSelection:
-      mode: choose
-      inputs: []
-      skills: [verification-before-completion, browser-verification, visual-workflow]
-      mcp: []
-      tools: []
-      order: [skill:verification-before-completion, skill:browser-verification, skill:visual-workflow]
-    dependsOn: [p4-merge-check]
-    inputs:
-      - { node: p2-document, artifact: outputs }
-      - { node: p4-implement, artifact: results }
-      - { node: p4-merge-check, artifact: outputs }
-    instructions: |
-      只以 spec 的「测试用例与验收清单」为验收输入，不临时扩展或猜测范围。
-      禁止自行启动 dev server；服务已启动时复用现有服务与页面，不占新端口。
-      每项记录通过 / 失败 / 未验证 / 阻塞；工具能力缺失导致无法验证的写未验证，不推断为通过。
-      验收失败时记录证据并发起返工；修复后重新执行受影响的验证。
-      本节点作为原生子代理执行。主 Agent 与 p5-review 同时启动本节点，不等待另一节点；
-      使用本节点声明的技能与验收输入，产出独立 evidence 文件后执行 lm-spec node complete p5-verify。
-    outputs:
-      - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
-
+  # ── Phase 5 代码审查与最终验收 ───────────────────────────────
   - id: p5-review
     name: 代码审查
     type: agent
-    execution: { mode: subagent, parallel: true, group: p5-checks }
+    execution: { mode: subagent }
     resourceSelection:
       mode: choose
       inputs: []
@@ -239,21 +209,46 @@ nodes:
       - { node: p4-implement, artifact: results }
       - { node: p4-merge-check, artifact: outputs }
     instructions: |
-      Critical / Important 必须修复并重新执行受影响验收与 Delta Review。
-      Minor 记录处理状态，不把未处理的写成无问题。
-      审查不通过时记录问题和证据并发起返工；修复后重新审查受影响部分。
-      本节点作为原生子代理执行。主 Agent 与 p5-verify 同时启动本节点，不等待另一节点；
-      使用本节点声明的审查技能独立完成审查，产出独立 evidence 文件后执行 lm-spec node complete p5-review。
+      对照技术文档、任务结果和合流检查证据，独立审查代码变更及其影响范围。
+      Critical / Important 问题交主 Agent 安排返工，修复后重跑受影响的检查并执行 Delta Review。Minor 记录处理状态。
+      审查通过后将结论写入本节点的证据文件，由主 Agent 核对后执行 lm-spec node complete p5-review。
+    outputs:
+      - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+
+  - id: p5-verify
+    name: 自动化与浏览器验收
+    type: agent
+    execution: { mode: subagent }
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills: [verification-before-completion, browser-verification, visual-workflow]
+      mcp: []
+      tools: []
+      order: [skill:verification-before-completion, skill:browser-verification, skill:visual-workflow]
+    dependsOn: [p5-review]
+    inputs:
+      - { node: p2-document, artifact: outputs }
+      - { node: p4-implement, artifact: results }
+      - { node: p4-merge-check, artifact: outputs }
+      - { node: p5-review, artifact: outputs }
+    instructions: |
+      读取审查结论，针对审查通过后的代码，按 p2-document 的「测试用例与验收清单」执行验收，不临时扩展范围。
+      文件检查沿用合流门禁的范围，纳入审查返工的改动。仅检查本次需求改动的文件，不自动运行全仓检查或构建。
+      禁止自行启动 dev server；服务已启动时复用现有服务与页面，不占新端口。
+      每项记录通过 / 失败 / 未验证 / 阻塞；工具能力缺失导致无法验证的写未验证，不推断为通过。
+      验收失败时记录证据并交主 Agent 处理，修复后先复审改动，再重新验收受影响部分。
+      将验收结果写入本节点的证据文件，由主 Agent 核对后执行 lm-spec node complete p5-verify。
     outputs:
       - { template: front-end/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: p5-approval
     name: Phase5 确认验收结论
     type: approval
-    dependsOn: [p5-verify, p5-review]
+    dependsOn: [p5-verify]
     inputs:
-      - { node: p5-verify, artifact: outputs }
       - { node: p5-review, artifact: outputs }
+      - { node: p5-verify, artifact: outputs }
     onReject: p4-implement
     prompt: 验收证据与审查结论是否接受？失败项是否返工？
 
@@ -266,11 +261,11 @@ nodes:
     inputs:
       - { node: p2-document, artifact: outputs }
       - { node: p4-implement, artifact: results }
-      - { node: p5-verify, artifact: outputs }
       - { node: p5-review, artifact: outputs }
+      - { node: p5-verify, artifact: outputs }
     confirmRequired: true
     instructions: |
-      根据已确认需求、实现结果、验收与审查证据，更新受影响的 guide 能力文档；必要时新增跨能力场景文档。
+      根据已确认需求、实现结果、审查与验收证据，更新受影响的 guide 能力文档；必要时新增跨能力场景文档。
       能力文档路径按 .spec/.cache/config.yaml 的 output.guide.capability 生成，场景文档路径按 output.guide.scenario 生成。
       新建文档先用 lm-spec template guide/capability、guide/scenario 或 guide/glossary 获取对应骨架，再按项目事实填写。
       预览并应用每个需要更新的文档：lm-spec guide preview --target <相对 guide 目录的路径> --file <内容文件>，确认后执行 lm-spec guide apply。

@@ -55,8 +55,8 @@ await mkdir(path.dirname(standardResultPath), { recursive: true });
 await writeFile(standardResultPath, '# 订单导出实现结果\n\n实现完成并记录验证过程。\n', 'utf8');
 expectOk('submit implementation', 'task', 'submit', standardTaskId, '--status', 'succeeded', '--summary', '实现完成', '--run-id', standardRunId);
 expectOk('review implementation', 'task', 'review', standardTaskId, '--pass', '--note', '通过');
-await completeNode('verification', [`docs/design/${changeId}/evidence/verification.md`]);
 await completeNode('review', [`docs/design/${changeId}/evidence/review.md`]);
+await completeNode('verification', [`docs/design/${changeId}/evidence/verification.md`]);
 // doc 节点不派任务：确认并应用项目地图 README 后推进。
 expectOk('guide preview', 'guide', 'preview', '--target', 'README.md', '--content', '# 项目能力地图\n\n- [订单导出](capabilities/orders-export.md)\n');
 const appliedGuide = expectOk('guide apply', 'guide', 'apply');
@@ -98,10 +98,10 @@ if (pageId) {
   expectOk('page review implementation', 'task', 'review', planTaskId, '--pass', '--note', '通过', '--change', pageId);
   await writePageOutput(`${pageRef}/evidence/p4-merge-check.md`, 'Phase4 合流检查');
   expectOk('page complete p4-merge-check', 'node', 'complete', 'p4-merge-check', '--change', pageId);
-  await writePageOutput(`${pageRef}/evidence/p5-verify.md`, '自动化与浏览器验收');
-  expectOk('page complete p5-verify', 'node', 'complete', 'p5-verify', '--change', pageId);
   await writePageOutput(`${pageRef}/evidence/p5-review.md`, '代码审查');
   expectOk('page complete p5-review', 'node', 'complete', 'p5-review', '--change', pageId);
+  await writePageOutput(`${pageRef}/evidence/p5-verify.md`, '自动化与浏览器验收');
+  expectOk('page complete p5-verify', 'node', 'complete', 'p5-verify', '--change', pageId);
   expectOk('page confirm p5-approval', 'task', 'confirm', 'p5-approval', '--note', '验收与审查通过', '--change', pageId);
   expectOk('page guide preview', 'guide', 'preview', '--target', 'README.md', '--content', '# 项目能力地图\n\n- [订单列表](capabilities/orders-list.md)\n', '--change', pageId);
   expectOk('page guide apply', 'guide', 'apply', '--change', pageId);

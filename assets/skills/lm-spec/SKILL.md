@@ -54,6 +54,10 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 7. **账本只能经 CLI 改**：`tasks.json` 的状态、结论、审查记录一律由 submit/review/confirm/node complete 等命令写入，任何情况下不得手工编辑——submit 因环境受限（如沙箱禁止 shell）跑不了时，把情况写进结果文件并在会话里报告 blocked，交主 Agent 处理；自己改账本伪造 completed/reviewed 属违规。reviewed 只能由主 Agent 审查后给出。只有用户明确要求初始化任务状态时才可运行 `lm-spec task reset <taskId[,taskId...]> --design <标识> --note "原因"`；它只改指定 task 的账本状态，保留运行记录，且不会停止宿主中的 Agent，重置可能仍运行的任务前须得到用户明确授权。
 8. 最终文档同步节点按实际变更更新项目地图：在 `output.guide.capability` 指定的路径维护受影响能力说明；跨多个能力的流程按需维护 `output.guide.scenario`；共享术语写入 `output.guide.glossary`。README 只保留能力摘要、代码入口和链接，最后更新 `output.guide.readme` 指向的入口文件。按业务需要在能力或场景文档中补充业务流程图、状态机图和时序图；不创建或维护 `pages.yaml` 页面注册表。
 
+## 文件检查范围
+
+合流检查、返工复查和最终验收时，先对照任务结果和版本差异，确认本次需求实际改动的文件。Lint、格式和类型检查仅限其中仍存在的文件，不扩大到未改动的调用方或其他工作区改动。按文件类型向工具传入明确路径，清单为空时跳过。工具无法限定范围时记录未验证及原因，不自动运行全仓脚本或构建。功能验收仍按已确认的验收标准逐项核对。
+
 ## 文档怎么写（单一事实源）
 
 编写流程产物时遵守以下规范：

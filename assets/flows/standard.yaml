@@ -30,9 +30,8 @@ nodes:
       inputs: []
       skills:
         - { name: brainstorming, instructions: 使用 brainstorming 技能梳理需求和待确认问题。 }
-        - { name: gitnexus, instructions: 使用 gitnexus 技能调研相关代码与调用关系。 }
       mcp: []
-      order: [skill:brainstorming, skill:gitnexus]
+      order: [skill:brainstorming]
     instructions: |
       明确目标、范围、约束和验收标准，调研相关文档与现有实现。
       能从资料确认的事实不重复询问；无法确认的关键问题交用户决定。
@@ -55,6 +54,13 @@ nodes:
     dependsOn: [discovery-approval]
     inputs:
       - { node: discovery, artifact: outputs }
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: gitnexus, instructions: 使用 gitnexus 技能分析相关代码与调用关系，确定方案涉及的文件和影响范围。 }
+      mcp: []
+      order: [skill:gitnexus]
     instructions: |
       根据已确认需求确定技术方案、文件范围、任务依赖和验证方式，将方案追加到 {entryFile}，保留已有需求内容。
       有可选实现方式时说明取舍；仅在任务相互独立时规划并行。
@@ -85,8 +91,8 @@ nodes:
     outputs:
       - { template: standard/task-result, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.results}" }
 
-  - id: verification
-    name: 验证与验收
+  - id: review
+    name: 综合代码审查
     type: agent
     dependsOn: [implementation]
     inputs:
@@ -97,50 +103,53 @@ nodes:
       mode: choose
       inputs: []
       skills:
-        - { name: verification-before-completion, instructions: 使用 verification-before-completion 技能核对验证证据。 }
-      mcp: []
-      order: [skill:verification-before-completion]
-    instructions: |
-      按已确认的验收标准和项目实际配置选择检查方式并记录证据。
-      如实区分通过、失败、未验证和不适用；失败时记录问题并交主 Agent 处理。
-      本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete verification。
-    outputs:
-      - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
-
-  - id: review
-    name: 主 Agent 审查
-    type: agent
-    dependsOn: [verification]
-    inputs:
-      - { node: implementation, artifact: results }
-      - { node: verification, artifact: evidence }
-    resourceSelection:
-      mode: choose
-      inputs: []
-      skills:
         - { name: requesting-code-review, instructions: 按 requesting-code-review 技能组织独立审查。 }
       mcp: []
       order: [skill:requesting-code-review]
     instructions: |
-      核对任务结果、实际变更和验证证据；审查通过后才能标记 reviewed。
-      不通过时生成返工要求；修复后重新验证和审查受影响部分。
-      本阶段不创建编码 task；写入 outputs 后执行 lm-spec node complete review。
+      在各 task 审查通过后，对照已确认的需求与方案，综合审查实际变更、跨任务影响和基础检查结果。
+      发现阻断问题时记录证据并交主 Agent 安排返工，修复后重跑受影响的检查并复审改动。
+      本阶段不创建编码 task。审查通过并写入 outputs 后执行 lm-spec node complete review。
+    outputs:
+      - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
+
+  - id: verification
+    name: 最终验证与验收
+    type: agent
+    dependsOn: [review]
+    inputs:
+      - { node: discovery, artifact: outputs }
+      - { node: design-and-plan, artifact: outputs }
+      - { node: implementation, artifact: results }
+      - { node: review, artifact: evidence }
+    resourceSelection:
+      mode: choose
+      inputs: []
+      skills:
+        - { name: verification-before-completion, instructions: 使用 verification-before-completion 技能核对验证证据。 }
+      mcp: []
+      order: [skill:verification-before-completion]
+    instructions: |
+      读取审查结论，针对审查通过后的代码，按已确认的验收标准逐项验证并记录证据。
+      对照任务结果和版本差异，仅对本次需求改动且仍存在的文件执行 lint、格式和类型检查。清单为空时跳过，工具无法限定范围时记录未验证，不自动运行全仓检查或构建。
+      区分通过、失败、未验证和不适用。验收失败时记录问题并交主 Agent 处理，修复后先复审改动，再重新验收受影响部分。
+      本阶段不创建编码 task。写入 outputs 后执行 lm-spec node complete verification。
     outputs:
       - { template: standard/evidence, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}" }
 
   - id: feature-sync
     name: 项目指南同步
     type: doc
-    dependsOn: [review]
+    dependsOn: [verification]
     confirmRequired: true
     inputs:
       - { node: discovery, artifact: outputs }
       - { node: design-and-plan, artifact: outputs }
       - { node: implementation, artifact: results }
-      - { node: verification, artifact: evidence }
       - { node: review, artifact: evidence }
+      - { node: verification, artifact: evidence }
     instructions: |
-      根据已确认需求、实现结果、验收与审查证据，更新受影响的 guide 能力文档；必要时新增跨能力场景文档。
+      根据已确认需求、实现结果、审查与验收证据，更新受影响的 guide 能力文档；必要时新增跨能力场景文档。
       能力文档路径按 .spec/.cache/config.yaml 的 output.guide.capability 生成，场景文档路径按 output.guide.scenario 生成。
       新建文档先用 lm-spec template guide/capability、guide/scenario 或 guide/glossary 获取对应骨架，再按项目事实填写。
       预览并应用每个需要更新的文档：lm-spec guide preview --target <相对 guide 目录的路径> --file <内容文件>，确认后执行 lm-spec guide apply。
@@ -155,8 +164,8 @@ nodes:
     dependsOn: [feature-sync]
     inputs:
       - { node: implementation, artifact: results }
-      - { node: verification, artifact: evidence }
       - { node: review, artifact: evidence }
+      - { node: verification, artifact: evidence }
     instructions: |
       汇总实际改动、验证结果、迭代记录和未解决问题。
       提交、推送或发布等操作遵循用户授权及项目约定。
