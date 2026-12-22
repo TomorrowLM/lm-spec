@@ -125,8 +125,6 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
     const input = (node, a) => run('node', 'input', node, '--answers-json', JSON.stringify(a));
     const finish = (node, r = { status: 'passed' }) =>
       run('node', 'complete', node, '--result-json', JSON.stringify(r));
-    assert.equal(cli(root, 'node', 'complete', 'p1-discovery').status, 1);
-    input('p1-discovery', { resources: ['tool:read', 'tool:search'] });
     const discovery = cli(root, 'node', 'complete', 'p1-discovery');
     assert.equal(discovery.status, 0, discovery.text);
     assert.equal(cli(root, 'task', 'confirm', 'p1-approval', '--note', '范围确认').status, 0);

@@ -20,6 +20,8 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
       throw Error('节点 ' + node.id + ' ' + why);
     };
     if (!['human', 'agent', 'action'].includes(node.type)) fail('类型无效');
+    if (node.presentation !== undefined && !['auto', 'compact', 'full'].includes(node.presentation))
+      fail('presentation 必须是 auto、compact 或 full');
     if (node.type === 'action' ? node.action !== 'guide.sync' : node.action !== undefined)
       fail('未知或不适用的 action');
     for (const key of ['references', 'interactions', 'transitions', 'dependsOn']) {

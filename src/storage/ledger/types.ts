@@ -7,6 +7,7 @@ export interface BugInput { id: string; source: 'yunxiao'; sourceId: string; tit
 export interface FlowNode {
   id: string;
   type: FlowNodeType;
+  presentation?: 'auto' | 'compact' | 'full';
   action?: string;
   resources?: {mode: string; items: ResourceItem[]};
   missingResources?: ResourceItem[];

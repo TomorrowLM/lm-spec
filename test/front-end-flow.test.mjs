@@ -85,6 +85,8 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
   assert.equal(phase5.get('p5-approval'), 'pending')
   assert.ok(!ready.nextActions.some(action => action.includes('p5-verify')))
   assert.ok(ready.nextActions.some(action => action.includes('p5-review')))
+  assert.ok(ready.nextActions.some(action => action.includes('按节点展示方式')))
+  assert.ok(!ready.nextActions.some(action => action.includes('输出原文发到聊天窗')))
   ledger.nodes.find(node => node.id === 'p5-review').status = 'completed'
   const afterReview = deriveFlowView(ledger, flow)
   const verifyView = afterReview.nodes.find(node => node.id === 'p5-verify')

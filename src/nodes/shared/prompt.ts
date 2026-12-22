@@ -169,6 +169,28 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
   const peers = group
     ? context.flow.nodes.filter(item => (item.execution as PlainObject | undefined)?.group === group && item.id !== node.id).map(item => `${item.name ?? item.id} (${item.id})`)
     : [];
+  const instructionLines = [
+    ...(recorded?.retryReason ? ['本次补充或返工要求：' + recorded.retryReason] : []),
+    ...(node.missingResources?.length ? ['必要资源缺失，请调整选择或补齐：' + node.missingResources.map((i: PlainObject) => i.name).join('、')] : []),
+    ...((node.dependsOn ?? []).flatMap((id: string) => {
+      const result = ledger.nodes.find(item => item.id === id)?.result;
+      return result ? [id + ' 结论：' + JSON.stringify(result)] : [];
+    })),
+    ...(typeof node.instructions === 'string' && node.instructions.trim() ? [resolvedText(context, node, node.instructions)] : []),
+  ];
+  const presentationLines = node.presentation === 'compact'
+    ? [
+        '',
+        '## 对话展示方式',
+        'compact：采用简洁展示。此卡仍是完整执行上下文，照常读取并执行；聊天窗只简要说明节点名称和当前目标，不粘贴整张卡。human 节点仍必须展示当前生效的问题和选项并等待回答；action 节点仍必须展示必要的操作预览、确认和执行结果。',
+      ]
+    : node.presentation === 'full'
+      ? [
+          '',
+          '## 对话展示方式',
+          'full：仅在本节点首次进入时，将完整执行卡展示到聊天窗一次。human 节点将当前生效的问题和选项自然展示一次，不在其他区块重复；action 节点展示操作预览、确认点和实际结果。',
+        ]
+      : [];
   const lines = [
     `# 节点执行输入：${node.name ?? node.id} (${node.id})`,
     '',
@@ -177,15 +199,9 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     `- 节点类型：${node.type}`,
     ...(execution.mode ? [`- 执行方式：${execution.mode === 'subagent' ? '子代理' : '内联'}`] : []),
     ...(execution.parallel === true && group ? [`- 并行组：${group}${peers.length ? `；同时执行：${peers.join('、')}` : ''}`] : []),
+    ...presentationLines,
     '',
-    '## 节点指令',
-    ...(recorded?.retryReason ? ['本次补充或返工要求：'+recorded.retryReason] : []),
-    ...(node.missingResources?.length ? ['必要资源缺失，请调整选择或补齐：'+node.missingResources.map((i:PlainObject)=>i.name).join('、')] : []),
-    ...((node.dependsOn ?? []).flatMap((id:string)=>{
-      const result = ledger.nodes.find(item=>item.id===id)?.result;
-      return result ? [id+' 结论：'+JSON.stringify(result)] : [];
-    })),
-    resolvedText(context, node, node.instructions),
+    ...(instructionLines.length ? ['', '## 节点指令', ...instructionLines] : []),
     ...(typeof node.prompt === 'string' ? ['', '## 确认问题', resolvedText(context, node, node.prompt)] : []),
     ...(dependencyInputs.length ? [
       '',

@@ -19,7 +19,7 @@ function submission(context: DesignContext, ledger: Ledger) {
   return { revision: ledger.revision, files };
 }
 
-/** Print the exact node-specific instruction card so the agent can show and reuse it in chat. */
+/** Return the complete internal node context and any user-facing presentation override. */
 export async function commandNodePrompt(root: string, parsed: ParsedArgs): Promise<void> {
   const context: DesignContext = await resolveDesign(root, parsed, 'node prompt');
   const { ledger } = await currentLedger(root, context);

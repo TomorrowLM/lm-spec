@@ -212,39 +212,39 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
   const pendingGroup = group.filter(id => views.get(id)?.status === 'waiting');
   const handled = new Set(pendingGroup.length > 1 ? pendingGroup : []);
   if (pendingGroup.length > 1) {
-    for (const id of pendingGroup) nextActions.push(`先运行 lm-spec node prompt ${id} --design ${ledger.designId}，将输出原文发到聊天窗`);
+    for (const id of pendingGroup) nextActions.push(`运行 lm-spec node prompt ${id} --design ${ledger.designId}，按节点展示方式处理`);
     nextActions.push(`lm-spec task confirm ${pendingGroup.join(',')} --note "一次性评审需求、方案与计划"`);
   }
   for (const node of waiting) {
     if (handled.has(node.id)) continue;
     if (node.type==='human') {
-      nextActions.push('lm-spec node prompt '+node.id+'，按交互提交 lm-spec node input '+node.id+' --answers-json <JSON>');
+      nextActions.push('lm-spec node prompt '+node.id+'，按节点展示方式呈现当前交互并提交 lm-spec node input '+node.id+' --answers-json <JSON>');
       continue;
     }
-    nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再运行 lm-spec task confirm ${node.id} --note "结论"`);
+    nextActions.push(`运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，按节点展示方式向用户确认；再运行 lm-spec task confirm ${node.id} --note "结论"`);
   }
   for (const node of blocked) nextActions.push(!node.tasks.length ? node.hint+'；处理后运行 lm-spec node input '+node.id+' --answers-json "{}" 恢复' : `先处理 ${node.name} 的阻塞原因，再 lm-spec task list --status blocked`);
   for (const node of active.filter(item => item.status === 'ready' && item.type === 'agent')) {
     const definition = definitions.get(node.id) ?? {};
     const effective=activeNode({ ...ledger.nodes.find(n=>n.id===node.id), ...definition } as FlowNode,ledger);
     if (missingNodeInputs(effective).length || effective.missingResources?.length) {
-      nextActions.push('lm-spec node prompt '+node.id+' --design '+ledger.designId+'，先收集输入或补齐必要资源，再执行节点');
+      nextActions.push('lm-spec node prompt '+node.id+' --design '+ledger.designId+'，按节点展示方式收集输入或补齐必要资源，再执行节点');
       continue;
     }
-    if (definition.taskSplit === true) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再按计划运行 lm-spec task add ${node.id} --title "..."${typeof definition.taskTarget === 'string' ? `（任务归属 ${definition.taskTarget}）` : ''}`);
+    if (definition.taskSplit === true) nextActions.push(`运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，按节点展示方式处理；再按计划运行 lm-spec task add ${node.id} --title "..."${typeof definition.taskTarget === 'string' ? `（任务归属 ${definition.taskTarget}）` : ''}`);
     else if (definition.taskExecution === true && !node.tasks.length) nextActions.push(`等待任务拆分节点登记 ${node.id} 的编码 task`);
     else if (definition.taskExecution === true) {
       const recorded = ledger.nodes.find(item => item.id === node.id);
       const missing = missingNodeInputs(activeNode({ ...recorded, ...definition } as FlowNode,ledger));
-      if (missing.length) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，收集必填输入（${missing.join('、')}）；再派发所属任务`);
+      if (missing.length) nextActions.push(`运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，按节点展示方式收集必填输入（${missing.join('、')}）；再派发所属任务`);
       else for (const task of node.tasks.filter(item => item.status === 'pending')) nextActions.push(`lm-spec task dispatch ${task.id}`);
     }
     else if (definition.transitions?.some((t:PlainObject)=>Object.hasOwn(t.when,'result.status'))) {
-      nextActions.push('先运行 lm-spec node prompt '+node.id+'，更新证据后运行 lm-spec node complete '+node.id+' --result-json <JSON>');
+      nextActions.push('运行 lm-spec node prompt '+node.id+'，按节点展示方式处理；更新证据后运行 lm-spec node complete '+node.id+' --result-json <JSON>');
     }
-    else nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再执行阶段 ${node.id}，写入 outputs 后运行 lm-spec node complete ${node.id}`);
+    else nextActions.push(`运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，按节点展示方式处理；再执行阶段 ${node.id}，写入 outputs 后运行 lm-spec node complete ${node.id}`);
   }
-  for (const node of active.filter(item => item.status === 'ready' && item.type === 'action')) nextActions.push(`先运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，将输出原文发到聊天窗；再按节点声明执行 guide preview / apply`);
+  for (const node of active.filter(item => item.status === 'ready' && item.type === 'action')) nextActions.push(`运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，按节点展示方式呈现操作预览和确认；再按节点声明执行 guide preview / apply`);
   for (const task of ledger.tasks.filter(item => item.status === 'rework_requested' && item.dependsOn.every(id=>ledger.tasks.some(t=>t.id===id && t.status==='reviewed')))) nextActions.push(`lm-spec task rework ${task.id}`);
   for (const task of ledger.tasks.filter(item => item.status === 'completed')) nextActions.push(`lm-spec task review ${task.id} --pass --note "..."`);
   return { nodes: ordered, flowStatus, nextActions, mergedGroup: pendingGroup };

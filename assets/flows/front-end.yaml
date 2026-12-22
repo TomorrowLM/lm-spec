@@ -29,8 +29,6 @@ nodes:
         - { type: skill, name: brainstorming, instructions: 使用 brainstorming 技能梳理需求与待确认问题。 }
         - { type: mcp, name: yunxiao, tools: [get_work_item, get_workitem_file], required: false, instructions: 根据需求提供的工作项获取需求资料。 }
         - { type: mcp, name: figma, tools: [get_node], required: false, instructions: 设计稿本阶段只用于调研，不下载完整设计资源。 }
-        - { type: tool, name: read }
-        - { type: tool, name: search }
     instructions: |
       产出需求共识、范围取舍、待决策点与技术调研摘要。
       能从源码或既有文档确认的事实不反问用户。

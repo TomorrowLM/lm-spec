@@ -91,13 +91,40 @@ test('v2 resources mode all 保留全部声明资源的输入卡行为', () => {
   assert.doesNotMatch(prompt, /资源选择（先等用户选择）/);
 });
 
-test('流程节点 resources 接受混合资源并拒绝非法 mode 和旧字段', async () => {
+test('presentation 控制聊天展示方式，但不隐藏 human 必需交互', () => {
+  const node = {
+    id: 'approval', name: '需求确认', type: 'human', presentation: 'compact',
+    interactions: [{ id: 'confirmed', type: 'confirm', label: '需求范围是否确认？', required: true }],
+  };
+  node.userInputs = node.interactions;
+  const prompt = buildNodePrompt(promptContext(node), {
+    designId: 'demo-design', nodes: [], tasks: [],
+  }, node);
+
+  assert.match(prompt, /## 对话展示方式/);
+  assert.match(prompt, /简洁展示/);
+  assert.match(prompt, /仍必须展示当前生效的问题和选项/);
+  assert.match(prompt, /需求范围是否确认/);
+
+  const automatic = buildNodePrompt(promptContext({ ...node, presentation: 'auto' }), {
+    designId: 'demo-design', nodes: [], tasks: [],
+  }, { ...node, presentation: 'auto' });
+  assert.doesNotMatch(automatic, /## 对话展示方式/);
+
+  const full = buildNodePrompt(promptContext({ ...node, presentation: 'full' }), {
+    designId: 'demo-design', nodes: [], tasks: [],
+  }, { ...node, presentation: 'full' });
+  assert.match(full, /完整执行卡展示到聊天窗/);
+});
+
+test('流程节点 presentation 与 resources 经 loader 校验并保留', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-resource-selection-'));
   try {
     const flowDir = path.join(root, '.spec', 'flows');
     await mkdir(flowDir, { recursive: true });
-    await writeFile(path.join(flowDir, 'demo.yaml'), 'version: 2\nname: demo\nnodes:\n  - id: design\n    type: agent\n    resources:\n      mode: choose\n      items:\n        - { type: skill, name: mcp-exe }\n        - type: mcp\n          name: yunxiao\n          tools: [get_work_item]\n          inputs:\n            - { id: workItemId, label: 云效工作项 ID, type: text }\n');
+    await writeFile(path.join(flowDir, 'demo.yaml'), 'version: 2\nname: demo\nnodes:\n  - id: design\n    type: agent\n    presentation: compact\n    resources:\n      mode: choose\n      items:\n        - { type: skill, name: mcp-exe }\n        - type: mcp\n          name: yunxiao\n          tools: [get_work_item]\n          inputs:\n            - { id: workItemId, label: 云效工作项 ID, type: text }\n');
     const flow = await loadFlow(root, 'demo');
+    assert.equal(flow.nodes[0].presentation, 'compact');
     assert.equal(flow.nodes[0].resourceSelection.mode, 'choose');
     assert.deepEqual(flow.nodes[0].prerequisites.skills, ['mcp-exe']);
     assert.equal(flow.nodes[0].prerequisites.mcp[0].server, 'yunxiao');
@@ -109,5 +136,8 @@ test('流程节点 resources 接受混合资源并拒绝非法 mode 和旧字段
 
     await writeFile(path.join(flowDir, 'demo.yaml'), 'version: 2\nname: demo\nnodes:\n  - id: design\n    type: agent\n    resourceSelection: { mode: choose }\n');
     await assert.rejects(() => loadFlow(root, 'demo'), /不支持旧字段 resourceSelection/);
+
+    await writeFile(path.join(flowDir, 'demo.yaml'), 'version: 2\nname: demo\nnodes:\n  - id: design\n    type: agent\n    presentation: hidden\n');
+    await assert.rejects(() => loadFlow(root, 'demo'), /presentation/);
   } finally { await cleanupWorkspace(root); }
 });

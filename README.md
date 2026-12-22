@@ -77,11 +77,12 @@ lm-spec init
 
 ## 流程节点与资源
 
-流程文件只接受 `version: 2`，节点类型为 `agent`、`human`、`action`；旧协议流程不会加载，需先手动改写为 v2。按依赖进入节点；用 `lm-spec node prompt --next` 获取唯一可处理节点的完整输入卡，有多个节点可处理时再指定节点 ID。输入卡把同一轮可回答的问题合并展示，资源选择后才生效的问题会等选择提交后再出现。`dependsOn` 控制流程先后，不代表其中列出的产物必须逐项阅读；上游产物和 `references` 都是按需查阅的上下文引用。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
+流程文件只接受 `version: 2`，节点类型为 `agent`、`human`、`action`；旧协议流程不会加载，需先手动改写为 v2。按依赖进入节点；用 `lm-spec node prompt --next` 获取唯一可处理节点的完整执行上下文，有多个节点可处理时再指定节点 ID。`presentation` 决定 Agent 在聊天窗展示多少节点内容，不裁剪 CLI 返回的执行上下文。输入卡把同一轮可回答的问题合并展示，资源选择后才生效的问题会等选择提交后再出现。`dependsOn` 控制流程先后，不代表其中列出的产物必须逐项阅读；上游产物和 `references` 都是按需查阅的上下文引用。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
 
 | 配置 | 运行含义 |
 | --- | --- |
 | `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
+| `presentation` | 可选的聊天展示策略：`auto`（默认，按节点类型处理）、`compact`（简要说明但保留必需交互）、`full`（首次进入时展示完整执行卡）。不改变 Agent 获取的完整执行上下文、产物或账本 |
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；输入卡列出对应上游产物供按需查阅。`references` 补充其他参考产物，也不要求逐项读取 |
 | `execution` | 阶段使用 `inline` 或 `subagent`。编码节点的执行方式由每条任务单独决定 |
 | `tasks` | `mode: plan` 允许登记任务。指定 `target` 时归属下游 `mode: execute` 节点，省略时由本节点执行。`executionModeRequired: true` 要求显式选择方式 |

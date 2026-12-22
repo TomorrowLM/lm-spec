@@ -14,6 +14,7 @@ test('条件资源按序混排，按配置和上游回答启用，切换方式�
       {
         id: 'work',
         type: 'agent',
+        presentation: 'compact',
         dependsOn: ['start'],
         interactions: [
           { id: 'mode', type: 'text', label: '方式' },
@@ -55,6 +56,7 @@ test('条件资源按序混排，按配置和上游回答启用，切换方式�
   const filtered = filterFlow(flow, new Set(), new Set(['example']));
   assert.throws(() => requireResources(activeNode(filtered.nodes[1], ledger, data)), /skill:demo/);
   const cached = orderFlowNodeFields(filtered).nodes[1];
+  assert.equal(cached.presentation, 'compact');
   assert.deepEqual(
     cached.resources.items.map((i) => i.name),
     ['read', 'example']
@@ -83,6 +85,19 @@ test('拒绝无效的引用、模糊流转及过期提交，不能绕过人工�
   await assert.rejects(applyOperation(ledger, op, '.'), /唯一|一条/);
   await assert.rejects(applyOperation(ledger, { ...op, submission: { revision: 42 } }, '.'), /已更新/);
   assert.equal(ledger.nodes[0].status, 'ready');
+});
+
+test('presentation 只接受 auto、compact、full 三种节点展示方式', () => {
+  for (const presentation of ['auto', 'compact', 'full']) {
+    assert.doesNotThrow(() => compileProtocol({
+      version: 2,
+      nodes: [{ id: 'a', type: 'agent', presentation }],
+    }));
+  }
+  assert.throws(() => compileProtocol({
+    version: 2,
+    nodes: [{ id: 'a', type: 'agent', presentation: 'hidden' }],
+  }), /presentation/);
 });
 
 test('多人并行修改后，返工不能遗留已审查的下游依赖任务', async () => {

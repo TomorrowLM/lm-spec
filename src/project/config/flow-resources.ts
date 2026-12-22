@@ -3,7 +3,7 @@ import type { FlowDefinition, PlainObject } from './types.ts';
 import { resourceInputs } from './resource-inputs.js';
 
 const NODE_FIELD_ORDER = [
-  'id', 'name', 'type', 'dependsOn', 'references', 'execution', 'action', 'tasks', 'interactions', 'resources',
+  'id', 'name', 'type', 'presentation', 'dependsOn', 'references', 'execution', 'action', 'tasks', 'interactions', 'resources',
   'bugApproval', 'commands', 'forbidParallel', 'mergeChecks', 'sources', 'source', 'confirmRequired',
   'instructions', 'prompt', 'outputs', 'transitions',
 ];

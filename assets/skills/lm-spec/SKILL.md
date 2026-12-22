@@ -32,7 +32,16 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 ### 在聊天窗展示节点输入
 
-每次进入一个 ready 节点或 waiting 确认节点前，先运行 `lm-spec node prompt <node> --design <需求标识>`。将命令返回的 Markdown 输入卡原文作为一条可见消息发到当前聊天窗，再执行节点或向用户确认；不要改写、省略或只留在终端工具结果里。它包含节点专属指令、上游文件或聊天结论与确认记录、资源声明和输出路径，不包含宿主隐藏的系统提示或 MCP 工具内部定义。
+节点进入时运行 `lm-spec node prompt <node> --design <需求标识>`，读取完整执行上下文，并按节点的可选 `presentation` 字段决定聊天展示。该字段只控制面向用户的展示，不裁剪 Agent 执行所需的提示内容，也不影响节点产物和账本：
+
+- 未设置或 `auto`：`agent` 节点在聊天窗展示完整执行卡一次；`human` 节点只展示 `interactions` 定义的当前问题和选项，必要时补充上游结论；`action` 节点展示操作预览、确认点和实际结果。
+- `compact`：聊天窗简要说明节点名称和目标，不粘贴完整执行卡；Agent 仍须按卡片中的完整指令、输入、资源和产出要求工作。`human` 问题和选项、`action` 必要预览与确认不能隐藏。
+- `full`：首次进入时展示完整执行卡一次；human 问题只呈现一次，action 展示操作预览、确认点和实际结果。
+
+没有特殊需求时省略 `presentation`。轮询和状态刷新不重复展示；只有用户输入、资源、返工要求或节点内容发生变化时才更新。不要重复输出空的 instructions 占位。
+- 任务执行节点的节点卡只展示一次；每个编码 task 使用自己的任务简报。轮询或状态刷新不重复展示；只有用户输入、资源、返工要求或节点内容发生变化时才更新展示。
+
+节点卡不包含宿主隐藏的系统提示或 MCP 工具内部定义。
 
 按 `interactions` 顺序询问本轮生效且尚未回答的问题，不猜测用户选择。用 `lm-spec node input <node> --answers-json '<JSON>'` 提交，再查 `task next`。节点仍待答时重新运行 `node prompt`，按新的 `when` 结果补充信息。`human` 收齐回答后由 CLI 决定流转，不能再用 node complete。单项 confirmed 确认可用 task confirm 或 reject，验收决定必须用 node input。
 
