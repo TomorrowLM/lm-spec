@@ -254,7 +254,7 @@ flowchart TB
     FlowControl -->|按流程定义与账本推导| State["节点状态与 nextActions<br/>依赖门禁 · 任务聚合 · 流转匹配"]
 
     State -->|agent · 普通阶段| Phase["阶段工作<br/>调研、方案、审查、验证"]
-    State -->|agent · tasks.mode: execute| Impl["编码实现节点<br/>状态由所属 task 审查结果聚合"]
+    State -->|agent · lifecycle.tasks.mode: execute| Impl["编码实现节点<br/>状态由所属 task 审查结果聚合"]
     State -->|human| Approval["用户决策节点<br/>交互与条件问题"]
     State -->|action · guide.sync| DocNode["项目地图同步<br/>preview → 确认 → apply"]
 
@@ -300,7 +300,7 @@ flowchart TB
     CLI -->|账本操作提交后发布| Lifecycle["生命周期事件总线<br/>显式注册的订阅者"]
 ```
 
-图中的场景分支按节点协议推导：普通 agent 阶段、带 tasks.mode: execute 的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型仍然只有 agent、human、action 三种。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 记录；编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
+图中的场景分支按节点协议推导：普通 agent 阶段、带 `lifecycle.tasks.mode: execute` 的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型仍然只有 agent、human、action 三种。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 记录；编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
 
 ### 3.2 架构要点
 
@@ -666,12 +666,13 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 | --- | --- |
 | `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；对应上游产物在输入卡中作为按需参考。`references` 补充其他参考产物，同样不要求逐项阅读 |
-| `execution` | 阶段使用 `inline` 或 `subagent`。编码节点的执行方式由每条任务单独决定 |
-| `tasks` | `mode: plan` 允许登记任务。指定 `target` 时归属下游 `mode: execute` 节点，省略时由本节点执行。`executionModeRequired: true` 要求显式选择方式 |
-| `interactions` | 按序提问，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
+| `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `lifecycle.tasks.execution` 配置，并可逐任务覆盖 |
+| `lifecycle.start.interactions` | 节点开始时按序收集选择或补充信息，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
+| `lifecycle.tasks` | `mode: plan` 允许登记任务；指定 `target` 时归属下游 execute 节点，省略时由本节点执行。`mode: execute` 消费已有任务。`lifecycle.tasks.execution.selection: per-task` 为任务设置默认方式和允许方式 |
+| `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
 | `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
 | `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
-| `transitions` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交 |
+| `lifecycle.routing` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交 |
 
 `when` 对多个键取交集，单个键的候选数组表示任选其一。支持 `answers.<字段>`、`result.status`、`nodes.<上游ID>.answers.<字段>`、`config.<路径>` 和 `output.<路径>`。配置条件只比较标量。下例只在选择自动或混合验收时要求浏览器技能。
 
@@ -679,14 +680,21 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 - id: verify
   name: 回归验证
   type: agent
-  interactions:
-    - id: validationMode
-      type: select
-      label: 请选择验收方式
-      options:
-        - { value: automatic, label: 自动 }
-        - { value: manual, label: 人工 }
-        - { value: mixed, label: 混合 }
+  lifecycle:
+    start:
+      interactions:
+        - id: validationMode
+          type: select
+          label: 请选择验收方式
+          options:
+            - { value: automatic, label: 自动 }
+            - { value: manual, label: 人工 }
+            - { value: mixed, label: 混合 }
+    routing:
+      - when: { result.status: passed }
+        action: complete
+      - when: { result.status: [failed, blocked] }
+        action: pause
   resources:
     mode: all
     items:
@@ -696,11 +704,6 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
         when:
           answers.validationMode: [automatic, mixed]
   instructions: 按选择执行并记录验证证据。
-  transitions:
-    - when: { result.status: passed }
-      action: complete
-    - when: { result.status: [failed, blocked] }
-      action: pause
 ```
 
 交互答案可分次提交，改变选择会清除失效答案。`answers.resources` 使用 `skill:名称`、`mcp:名称`、`tool:名称` 或独占的 `all`、`none`。检查器只接收本次需求实际改动且仍存在的文件路径。排除无关改动和删除项，无法限定范围时记录未验证。不得用全仓 lint、类型检查或构建替代。`.cache/flow` 只包含可用资源，缺失诊断以 `node prompt` 为准。MCP 服务名登记不代表已连通。
@@ -715,7 +718,7 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 前端 P4 的合流风险随每批任务审查。P5 由主会话组织审查，再选择验收方式。验证依据与审查结论分开存放，按 output.design.evidence 中的节点 ID 生成路径。审查可报告 passed、failed、blocked；验证还可报告 partial，其下游必须为 human。
 
-普通阶段无规则时默认完成，显式失败或阻塞会停止推进。complete 推进流程，pause 等待处理，retry 回到指定上游阶段，rework 按 tasks 列表定位原任务。补充验证保留已审查的编码任务，返工只重开选中的任务，存在已执行的依赖任务时要求一并核实。失效节点原有答案与结论转入 history，重新填写证据并审查。旧版流程仍可按原协议加载。
+普通阶段无显式 `lifecycle.routing` 时默认完成，显式失败或阻塞会停止推进。`routing` 中的 complete 推进流程，pause 等待处理，retry 回到指定上游阶段，rework 按 task 列表定位原任务。`lifecycle.completion: user-explicit` 会在节点输入卡中要求 Agent 等用户明确要求完成当前节点或进入下一步后再结束；它是给 Agent 的执行指引，CLI 不会从自然语言独立验证用户是否授权。`all-tasks-reviewed` 则由 CLI 根据节点下所有任务的审查状态推导完成。补充验证保留已审查的编码任务，返工只重开选中的任务，存在已执行的依赖任务时要求一并核实。失效节点原有答案与结论转入 history，重新填写证据并审查。
 
 ### 5.4 MCP 前置机制
 

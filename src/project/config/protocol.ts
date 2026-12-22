@@ -16,10 +16,34 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
   if (flow.version !== 2) throw Error(`流程 ${flow.name ?? ''} 只支持 version: 2`);
   const nodes = new Map(flow.nodes.map((n) => [n.id, n]));
   for (const node of flow.nodes) {
-    const fail = (why: string) => {
+    const fail = (why: string): never => {
       throw Error('节点 ' + node.id + ' ' + why);
     };
     if (!['human', 'agent', 'action'].includes(node.type)) fail('类型无效');
+    if (node.lifecycle !== undefined) {
+      if (!node.lifecycle || typeof node.lifecycle !== 'object' || Array.isArray(node.lifecycle)) fail('lifecycle 必须是对象');
+      const lifecycle = node.lifecycle as PlainObject;
+      const allowedSections = ['start', 'tasks', 'completion', 'routing'];
+      if (Object.keys(lifecycle).some(key => !allowedSections.includes(key))) fail('lifecycle 包含未知阶段');
+      const start = lifecycle.start ?? {};
+      if (!start || typeof start !== 'object' || Array.isArray(start) || Object.keys(start).some(key => key !== 'interactions')) fail('lifecycle.start 只支持 interactions');
+      const interactions = start.interactions ?? [];
+      if (!Array.isArray(interactions)) fail('lifecycle.start.interactions 必须是列表');
+      const tasks = lifecycle.tasks;
+      if (tasks !== undefined && (!tasks || typeof tasks !== 'object' || Array.isArray(tasks))) fail('lifecycle.tasks 必须是对象');
+      const routing = lifecycle.routing ?? [];
+      if (!Array.isArray(routing)) fail('lifecycle.routing 必须是列表');
+      if (node.interactions !== undefined || node.tasks !== undefined || node.transitions !== undefined) fail('lifecycle 不能与顶层 interactions、tasks、transitions 混用');
+      node.interactions = interactions;
+      if (tasks !== undefined) node.tasks = tasks;
+      node.transitions = routing;
+      const completion = lifecycle.completion;
+      if (completion !== undefined) {
+        if (!completion || typeof completion !== 'object' || Array.isArray(completion) || !['user-explicit', 'all-tasks-reviewed'].includes(completion.mode)) fail('lifecycle.completion.mode 无效');
+        if (completion.mode === 'user-explicit' && node.type !== 'agent') fail('user-explicit 只适用于 agent 节点');
+        if (completion.mode === 'all-tasks-reviewed' && !((tasks as PlainObject | undefined)?.mode === 'execute' || ((tasks as PlainObject | undefined)?.mode === 'plan' && !(tasks as PlainObject | undefined)?.target))) fail('all-tasks-reviewed 只适用于由 task 审查推导完成状态的节点');
+      }
+    }
     if (node.presentation !== undefined && !['auto', 'compact', 'full'].includes(node.presentation))
       fail('presentation 必须是 auto、compact 或 full');
     if (node.type === 'action' ? node.action !== 'guide.sync' : node.action !== undefined)
@@ -36,6 +60,18 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
       if (mode === 'plan') Object.assign(node, { taskSplit: true, taskTarget: target, executionModeRequired });
       else if (target || executionModeRequired) fail('执行节点不能指定规划参数');
       else node.taskExecution = true;
+      const taskExecution = node.tasks.execution;
+      if (taskExecution !== undefined) {
+        if (!(mode === 'execute' || (mode === 'plan' && !target)) || !taskExecution || typeof taskExecution !== 'object' || Array.isArray(taskExecution)) fail('tasks.execution 只适用于任务执行节点');
+        if (taskExecution.selection !== 'per-task' || !Array.isArray(taskExecution.allowed) || !taskExecution.allowed.length || taskExecution.allowed.some((value: unknown) => !['inline', 'subagent'].includes(value as string)) || new Set(taskExecution.allowed).size !== taskExecution.allowed.length) fail('tasks.execution 需要 selection: per-task 和唯一的 allowed 执行方式列表');
+        const match = typeof taskExecution.default === 'string' ? /^\{answers\.([A-Za-z][A-Za-z0-9_-]*)\}$/.exec(taskExecution.default) : null;
+        const interactionId = match?.[1];
+        if (!interactionId) fail('tasks.execution.default 必须引用 {answers.<interactionId>}');
+        const input = (node.interactions ?? []).find((item: PlainObject) => item.id === interactionId);
+        if (!input || input.type !== 'select' || !Array.isArray(input.options)) fail('tasks.execution.default 必须引用 lifecycle.start 中的 select interaction');
+        const optionValues = new Set(input.options.map((option: PlainObject) => option.value));
+        if (taskExecution.allowed.some((value: string) => !optionValues.has(value))) fail('tasks.execution.allowed 必须在默认执行方式交互中提供');
+      }
     }
     const ancestors = new Set<string>();
     function visit(id: string) {

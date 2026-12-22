@@ -44,10 +44,14 @@ test('明确选择的资源写入团队默认；流程源声明保持解耦', as
     const flow = parse(await readFile(path.join(project, '.spec', 'flows', 'front-end.yaml'), 'utf8'));
     const summary = flow.nodes.find(node => node.id === 'p2-summary');
     assert.ok(summary.resources.items.filter(i=>i.type==='skill').some(skill => (typeof skill === 'string' ? skill : skill.name) === 'api-contract'), '源流程保留团队资源声明');
-    assert.equal(flow.nodes.find(node => node.id === 'p1-discovery').interactions.find(i=>i.when['answers.resources']==='mcp:yunxiao').id, 'yunxiaoWorkItemId', '资源输入根据所选 MCP 生效');
+    const discovery = flow.nodes.find(node => node.id === 'p1-discovery');
+    assert.equal(discovery.interactions, undefined, '源流程不在 lifecycle 外重复写交互');
+    assert.equal(discovery.lifecycle.start.interactions.find(i=>i.when['answers.resources']==='mcp:yunxiao').id, 'yunxiaoWorkItemId', '资源输入根据所选 MCP 生效');
     const effectiveFlow = parse(await readFile(path.join(project, '.spec', '.cache', 'flow', 'front-end.yaml'), 'utf8'));
     assert.ok(effectiveFlow.nodes.some(node => node.id === 'p2-document'), '初始化生成可执行流程缓存');
-    assert.equal(effectiveFlow.nodes.find(node => node.id === 'p1-discovery').interactions.find(i=>i.when['answers.resources']==='mcp:yunxiao').id, 'yunxiaoWorkItemId', '缓存保留 MCP 专属输入');
+    const effectiveDiscovery = effectiveFlow.nodes.find(node => node.id === 'p1-discovery');
+    assert.equal(effectiveDiscovery.interactions, undefined, '缓存不把规范化字段写回 lifecycle 外');
+    assert.equal(effectiveDiscovery.lifecycle.start.interactions.find(i=>i.when['answers.resources']==='mcp:yunxiao').id, 'yunxiaoWorkItemId', '缓存保留 MCP 专属输入');
     const teamConfig = parse(await readFile(path.join(project, '.spec', 'config.yaml'), 'utf8'));
     assert.deepEqual(teamConfig.resources.skills, ['brainstorming']);
     assert.deepEqual(teamConfig.resources.mcps, ['yunxiao']);

@@ -57,7 +57,10 @@ export async function createTask(root: string, context: DesignContext, prepared:
     task: {
       id: taskId, nodeId: prepared.node.id, title: input.title, dependsOn: input.dependsOn,
       resultFile, resources: input.resources, writeScope: input.writeScope, task: taskFile,
-      execution: { mode: input.mode ?? (input.manual ? 'inline' : 'subagent'), agent: input.agent, parallel: input.parallel },
+      execution: {
+        mode: input.mode ?? (input.manual ? 'inline' : 'subagent'), agent: input.agent, parallel: input.parallel,
+        ...(!input.mode && !input.manual && (prepared.node.lifecycle as any)?.tasks?.execution?.selection === 'per-task' ? { source: 'node-default' as const } : {}),
+      },
     }, bugIds,
   });
   return { message: `任务已登记：${taskId}`, taskFile, resultFile, ledgerRevision: created.revision };

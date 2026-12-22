@@ -84,12 +84,15 @@ lm-spec init
 | `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
 | `presentation` | 可选的聊天展示策略：`auto`（默认，按节点类型处理）、`compact`（简要说明但保留必需交互）、`full`（首次进入时展示完整执行卡）。不改变 Agent 获取的完整执行上下文、产物或账本 |
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；输入卡列出对应上游产物供按需查阅。`references` 补充其他参考产物，也不要求逐项读取 |
-| `execution` | 阶段使用 `inline` 或 `subagent`。编码节点的执行方式由每条任务单独决定 |
-| `tasks` | `mode: plan` 允许登记任务。指定 `target` 时归属下游 `mode: execute` 节点，省略时由本节点执行。`executionModeRequired: true` 要求显式选择方式 |
-| `interactions` | 按序提问，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
+| `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `lifecycle.tasks.execution` 配置，并可逐任务覆盖 |
+| `lifecycle.start.interactions` | 节点开始时按序收集选择或补充信息，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
+| `lifecycle.tasks` | `mode: plan` 允许登记任务；指定 `target` 时归属下游 execute 节点，省略时由本节点执行。`mode: execute` 消费已有任务。`lifecycle.tasks.execution.selection: per-task` 为任务设置默认方式和允许方式 |
+| `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
 | `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
 | `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
-| `transitions` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交 |
+| `lifecycle.routing` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交 |
+
+`user-explicit` 会把“等待用户明确要求完成或进入下一步”写进节点执行提示；CLI 不会独立判断自然语言是否构成授权。`all-tasks-reviewed` 则由 CLI 根据账本中的任务审查状态推导。
 
 `when` 对多个键取交集，单个键的候选数组表示任选其一。支持 `answers.<字段>`、`result.status`、`nodes.<上游ID>.answers.<字段>`、`config.<路径>` 和 `output.<路径>`。配置条件只比较标量。下例只在选择自动或混合验收时要求浏览器技能。
 
@@ -97,14 +100,21 @@ lm-spec init
 - id: verify
   name: 回归验证
   type: agent
-  interactions:
-    - id: validationMode
-      type: select
-      label: 请选择验收方式
-      options:
-        - { value: automatic, label: 自动 }
-        - { value: manual, label: 人工 }
-        - { value: mixed, label: 混合 }
+  lifecycle:
+    start:
+      interactions:
+        - id: validationMode
+          type: select
+          label: 请选择验收方式
+          options:
+            - { value: automatic, label: 自动 }
+            - { value: manual, label: 人工 }
+            - { value: mixed, label: 混合 }
+    routing:
+      - when: { result.status: passed }
+        action: complete
+      - when: { result.status: [failed, blocked] }
+        action: pause
   resources:
     mode: all
     items:
@@ -114,11 +124,6 @@ lm-spec init
         when:
           answers.validationMode: [automatic, mixed]
   instructions: 按选择执行并记录验证证据。
-  transitions:
-    - when: { result.status: passed }
-      action: complete
-    - when: { result.status: [failed, blocked] }
-      action: pause
 ```
 
 交互答案可分次提交，改变选择会清除失效答案。输入卡会把当前已激活且未回答的问题放在同一轮；依赖资源选择的问题只在选择提交后展示。`answers.resources` 使用 `skill:名称`、`mcp:名称`、`tool:名称` 或独占的 `all`、`none`。检查器只接收本次需求实际改动且仍存在的文件路径。排除无关改动和删除项，无法限定范围时记录未验证。不得用全仓 lint、类型检查或构建替代。`.cache/flow` 只包含可用资源，缺失诊断以 `node prompt` 为准。MCP 服务名登记不代表已连通。
@@ -212,7 +217,7 @@ lm-spec task confirm discovery-approval --note "需求范围已确认"
 lm-spec node complete design-and-plan
 lm-spec task confirm plan-approval --note "方案和计划已确认"
 
-# 在 tasks.mode 为 plan 的规划节点登记编码 task；可用 --mode 明确记录执行方式
+# 在 lifecycle.tasks.mode 为 plan 的规划节点登记编码 task；可用 --mode 明确记录执行方式
 lm-spec task add implementation --title "实现登录功能" --id task-0001 --mode inline --write-scope src/pages/login
 
 # 按任务说明交给当前会话内联执行
@@ -270,7 +275,7 @@ lm-spec task confirm discovery-approval --note "需求范围已确认"
 
 任务目录默认由 `output.design.tasksDir: tasks` 配置；返工文件默认由 `output.design.reworks: 'reworks/{taskId}/iteration-{attempt}.md'` 配置。创建任务时生成任务说明，派发不会覆盖用户修改；账本记录依赖、执行设置、返工及运行记录，每次运行使用独立 ID，提交时检查是否为当前运行。新任务返工复用结果文件，必须更新内容后才可提交。旧账本保留原来的迭代路径规则。
 
-任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent），通过 `task add --mode inline|subagent` 传入并由 CLI 写入账本。节点声明 `executionModeRequired: true` 时必须明确选择；派发时 CLI 按账本中的模式执行。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
+任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent）。流程节点可在 `lifecycle.start.interactions` 中先收集默认方式，并用 `lifecycle.tasks.execution` 声明 `selection: per-task`、`default: "{answers.<字段>}"` 和 `allowed`；`task add --mode inline|subagent` 可为单项任务覆盖默认值。未指定覆盖时，派发按节点选择写入任务账本的模式执行。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
 
 `tasks.json` 中的 `nodes` 表示阶段与门禁，`tasks` 仅表示编码任务。普通阶段用 `node complete` 登记产出，任务执行节点由所属 task 的审查结果推进。
 
@@ -354,7 +359,7 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task reject` | 拒绝流程确认点 |
 | `lm-spec task check` | 检查流程状态和产物 |
 | `lm-spec task archive` | 查看归档计划，当前不自动移动文件 |
-| `lm-spec task add` | 在 `tasks.mode: plan` 节点登记任务，`tasks.target` 指向执行节点 |
+| `lm-spec task add` | 在 `lifecycle.tasks.mode: plan` 节点登记任务，`lifecycle.tasks.target` 指向执行节点 |
 | `lm-spec node prompt <node>` / `lm-spec node prompt --next` | 输出指定节点，或唯一可处理节点的完整输入卡 |
 | `lm-spec node input <node> --answers-json <JSON> [--prompt] [--full]` | 保存当前轮次回答；`--prompt` 附带更新后的节点卡，`--full` 回显完整答案和下一步 |
 | `lm-spec node complete <node> [--result-json <JSON>]` | 校验产物并处理业务结论 |

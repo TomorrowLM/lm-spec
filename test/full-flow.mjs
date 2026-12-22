@@ -43,6 +43,7 @@ await completeNode('discovery', [entry]);
 expectOk('confirm 需求', 'task', 'confirm', 'discovery-approval', '--note', '范围与验收标准已确认');
 await completeNode('design-and-plan', [entry]);
 expectOk('confirm 方案', 'task', 'confirm', 'plan-approval', '--note', '方案与实施计划已确认');
+expectOk('选择标准任务默认执行方式','node','input','implementation','--answers-json','{"defaultExecution":"inline"}');
 const standardTaskResult = expectOk('task add implementation', 'task', 'add', 'implementation', '--title', '订单导出实现');
 const standardTaskId = standardTaskResult.json?.message?.match(/任务已登记：(\S+)/)?.[1];
 const standardDispatch = expectOk('dispatch implementation', 'task', 'dispatch', standardTaskId, '--manual');
@@ -91,6 +92,7 @@ if (pageId) {
   const planTask = expectOk('page task add p3-split', 'task', 'add', 'p3-split', '--title', '订单列表页实现', '--mode', 'inline', '--change', pageId);
   const planTaskId = planTask.json?.message?.match(/任务已登记：(\S+)/)?.[1];
   expectOk('page complete p3-split', 'node', 'complete', 'p3-split', '--change', pageId);
+  expectOk('选择前端任务默认执行方式','node','input','p4-implement','--answers-json','{"defaultExecution":"subagent"}','--change',pageId);
   const dispatch = expectOk('page dispatch implementation', 'task', 'dispatch', planTaskId, '--manual', '--change', pageId);
   const runId = dispatch.json?.runId;
   const planTaskView = run('task', 'show', planTaskId, '--change', pageId);

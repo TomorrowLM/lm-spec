@@ -50,11 +50,17 @@ test('standard 全流程可走到 completed，check 通过', async () => {
     await writeOutput(root, `${ref}/index.md`, '# 订单导出\n需求与技术方案已确认。\n');
     assert.equal(cli(root, 'node', 'complete', 'design-and-plan').status, 0);
     assert.equal(cli(root, 'task', 'confirm', 'plan-approval', '--note', '方案已确认').status, 0);
+    assert.equal(
+      cli(root, 'node', 'input', 'implementation', '--answers-json', '{"defaultExecution":"inline"}').status,
+      0
+    );
 
     const added = cli(root, 'task', 'add', 'implementation', '--title', '订单导出实现');
     assert.equal(added.status, 0, added.text);
     const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
-    assert.equal(cli(root, 'task', 'dispatch', taskId, '--manual').status, 0);
+    const dispatched = cli(root, 'task', 'dispatch', taskId);
+    assert.equal(dispatched.status, 0, dispatched.text);
+    assert.match(dispatched.text, /已标记为内联执行/);
     const shown = cli(root, 'task', 'show', taskId);
     await writeOutput(root, shown.json.task.resultFile);
     assert.equal(cli(root, 'task', 'submit', taskId, '--status', 'succeeded', '--summary', '实现完成').status, 0);
@@ -136,7 +142,8 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
     assert.equal(added.status, 0, added.text);
     const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
     assert.equal(cli(root, 'node', 'complete', 'p3-split').status, 0);
-    const dispatched = cli(root, 'task', 'dispatch', taskId, '--manual');
+    input('p4-implement', { defaultExecution: 'subagent' });
+    const dispatched = cli(root, 'task', 'dispatch', taskId);
     assert.equal(dispatched.status, 0, dispatched.text);
     const shown = cli(root, 'task', 'show', taskId);
     await writeOutput(root, shown.json.task.resultFile);

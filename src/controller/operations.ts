@@ -176,6 +176,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
       task.executionHistory ??= [];
       task.executionHistory.push({ changedAt, note: operation.note.trim(), previousExecution: task.execution ? { ...task.execution } : undefined, ...(task.writeScope ? { previousWriteScope: [...task.writeScope] } : {}) });
       task.execution = { ...(task.execution ?? { agent: 'auto' }), mode: item.mode, parallel: item.parallel };
+      delete task.execution.source;
       task.writeScope = scopes.get(item.taskId)!;
     }
   } else if (operation.type === 'setNodeInputs') {
@@ -284,6 +285,11 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
       case 'dispatchIntent': {
         if (task.status !== 'pending') throw new Error('只有 pending 任务可以派发');
         if (task.dependsOn.some(id => taskFor(ledger, id).status !== 'reviewed')) throw new Error('前置任务依赖尚未 reviewed');
+        if (operation.executionMode !== undefined) {
+          if (!task.execution || !['inline', 'subagent'].includes(operation.executionMode)) throw new Error('任务执行方式无效');
+          task.execution.mode = operation.executionMode;
+          delete task.execution.source;
+        }
         const running = ledger.tasks.filter(item => item.id !== task.id && item.status === 'running');
         if (task.execution && running.some(item => !task.execution?.parallel || !item.execution?.parallel)) throw new Error('存在运行中的任务；未共同允许并行时必须串行执行');
         if (task.execution && running.length) {

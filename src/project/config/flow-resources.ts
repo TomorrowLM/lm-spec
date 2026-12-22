@@ -3,7 +3,7 @@ import type { FlowDefinition, PlainObject } from './types.ts';
 import { resourceInputs } from './resource-inputs.js';
 
 const NODE_FIELD_ORDER = [
-  'id', 'name', 'type', 'presentation', 'dependsOn', 'references', 'execution', 'action', 'tasks', 'interactions', 'resources',
+  'id', 'name', 'type', 'presentation', 'dependsOn', 'references', 'execution', 'action', 'lifecycle', 'tasks', 'interactions', 'resources',
   'bugApproval', 'commands', 'forbidParallel', 'mergeChecks', 'sources', 'source', 'confirmRequired',
   'instructions', 'prompt', 'outputs', 'transitions',
 ];
@@ -11,12 +11,25 @@ const NODE_FIELD_ORDER = [
 export function orderFlowNodeFields(flow: FlowDefinition): FlowDefinition {
   const nodes = flow.nodes.map(node => {
     const ordered: PlainObject = {};
+    const source: PlainObject = { ...node };
+    if (source.lifecycle && typeof source.lifecycle === 'object' && !Array.isArray(source.lifecycle)) {
+      const lifecycle: PlainObject = { ...(source.lifecycle as PlainObject) };
+      if (lifecycle.start && typeof lifecycle.start === 'object' && !Array.isArray(lifecycle.start)) {
+        lifecycle.start = { ...(lifecycle.start as PlainObject), interactions: node.interactions ?? [] };
+      }
+      if (node.tasks !== undefined) lifecycle.tasks = node.tasks;
+      if (Object.hasOwn(lifecycle, 'routing') || (node.transitions?.length ?? 0) > 0) lifecycle.routing = node.transitions ?? [];
+      source.lifecycle = lifecycle;
+      delete source.tasks;
+      delete source.interactions;
+      delete source.transitions;
+    }
     const unifiedResources = node.resourceSelection && typeof node.resourceSelection === 'object';
     const derivedFields = unifiedResources ? new Set(['prerequisites', 'resourceInstructions', 'userInputs']) : new Set<string>();
     for (const key of ['conditionValues','inputs','userInputs','resourceSelection','taskSplit','taskTarget','taskExecution','executionModeRequired','prerequisites','resourceInstructions','missingResources']) derivedFields.add(key);
-    for (const key of NODE_FIELD_ORDER) if (Object.hasOwn(node, key) && !derivedFields.has(key)) ordered[key] = node[key];
-    const extras = Object.keys(node).filter(key => !Object.hasOwn(ordered, key) && !derivedFields.has(key)).sort((a, b) => a.localeCompare(b));
-    for (const key of extras) ordered[key] = node[key];
+    for (const key of NODE_FIELD_ORDER) if (Object.hasOwn(source, key) && !derivedFields.has(key)) ordered[key] = source[key];
+    const extras = Object.keys(source).filter(key => !Object.hasOwn(ordered, key) && !derivedFields.has(key)).sort((a, b) => a.localeCompare(b));
+    for (const key of extras) ordered[key] = source[key];
     return ordered;
   });
   return { ...flow, nodes };

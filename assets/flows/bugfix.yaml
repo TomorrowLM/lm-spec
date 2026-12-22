@@ -1,4 +1,4 @@
-# 节点按依赖推进。只在 tasks.mode 为 plan 的阶段登记编码任务。
+# 节点按依赖推进。只在 lifecycle.tasks.mode 为 plan 的阶段登记编码任务。
 version: 2
 name: bugfix
 title: Bug 修复
@@ -13,8 +13,10 @@ nodes:
   - id: bug-analysis
     name: Bug 获取与分析
     type: agent
-    interactions:
-      - { id: workItemIds, label: 云效工作项 ID（多个用逗号分隔）, type: text, placeholder: 例如 12345,12346, when: { answers.resources: mcp:yunxiao } }
+    lifecycle:
+      start:
+        interactions:
+          - { id: workItemIds, label: 云效工作项 ID（多个用逗号分隔）, type: text, placeholder: 例如 12345,12346, when: { answers.resources: mcp:yunxiao } }
     resources:
       mode: choose
       items:
@@ -37,18 +39,21 @@ nodes:
     dependsOn:
       - bug-analysis
     bugApproval: true
-    interactions:
-      - { id: confirmed, type: confirm, label: 请逐条确认本批次登记的 Bug 是否属于需要修复的真实缺陷；确认后才进入任务拆分。, required: true }
+    lifecycle:
+      start:
+        interactions:
+          - { id: confirmed, type: confirm, label: 请逐条确认本批次登记的 Bug 是否属于需要修复的真实缺陷；确认后才进入任务拆分。, required: true }
 
   - id: fix-split
     name: 修复任务拆分
     type: agent
     dependsOn:
       - bug-approval
-    tasks:
-      mode: plan
-      target: fix-implementation
-      executionModeRequired: true
+    lifecycle:
+      tasks:
+        mode: plan
+        target: fix-implementation
+        executionModeRequired: true
     instructions: |
       只为已确认的 Bug 登记最少量的可执行修复 task。task 描述保持简短，写明目标、范围和验收条件；
       详细根因、TDD、验证证据与 review 均写回对应 Bug 文档，不复制到 task 或另建计划文档。
@@ -67,8 +72,11 @@ nodes:
       - fix-split
     references:
       - bug-approval
-    tasks:
-      mode: execute
+    lifecycle:
+      tasks:
+        mode: execute
+      completion:
+        mode: all-tasks-reviewed
     resources:
       mode: choose
       items:
@@ -96,10 +104,11 @@ nodes:
     instructions: |
       按已确认范围核对任务结果、实际差异、依赖和集成风险。逐条把结论写回原 Bug 文档。
       执行 lm-spec node complete fix-review --result-json，提交 passed、failed 或 blocked。代码问题须列出 tasks 和 reason。
-    transitions:
-      - { when: { result.status: passed }, action: complete }
-      - { when: { result.status: failed }, action: rework }
-      - { when: { result.status: blocked }, action: pause }
+    lifecycle:
+      routing:
+        - { when: { result.status: passed }, action: complete }
+        - { when: { result.status: failed }, action: rework }
+        - { when: { result.status: blocked }, action: pause }
 
   - id: fix-validation
     name: 验证与验收
@@ -111,8 +120,15 @@ nodes:
       - fix-implementation
     execution:
       mode: inline
-    interactions:
-      - { id: validationMode, type: select, label: 请选择验收方式, required: true, options: [ { value: automatic, label: 自动验收 }, { value: manual, label: 人工验收 }, { value: mixed, label: 自动与人工结合 } ] }
+    lifecycle:
+      start:
+        interactions:
+          - { id: validationMode, type: select, label: 请选择验收方式, required: true, options: [ { value: automatic, label: 自动验收 }, { value: manual, label: 人工验收 }, { value: mixed, label: 自动与人工结合 } ] }
+      routing:
+        - { when: { result.status: [passed, partial] }, action: complete }
+        - { when: { result.status: failed }, action: rework }
+        - { when: { result.status: blocked }, action: pause }
+
     resources:
       mode: all
       items:
@@ -122,11 +138,6 @@ nodes:
       遵循 verification-before-completion 技能，仅核对本次改动文件；对适用文件按具体路径执行检查，记录文件、命令、结果和未覆盖项。
       按验收标准核对实际行为。人工或混合验收需等待用户提供人工结果。未获授权不得启动服务，记录命令、证据、结论和未覆盖项。重新执行原始复现步骤，每条证据写回对应 Bug 文档，不另建报告。
       执行 lm-spec node complete fix-validation --result-json。passed 表示通过，partial 列明限制交用户确认，failed 写明 tasks 和 reason，blocked 说明阻塞原因。
-    transitions:
-      - { when: { result.status: [passed, partial] }, action: complete }
-      - { when: { result.status: failed }, action: rework }
-      - { when: { result.status: blocked }, action: pause }
-
   - id: fix-approval
     name: 验收确认
     type: human
@@ -134,20 +145,24 @@ nodes:
       - fix-validation
     references:
       - fix-review
-    interactions:
-      - { id: decision, type: select, label: 是否接受本次验收结果？, required: true, options: [ { value: accept, label: 接受验收结果 }, { value: supplement, label: 补充验证 }, { value: rework, label: 代码返工 } ] }
-      - { id: tasks, type: multiSelect, label: 选择需要返工的任务, required: true, source: ledger.tasks, when: { answers.decision: rework } }
-      - { id: reason, type: textarea, label: 说明需补充的验证或返工要求, required: true, when: { answers.decision: [supplement, rework] } }
-    instructions: 展示审查和验证结论、证据及未覆盖项，再收集用户决定。部分通过须说明风险。
-    transitions:
-      - { when: { answers.decision: accept }, action: complete }
-      - { when: { answers.decision: supplement }, action: retry, target: fix-validation }
-      - { when: { answers.decision: rework }, action: rework }
+    lifecycle:
+      start:
+        interactions:
+          - { id: decision, type: select, label: 是否接受本次验收结果？, required: true, options: [ { value: accept, label: 接受验收结果 }, { value: supplement, label: 补充验证 }, { value: rework, label: 代码返工 } ] }
+          - { id: tasks, type: multiSelect, label: 选择需要返工的任务, required: true, source: ledger.tasks, when: { answers.decision: rework } }
+          - { id: reason, type: textarea, label: 说明需补充的验证或返工要求, required: true, when: { answers.decision: [supplement, rework] } }
+      routing:
+        - { when: { answers.decision: accept }, action: complete }
+        - { when: { answers.decision: supplement }, action: retry, target: fix-validation }
+        - { when: { answers.decision: rework }, action: rework }
 
+    instructions: 展示审查和验证结论、证据及未覆盖项，再收集用户决定。部分通过须说明风险。
   - id: fix-delivery
     name: 交付确认
     type: human
     dependsOn:
       - fix-approval
-    interactions:
-      - { id: confirmed, type: confirm, label: 核对交付摘要、证据和限制后，是否确认交付？, required: true }
+    lifecycle:
+      start:
+        interactions:
+          - { id: confirmed, type: confirm, label: 核对交付摘要、证据和限制后，是否确认交付？, required: true }

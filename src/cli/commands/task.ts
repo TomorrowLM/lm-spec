@@ -312,7 +312,19 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   if (!node) throw new Error(`任务 ${taskId} 关联的流程节点不存在：${pendingTask.nodeId}`);
   try { requireResources(node as FlowNode); assertNodeInputsComplete(current, pendingTask.nodeId); }
   catch (error: any) { throw new Error(`${error.message}；先运行 lm-spec node prompt ${node.id} --design ${context.designId}，收集并保存答案后再派发`); }
-  const inline = pendingTask.execution?.mode === 'inline' || hasFlag(parsed.flags, 'manual');
+  const taskPolicy = (original.lifecycle as PlainObject | undefined)?.tasks?.execution as PlainObject | undefined;
+  let executionMode = pendingTask.execution?.mode;
+  if (pendingTask.execution?.source === 'node-default') {
+    const answerRef = typeof taskPolicy?.default === 'string' ? /^\{answers\.([A-Za-z][A-Za-z0-9_-]*)\}$/.exec(taskPolicy.default) : null;
+    const selected = answerRef ? node.inputAnswers?.[answerRef[1]] : undefined;
+    const allowed = Array.isArray(taskPolicy?.allowed) ? taskPolicy.allowed : [];
+    if (typeof selected !== 'string' || !allowed.includes(selected)) throw new Error(`节点 ${node.id} 尚未提供有效的默认任务执行方式；运行 lm-spec node prompt ${node.id} 后提交对应输入`);
+    executionMode = selected as 'inline' | 'subagent';
+  }
+  if (hasFlag(parsed.flags, 'manual')) executionMode = 'inline';
+  const allowedModes = Array.isArray(taskPolicy?.allowed) ? taskPolicy.allowed : undefined;
+  if (executionMode && allowedModes && !allowedModes.includes(executionMode)) throw new Error(`任务 ${taskId} 的执行方式 ${executionMode} 不在节点声明的 allowed 范围内`);
+  const inline = executionMode === 'inline';
   const agents = context.config.agents as PlainObject | undefined;
   const kind = selectDispatchAgent(pendingTask, flagValue(parsed.flags, 'agent'), detectHost().host, {
     project: typeof agents?.default === 'string' ? agents.default : undefined,
@@ -324,7 +336,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   // Resolve and validate before dispatchIntent. A missing or invalid adapter must not create
   // a starting runtime or turn a still-pending task into blocked.
   if (!inline) requireDispatchAgent(kind);
-  const ledger = await runOperation(root, relative, { type: 'dispatchIntent', taskId });
+  const ledger = await runOperation(root, relative, { type: 'dispatchIntent', taskId, ...(executionMode ? { executionMode } : {}) });
   const task = ledger.tasks.find(item => item.id === taskId)!;
   const runId = currentRun(task)?.id;
   const briefRelative = task.task ?? path.posix.join(context.designRef, 'briefs', `${taskId}.md`);

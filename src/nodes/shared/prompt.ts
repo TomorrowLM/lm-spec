@@ -171,6 +171,12 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     : [];
   const instructionLines = [
     ...(recorded?.retryReason ? ['本次补充或返工要求：' + recorded.retryReason] : []),
+    ...((node.lifecycle as PlainObject | undefined)?.completion?.mode === 'user-explicit'
+      ? ['本节点采用 user-explicit 完成方式：用户回答问题后继续留在当前节点，不得据此自行进入下一节点；只有用户明确要求完成当前节点或进入下一步后，才整理产物并运行 node complete。']
+      : []),
+    ...((node.lifecycle as PlainObject | undefined)?.completion?.mode === 'all-tasks-reviewed'
+      ? ['本节点采用 all-tasks-reviewed 完成方式：只执行归属本节点的已登记 task；节点状态由全部 task 的 review 结果推导，不运行 node complete。']
+      : []),
     ...(node.missingResources?.length ? ['必要资源缺失，请调整选择或补齐：' + node.missingResources.map((i: PlainObject) => i.name).join('、')] : []),
     ...((node.dependsOn ?? []).flatMap((id: string) => {
       const result = ledger.nodes.find(item => item.id === id)?.result;

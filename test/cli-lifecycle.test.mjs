@@ -706,7 +706,7 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     assert.equal(added.status, 0, added.text);
     const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
     assert.equal(cli(root, 'node', 'complete', 'p3-split', '--change', id).status, 0);
-    assert.equal(cli(root,'node','input','p4-implement','--answers-json','{"resources":["skill:gitnexus"]}').status,0);
+    assert.equal(cli(root,'node','input','p4-implement','--answers-json','{"resources":["skill:gitnexus"],"defaultExecution":"subagent"}').status,0);
     const dispatched = cli(root, 'task', 'dispatch', taskId, '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
     const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', `${taskId}.md`), 'utf8');

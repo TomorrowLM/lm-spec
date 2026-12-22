@@ -38,9 +38,9 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
 
   assert.equal(split.taskSplit, true)
   assert.equal(split.taskTarget, 'p4-implement')
-  assert.equal(split.executionModeRequired, true)
+  assert.equal(split.executionModeRequired, undefined)
   assert.equal(split.outputs, undefined)
-  assert.match(split.instructions, /lm-spec task add p3-split.*--mode/)
+  assert.match(split.instructions, /留空，使用 p4-implement 启动交互选择的默认方式/)
   assert.match(split.instructions, /不另写 implementation-plan\.md/)
   assert.match(split.instructions, /lm-spec node complete p3-split/)
   const designTemplate = await resolveTemplate(root, '.spec/templates', document.outputs[0].template)
@@ -49,6 +49,9 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
 
   assert.equal(implement.taskExecution, true)
   assert.equal(implement.taskSplit, undefined)
+  assert.deepEqual(implement.lifecycle.tasks.execution.allowed, ['inline', 'subagent'])
+  assert.equal(implement.lifecycle.completion.mode, 'all-tasks-reviewed')
+  assert.equal(implement.interactions.find(item => item.id === 'defaultExecution')?.required, true)
   assert.deepEqual(implement.resourceSelection.skills.map(i=>i.name), ['test-driven-development', 'gitnexus'])
   assert.deepEqual(implement.resourceSelection.order, ['skill:test-driven-development', 'skill:gitnexus'])
   assert.doesNotMatch(implement.instructions, /请用户选择|task add/)

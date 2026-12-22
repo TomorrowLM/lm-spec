@@ -83,7 +83,7 @@ export interface TaskActivity {
   tool?: string;
   sessionId?: string;
 }
-export interface TaskInput { id: string; nodeId: string; title: string; dependsOn: string[]; executor?: string; resultFile: string; task?: string; writeScope?: string[]; execution?: { mode: 'inline' | 'subagent'; agent: string; parallel?: boolean }; resources?: string[]; maxAttempts?: number; }
+export interface TaskInput { id: string; nodeId: string; title: string; dependsOn: string[]; executor?: string; resultFile: string; task?: string; writeScope?: string[]; execution?: { mode: 'inline' | 'subagent'; agent: string; parallel?: boolean; source?: 'node-default' }; resources?: string[]; maxAttempts?: number; }
 export interface TaskExecutionHistory { changedAt: string; note: string; previousExecution: TaskInput['execution']; previousWriteScope?: string[]; }
 export interface Iteration { attempt: number; resultFile: string; verdict?: Verdict; reviewNote?: string; reworkFile?: string; }
 export interface TaskResetRecord { from: TaskStatus; to: 'pending'; resetAt: string; note: string; previousRunId?: string; previousDiagnostic?: string; }
@@ -112,7 +112,7 @@ export type Operation =
   | { type: 'addTask'; task: TaskInput; bugIds?: string[] }
   | { type: 'resetTasks'; taskIds: string[]; note: string }
   | { type: 'configureTasks'; tasks: { taskId: string; mode: 'inline' | 'subagent'; parallel: boolean; writeScope: string[] }[]; note: string }
-  | { type: 'dispatchIntent'; taskId: string; runId?: string }
+  | { type: 'dispatchIntent'; taskId: string; runId?: string; executionMode?: 'inline' | 'subagent' }
   | { type: 'markRunning'; taskId: string; runId?: string; sessionRef: SessionRef }
   | { type: 'progress'; taskId: string; runId?: string; attempt?: number; message: string; source: 'agent' | 'host'; hostStatus?: 'running' | 'completed' | 'failed' | 'unknown'; tool?: string; sessionId?: string }
   | { type: 'submit'; taskId: string; runId?: string; attempt?: number; verdict: Verdict; expectedOutputs?: string[] }
