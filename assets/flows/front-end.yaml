@@ -157,13 +157,16 @@ nodes:
     resources:
       mode: choose
       items:
-        - { type: skill, name: test-driven-development }
+        - { type: skill, name: test-driven-development, required: true }
         - { type: skill, name: gitnexus }
     instructions: |
       只执行 p3-split 已登记并归属本节点的 tasks；不要再次询问、拆分或登记 task。每个 task 优先使用登记的执行方式，未单独指定时使用本节点选择的默认方式。
+      编码前必须阅读 p2-document 产物中的“10. 测试用例与验收清单”，对照其中适用的单元测试和组件测试项目实施验证。
+      按 TDD 先编写能暴露问题的测试并确认失败，再实现并验证通过；不适用的项目说明原因。将测试命令、结果及未执行项写入任务结果。
+      E2E 测试与 UI / 交互验收由 p5-verify 执行，本节点将对应验收条件交接给该节点。
       dispatch 前确认 task 的依赖均已 reviewed，并遵守已登记的 write-scope 与 parallel 设置。
       inline task 由当前 Agent 按简报实现；subagent task 使用 lm-spec task dispatch 输出的原生子代理交接信息执行。
-      每项实现严格遵守任务范围和验收条件，如已选择测试驱动开发技能，按红-绿-重构执行。
+      每项实现严格遵守任务范围和验收条件，按 TDD 红-绿-重构执行。
       子任务完成后必须按简报执行 lm-spec task submit；由主 Agent review，返工通过对应任务流程处理。
       每批任务提交后，主 Agent 在审查通过前核对本批改动的组件导出、props 类型、页面集成 import 和样式作用域，将结论写入任务审查记录。
       本节点状态由所属 tasks 的 review 结果推导，不执行 node complete。
@@ -226,7 +229,9 @@ nodes:
         - { type: skill, name: visual-workflow, required: true, when: { answers.validationMode: [automatic, mixed], answers.visualVerification: true }, instructions: 对照设计稿验证视觉还原。 }
     instructions: |
       遵循 verification-before-completion 技能，仅核对本次改动文件；对适用文件按具体路径执行检查，记录文件、命令、结果和未覆盖项。
-      按验收标准核对实际行为。人工或混合验收需等待用户提供人工结果。未获授权不得启动服务，记录命令、证据、结论和未覆盖项。
+      验收前必须阅读 p2-document 产物中的“10. 测试用例与验收清单”，并结合 p4-implement 的实际改动，执行其中适用的 E2E 测试和 UI / 交互验收项目。
+      逐项记录通过、失败或未执行及原因，并附验证证据。人工或混合验收需等待用户提供人工结果；不得自行标记人工项目通过。
+      未获授权不得启动服务，记录命令、证据、结论和未覆盖项。
       执行 lm-spec node complete p5-verify --result-json。passed 表示通过，partial 列明限制交用户确认，failed 写明 tasks 和 reason，blocked 说明阻塞原因。
     outputs:
       - template: front-end/verification
