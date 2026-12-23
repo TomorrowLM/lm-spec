@@ -50,6 +50,7 @@ export async function taskBrief(context: DesignContext, node: PlainObject, task:
         return typeof cursor === 'string' || typeof cursor === 'number' ? String(cursor) : match;
       });
     })(),
+    ...(typeof task.requestContent === 'string' && task.requestContent.trim() ? ['', '## 用户追加要求', task.requestContent.trim()] : []),
     ``,
     `## 必须先读取`,
     `- 上游产物：${inputs}`,

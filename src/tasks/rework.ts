@@ -1,14 +1,13 @@
 import type { DesignContext } from '../documents/design/context.js';
-import { reworkPath } from '../documents/design/context.js';
 import type { SessionRef, Task } from '../storage/ledger/types.js';
-import { taskReworkCount, taskSession } from './state.js';
+import { taskSession } from './state.js';
 import type { AgentAdapter } from '../adapters/contract.js';
 import { sameWorkspace } from '../adapters/shared/process.js';
 
 export interface ReworkContext {
   session: SessionRef | undefined;
   kind: string;
-  reworkFile: string;
+  taskFile: string;
   maxAttempts: number;
 }
 
@@ -19,17 +18,26 @@ export function reworkWorkspaceMismatch(sessionWorkspaceRoot: unknown, currentWo
   return `原任务会话工作区 ${recorded} 与当前项目工作区 ${currentWorkspaceRoot} 不一致，无法安全恢复`;
 }
 
-/** Resolve the original task session and rework document without starting another session. */
+/** Resolve the task document and original session without starting another session. */
 export function resolveReworkContext(context: DesignContext, task: Task): ReworkContext {
   const session = taskSession(task);
-  const kind = session?.kind === 'dsh-headless' ? 'dsh'
-    : session?.kind === 'copilot-chat' ? 'copilot'
-      : session?.kind === 'codex-exec' ? 'codex'
-        : session?.kind ?? task.execution?.agent ?? task.executor ?? '';
-  const reworkFile = task.reworks?.find(item => item.id === task.currentRework)?.task ?? task.iterations?.at(-1)?.reworkFile ?? reworkPath(context, task.id, taskReworkCount(task));
+  const adapterBySession: Record<string, string> = {
+    manual: 'manual',
+    'dsh-headless': 'dsh',
+    'dsh-subagent': 'dsh',
+    'copilot-chat': 'copilot',
+    'codex-exec': 'codex',
+  };
+  // A native child-session kind identifies the session, not the adapter. When
+  // no explicit mapping exists, use the task's recorded executor for a new
+  // session after the parent has confirmed the old child stopped.
+  const kind = (session ? adapterBySession[session.kind] : undefined)
+    ?? task.execution?.agent ?? task.executor ?? session?.kind ?? '';
+  if (!task.task) throw new Error(`任务 ${task.id} 缺少任务文档路径`);
+  const taskFile = task.task;
   const node = context.flow.nodes.find(item => item.id === task.nodeId);
   const maxAttempts = node?.maxAttempts ?? context.flow.defaults?.maxAttempts ?? 3;
-  return { session, kind, reworkFile, maxAttempts };
+  return { session, kind, taskFile, maxAttempts };
 }
 
 /** A spawned process is insufficient unless the host echoes the exact original session and workspace. */

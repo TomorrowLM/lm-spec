@@ -7,6 +7,7 @@ import { flagValue, hasFlag, type ParsedArgs } from '../args.js';
 import { waitForFlowChange } from '../../orchestration/waiter.js';
 import { createFlowSnapshot } from '../../orchestration/coordinator.js';
 import { registerActiveTaskProject, unregisterActiveTaskProject } from '../../resources/active-task-projects.js';
+import { listStagedTaskRequests } from '../../tasks/requests.js';
 
 function boundedInteger(value: string | undefined, fallback: number, flag: string, min: number, max: number): number {
   if (value === undefined) return fallback;
@@ -33,9 +34,17 @@ export async function commandFlowWait(root: string, parsed: ParsedArgs): Promise
   const intervalMs = boundedInteger(flagValue(parsed.flags, 'interval-ms'), 1000, 'interval-ms', 25, 10_000);
   const timeoutMs = optionalTimeout(flagValue(parsed.flags, 'timeout-ms'));
   const ledgerFile = path.resolve(root, relative);
-  const waited = await waitForFlowChange({ ledgerFile, flow: context.flow, intervalMs, timeoutMs });
-  const snapshot = createFlowSnapshot(waited.ledger, context.flow);
-  const before = createFlowSnapshot(waited.baselineLedger, context.flow);
+  const waited = await waitForFlowChange({
+    ledgerFile,
+    flow: context.flow,
+    intervalMs,
+    timeoutMs,
+    hasPendingRequests: async () => (await listStagedTaskRequests(root, context)).length > 0,
+  });
+  const requests = waited.reason === 'request_received' ? await listStagedTaskRequests(root, context) : [];
+  const pendingViews = requests.map(request => ({ id: request.id, nodeId: request.nodeId, kind: request.kind }));
+  const snapshot = createFlowSnapshot(waited.ledger, context.flow, pendingViews);
+  const before = createFlowSnapshot(waited.baselineLedger, context.flow, pendingViews);
   const full = hasFlag(parsed.flags, 'full');
   const nodeView = (node: typeof snapshot.nodes[number]) => ({ id: node.id, name: node.name, type: node.type, status: node.status, waitingOn: node.waitingOn });
   const taskView = (task: typeof snapshot.tasks[number]) => ({ id: task.id, nodeId: task.nodeId, status: task.status, agentStatus: task.agentStatus, runId: task.runId });
@@ -64,8 +73,9 @@ export async function commandFlowWait(root: string, parsed: ParsedArgs): Promise
     flowStatus: snapshot.flowStatus,
     nodes,
     tasks,
+    ...(waited.reason === 'request_received' ? { requests } : {}),
     nextActionsChanged,
-    ...(full || waited.reason === 'actionable' || nextActionsChanged ? { nextActions: snapshot.nextActions } : {}),
+    ...(full || waited.reason === 'actionable' || waited.reason === 'request_received' || nextActionsChanged ? { nextActions: snapshot.nextActions } : {}),
   });
 }
 

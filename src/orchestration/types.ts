@@ -2,7 +2,7 @@ import type { FlowView, NodeView } from '../controller/flow-state.js';
 import type { TaskStatus, Ledger } from '../storage/ledger/types.js';
 import type { AgentStatus } from '../tasks/status.js';
 
-export type WaitReason = 'state_changed' | 'actionable' | 'timeout';
+export type WaitReason = 'state_changed' | 'request_received' | 'actionable' | 'timeout';
 
 export interface TaskObservation {
   id: string;

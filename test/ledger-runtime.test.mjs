@@ -14,7 +14,9 @@ test('运行 ID 防止旧运行提交并保留未确认的启动记录', async (
     const apply = (ledger, operation) => ledgerModule.applyOperation(ledger, operation, root);
     let ledger = ledgerModule.createLedger('design', 'standard', []);
     assert.equal(ledger.schemaVersion, 2);
-    ledger = await apply(ledger, { type: 'addTask', task: { id: 't', nodeId: 'implementation', title: 'Task', dependsOn: [], resultFile: 'results/t.md', execution: { mode: 'inline', agent: 'auto' } } });
+    await mkdir(join(root, 'tasks'));
+    await writeFile(join(root, 'tasks/t.md'), '# Task\n');
+    ledger = await apply(ledger, { type: 'addTask', task: { id: 't', nodeId: 'implementation', title: 'Task', dependsOn: [], task: 'tasks/t.md', resultFile: 'results/t.md', execution: { mode: 'inline', agent: 'auto' } } });
     assert.equal(ledger.tasks[0].attempt, undefined);
     assert.equal(ledger.tasks[0].maxAttempts, undefined);
     ledger = await apply(ledger, { type: 'dispatchIntent', taskId: 't', runId: 'run-first' });
@@ -27,8 +29,8 @@ test('运行 ID 防止旧运行提交并保留未确认的启动记录', async (
     await writeFile(join(root, 'results/t.md'), 'first result');
     await assert.rejects(() => apply(ledger, { type: 'submit', taskId: 't', runId: 'old-run', verdict: { status: 'succeeded', summary: 'old', reason: '' } }), /运行|run/i);
     ledger = await apply(ledger, { type: 'submit', taskId: 't', runId: 'run-first', verdict: { status: 'succeeded', summary: 'ok', reason: '' } });
-    ledger = await apply(ledger, { type: 'review', taskId: 't', passed: false, actor: 'main', note: 'fix', reworkFile: 'reworks/t/iteration-2.md' });
-    assert.equal(ledger.tasks[0].reworks[0].iteration, undefined);
+    ledger = await apply(ledger, { type: 'review', taskId: 't', passed: false, actor: 'main', note: 'fix' });
+    assert.deepEqual(ledger.tasks[0].reworks[0], { id: 'rework-1', status: 'requested' });
     ledger = await apply(ledger, { type: 'reworkIntent', taskId: 't', runId: 'run-rework', resultFile: 'results/t.md', maxAttempts: 3 });
     assert.equal(ledger.tasks[0].runtimes.at(-1).reworkId, 'rework-1');
     assert.equal(ledger.tasks[0].runtimes.at(-1).iteration, undefined);
@@ -275,6 +277,9 @@ test('new task scheduling and rework keep explicit state and session history', a
   const workspace = await mkdtemp(join(tmpdir(), 'lm-spec-new-ledger-'));
   try {
     await mkdir(join(workspace, 'results'));
+    await mkdir(join(workspace, 'tasks'));
+    await writeFile(join(workspace, 'tasks/first.md'), '# first\n');
+    await writeFile(join(workspace, 'tasks/second.md'), '# second\n');
     const apply = (ledger, operation) => ledgerModule.applyOperation(ledger, operation, workspace);
     let ledger = ledgerModule.createLedger('change', 'standard', []);
     const make = (id, parallel = false) => ({ id, nodeId: 'implement', title: id, task: `tasks/${id}.md`, dependsOn: [], executor: 'dsh', resultFile: `results/${id}.md`, execution: { mode: 'subagent', agent: 'auto', parallel } });
@@ -285,13 +290,12 @@ test('new task scheduling and rework keep explicit state and session history', a
     ledger = await apply(ledger, { type: 'markRunning', taskId: 'first', sessionRef: { kind: 'dsh-headless', sessionId: 's1', workspaceRoot: workspace } });
     await writeFile(join(workspace, 'results/first.md'), 'done');
     ledger = await apply(ledger, { type: 'submit', taskId: 'first', runId: ledger.tasks[0].runtimes.at(-1).id, verdict: { status: 'succeeded', summary: 'done', reason: '' } });
-    ledger = await apply(ledger, { type: 'review', taskId: 'first', passed: false, actor: 'main', note: 'fix', reworkFile: 'reworks/first/iteration-2.md' });
+    ledger = await apply(ledger, { type: 'review', taskId: 'first', passed: false, actor: 'main', note: 'fix' });
     assert.equal(ledger.tasks[0].attempt, undefined);
     assert.equal(ledger.tasks[0].reworks.length, 1);
     assert.equal(ledger.tasks[0].currentRework, 'rework-1');
     assert.equal(ledger.tasks[0].reworkCount, undefined);
     assert.equal(ledger.tasks[0].runtimes[0].agent, 'dsh');
-    assert.equal(ledger.tasks[0].reworks[0].task, 'reworks/first/iteration-2.md');
     await assert.rejects(() => apply(ledger, { type: 'reworkIntent', taskId: 'first', resultFile: 'results/first.md' }), /runId is required/);
     assert.equal(ledger.tasks[0].runtimes.length, 1, '缺少 runId 时不写入预留记录');
     ledger = await apply(ledger, { type: 'reworkIntent', taskId: 'first', runId: 'run-rework-1', resultFile: 'results/first.md' });
@@ -303,7 +307,7 @@ test('new task scheduling and rework keep explicit state and session history', a
     ledger = await apply(stale, { type: 'markRunning', taskId: 'first', runId: 'run-rework-1', sessionRef: { kind: 'dsh-headless', sessionId: 's1', workspaceRoot: workspace } });
     await writeFile(join(workspace, 'results/first.md'), 'done with fix');
     ledger = await apply(ledger, { type: 'submit', taskId: 'first', runId: ledger.tasks[0].runtimes.at(-1).id, verdict: { status: 'succeeded', summary: 'fixed', reason: '' } });
-    ledger = await apply(ledger, { type: 'review', taskId: 'first', passed: false, actor: 'main', note: 'second fix', reworkFile: 'reworks/first/iteration-3.md' });
+    ledger = await apply(ledger, { type: 'review', taskId: 'first', passed: false, actor: 'main', note: 'second fix' });
     assert.equal(ledger.tasks[0].currentRework, 'rework-2');
     assert.equal(ledger.tasks[0].reworks.length, 2);
     assert.equal(ledger.tasks[0].attempt, undefined);

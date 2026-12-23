@@ -1,4 +1,4 @@
-import { transition } from './transitions.js';
+import { reopenTaskBranch, transition } from './transitions.js';
 import { activeNode, collectAnswers, requireResources } from '../nodes/shared/conditions.ts';
 import { missingNodeInputs } from '../nodes/shared/inputs.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,6 +8,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { TaskStatus, NodeStatus, FlowNode, Verdict, SessionRef, TaskInput, Iteration, Task, Ledger, Operation } from '../storage/ledger/types.ts';
 import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../tasks/state.js';
 import { assertNodeInputsComplete, validateNodeAnswers } from '../nodes/shared/inputs.ts';
+import { appendTaskRework } from '../tasks/record-rework.js';
 export { currentRun, taskAttempt, taskReworkCount, taskSession } from '../tasks/state.js';
 
 /** 中控推导状态的推进顺序：同步只允许前进，不允许回退。 */
@@ -97,6 +98,19 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
     if (!task.execution) assertString(task.executor, 'task.executor'); assertString(task.resultFile, 'task.resultFile');
     if (!/^[A-Za-z0-9_-]+$/.test(task.id)) throw new Error('任务 ID 只能使用字母、数字、下划线和短横线');
     if (ledger.tasks.some(item => item.id === task.id)) throw new Error(`任务 ID 重复：${task.id}`);
+    if (task.origin) {
+      assertString(task.origin.requestId, 'task.origin.requestId');
+      assertString(task.origin.designFile, 'task.origin.designFile');
+      if (!['user-rework', 'user-addition', 'scope-change'].includes(task.origin.kind)) throw new Error('task.origin.kind 无效');
+      if (ledger.tasks.some(item => item.origin?.requestId === task.origin!.requestId)) throw new Error(`请求已登记任务：${task.origin.requestId}`);
+      assertInside(workspaceRoot, task.origin.designFile);
+      const source = task.origin.reportedFrom;
+      if (!source || !['main', 'subagent'].includes(source.kind)) throw new Error('task.origin.reportedFrom 无效');
+      if (source.kind === 'subagent') {
+        const sourceTask = ledger.tasks.find(item => item.id === source.taskId);
+        if (!source.taskId || !source.runId || !sourceTask?.runtimes?.some(run => run.id === source.runId)) throw new Error('子代理来源 taskId / runId 与账本不匹配');
+      }
+    }
     const ownerNode = ledger.nodes.find(node => node.id === task.nodeId);
     if (ledger.nodes.length && !ownerNode) throw new Error(`节点不存在：${task.nodeId}`);
     if (ownerNode && ownerNode.taskExecution !== true && !(ownerNode.taskSplit === true && ownerNode.taskTarget === undefined)) throw new Error(`节点 ${task.nodeId} 未声明 taskExecution: true；task 仅用于编码实现节点`);
@@ -109,6 +123,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
       if (isAbsolute(scope)) await realpath(scope); else assertInside(workspaceRoot, scope);
     }
     if (task.execution && (!['inline', 'subagent'].includes(task.execution.mode) || !task.execution.agent)) throw new Error('任务执行方式无效');
+    if (task.origin) reopenTaskBranch(ledger, task.nodeId, `登记用户请求任务 ${task.id}`);
     const bugIds = operation.bugIds ?? [];
     if (!Array.isArray(bugIds) || new Set(bugIds).size !== bugIds.length) throw new Error('Bug ID 关联列表无效或存在重复');
     const relatedBugs = bugIds.map(id => {
@@ -316,7 +331,12 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         if (task.status === 'blocked' && task.reworks?.find(item => item.id === task.currentRework)?.status === 'requested') throw new Error('返工尚未启动，不能通过 resume 绕过返工限制');
         if (!operation.sessionRef || typeof operation.sessionRef.kind !== 'string') throw new Error('缺少会话标识');
         const lastRun = currentRun(task);
-        const expectedSession = lastRun?.status === 'starting' && operation.runId === lastRun.id && lastRun.sessionRef ? lastRun.sessionRef : taskSession(task);
+        // A newly reserved rework runtime intentionally has no sessionRef yet;
+        // it must be allowed to record a new host session after the parent has
+        // confirmed the previous session stopped. Keep exact-session checks
+        // when the current starting runtime already carries a handshake ref.
+        const expectedSession = lastRun?.status === 'starting' && operation.runId === lastRun.id
+          ? lastRun.sessionRef : taskSession(task);
         if (expectedSession && JSON.stringify(expectedSession) !== JSON.stringify(operation.sessionRef)) throw new Error('会话标识与账本记录不一致，无法确认是原会话');
         task.status = 'running'; if (!task.runtimes) task.sessionRef = operation.sessionRef; if (task.attempt !== undefined) task.dispatch = 'started'; delete task.diagnostic;
         if (task.execution && operation.sessionRef.kind === 'manual') task.execution.mode = 'inline';
@@ -335,6 +355,40 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
           } else task.runtimes.push({ ...(task.attempt === undefined ? { id: operation.runId ?? `run-${randomUUID()}` } : { iteration: task.attempt }), ...(agent ? { agent } : {}), sessionRef: operation.sessionRef, ...(task.currentRework ? { reworkId: task.currentRework } : {}), status: 'running', startedAt: new Date().toISOString() });
         }
         break;
+      case 'checkpoint': {
+        assertString(operation.runId, 'runId');
+        const run = task.runtimes?.find(item => item.id === operation.runId);
+        if (!run) throw new Error(`运行 ID ${operation.runId} 不属于任务 ${task.id}`);
+        if (task.status !== 'rework_requested' || !task.currentRework || run.reworkId === task.currentRework) {
+          throw new Error(`任务 ${task.id} 当前没有交给运行 ${operation.runId} 的新返工要求`);
+        }
+        if (!['running', 'starting'].includes(run.status)) throw new Error(`运行 ${operation.runId} 当前为 ${run.status}，不能确认返工检查点`);
+        run.status = 'paused_for_rework';
+        run.completedAt = new Date().toISOString();
+        delete run.activity;
+        break;
+      }
+      case 'requestRework': {
+        assertString(operation.requestId, 'requestId');
+        assertString(operation.content, 'rework request content');
+        if (!['running', 'completed', 'reviewed'].includes(task.status)) throw new Error(`任务 ${task.id} 当前为 ${task.status}，不能接收返工请求`);
+        const active = task.currentRework && task.reworks?.find(item => item.id === task.currentRework);
+        if (active && ['requested', 'running'].includes(active.status)) throw new Error(`任务 ${task.id} 已有未处理的返工 ${active.id}`);
+        const sequence = taskReworkCount(task) + 1;
+        const id = `rework-${sequence}`;
+        const source = operation.reportedFrom.kind === 'subagent'
+          ? `子代理 task ${operation.reportedFrom.taskId} / run ${operation.reportedFrom.runId}`
+          : '主会话';
+        const body = `- 来源请求：${operation.requestId}\n- 来源会话：${source}\n- 用户要求：${operation.content.trim()}\n\n#### 修改范围与验收\n保留原任务的已确认范围；逐项落实本次要求，并按原验收标准重新验证。`;
+        reopenTaskBranch(ledger, task.nodeId, `任务 ${task.id} 收到用户返工请求 ${operation.requestId}`);
+        await appendTaskRework(workspaceRoot, task, id, sequence, body);
+        task.reworks ??= [];
+        task.reworks.push({ id, status: 'requested' });
+        task.currentRework = id;
+        task.status = 'rework_requested';
+        delete task.diagnostic;
+        break;
+      }
       case 'progress': {
         if (task.status !== 'running') throw new Error('任务不在 running 状态，不能回报进度');
         assertString(operation.message, 'progress message');
@@ -418,16 +472,14 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         if (operation.passed) { task.status = 'reviewed'; const current = task.reworks?.find(item => item.id === task.currentRework); if (current) current.status = 'reviewed'; delete task.currentRework; }
         else {
           const count = taskReworkCount(task);
-          const reworkPath = operation.reworkFile ?? `reworks/${task.id}-rework-${count + 1}.md`;
-          const target = assertInside(workspaceRoot, reworkPath);
-          await mkdir(dirname(target), { recursive: true });
-          const realRoot = await realpath(workspaceRoot); const realDir = await realpath(dirname(target)); assertInside(realRoot, join(realDir, 'file'));
-          // 正文由 CLI 按项目/内置模板渲染；直连运行进程时回退到内置骨架，保证返工文档不缺位。
-          const body = operation.reworkContent ?? `# 返工要求\n\n- 任务：${task.id}（${task.title}）\n- 原结果：${task.resultFile}\n\n## 问题与证据\n\n${operation.note}\n\n## 修改范围与验收\n\n遵循原任务的已确认范围和验收标准；若信息不足，暂停并向主 Agent 报告。\n`;
-          await writeFile(target, body, { encoding: 'utf8', flag: 'wx' });
-          if (task.iterations?.length) task.iterations[task.iterations.length - 1].reworkFile = reworkPath;
-          if (task.reworks) { const previous = task.reworks.find(item => item.id === task.currentRework); if (previous) previous.status = 'completed'; const id = `rework-${count + 1}`; task.reworks.push({ id, ...(task.attempt !== undefined ? { iteration: task.attempt + 1 } : {}), reason: operation.note, task: reworkPath, status: 'requested' }); task.currentRework = id; }
-          else task.reworkCount = count + 1;
+          const id = `rework-${count + 1}`;
+          const body = operation.reworkContent ?? `# 返工要求\n\n- 来源：主 Agent review\n- 原因：${operation.note}\n\n## 修改范围与验收\n遵循原任务的已确认范围和验收标准；若信息不足，暂停并向主 Agent 报告。`;
+          await appendTaskRework(workspaceRoot, task, id, count + 1, body);
+          task.reworks ??= [];
+          const previous = task.reworks.find(item => item.id === task.currentRework);
+          if (previous) previous.status = 'completed';
+          task.reworks.push({ id, status: 'requested' });
+          task.currentRework = id;
           task.status = 'rework_requested';
         }
         break;
@@ -438,11 +490,24 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
           task.status = 'blocked'; task.diagnostic = '已达最大迭代次数，需由主 Agent 或用户决定后续处理'; break;
         }
         if (task.attempt !== undefined) throw new Error('旧版迭代任务不能安全预留 runId，请由主 Agent 在原会话中手动返工');
+        const previousRun = currentRun(task);
+        if (!operation.startNewSession && previousRun && ['starting', 'running'].includes(previousRun.status)) {
+          throw new Error(`运行 ${previousRun.id ?? ''} 仍在执行；等子代理执行 task checkpoint 到安全检查点后再派发返工`);
+        }
         const session = taskSession(task);
-        const manual = session?.kind === 'manual';
-        const external = (session?.kind === 'copilot-chat' || session?.kind === 'dsh-headless' || session?.kind === 'codex-exec')
-          && Boolean(session.sessionId?.trim() && typeof session.workspaceRoot === 'string' && session.workspaceRoot.trim());
-        if (!manual && !external) { task.status = 'blocked'; task.diagnostic = '原会话缺少可核验的会话 ID 或工作区，不能预留返工运行'; break; }
+        if (operation.startNewSession) {
+          const previous = currentRun(task);
+          if (previous && ['starting', 'running'].includes(previous.status)) {
+            previous.status = 'interrupted';
+            previous.completedAt = new Date().toISOString();
+            delete previous.activity;
+          }
+        } else {
+          const manual = session?.kind === 'manual';
+          const external = (session?.kind === 'copilot-chat' || session?.kind === 'dsh-headless' || session?.kind === 'codex-exec')
+            && Boolean(session.sessionId?.trim() && typeof session.workspaceRoot === 'string' && session.workspaceRoot.trim());
+          if (!manual && !external) { task.status = 'blocked'; task.diagnostic = '原会话缺少可核验的会话 ID 或工作区，不能预留返工运行'; break; }
+        }
         assertString(operation.runId, 'runId');
         if (task.runtimes?.some(runtime => runtime.id === operation.runId)) throw new Error(`运行 ID 已存在：${operation.runId}`);
         assertString(operation.resultFile, '新的 resultFile');

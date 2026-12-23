@@ -175,9 +175,10 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
     await verify(2);
     input('p5-approval', { decision: 'rework' });
     assert.match(cli(root, 'node', 'prompt', 'p5-approval').text, /task-0001/);
-    input('p5-approval', { tasks: [taskId], reason: '修复空状态' });
+    input('p5-approval', { decision: 'rework', tasks: [taskId], reason: '修复空状态' });
     const rework = run('task', 'rework', taskId);
-    assert.match(rework.reworkFile, /iteration-2.md/);
+    assert.equal(rework.taskFile, `${ref}/tasks/${taskId}.md`);
+    assert.equal(rework.reworkId, 'rework-1');
     assert.notEqual(rework.runId, dispatched.json.runId);
     assert.equal(cli(root, 'node', 'prompt', 'p5-verify').status, 1);
     await writeOutput(root, shown.json.task.resultFile, '# 已修复空状态');

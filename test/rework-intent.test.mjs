@@ -10,8 +10,10 @@ test('reworkIntent 先登记 starting runId，再允许同一运行完成回写'
   const apply = (ledger, operation) => applyOperation(ledger, operation, root);
   try {
     let ledger = createLedger('design', 'standard', []);
+    await mkdir(path.join(root, 'tasks'), { recursive: true });
+    await writeFile(path.join(root, 'tasks', 'task-1.md'), '# 实现任务\n原始要求\n');
     ledger = await apply(ledger, { type: 'addTask', task: {
-      id: 'task-1', nodeId: 'implementation', title: '实现', dependsOn: [], resultFile: 'results/task-1.md',
+      id: 'task-1', nodeId: 'implementation', title: '实现', dependsOn: [], task: 'tasks/task-1.md', resultFile: 'results/task-1.md',
       execution: { mode: 'inline', agent: 'auto' },
     } });
     ledger = await apply(ledger, { type: 'dispatchIntent', taskId: 'task-1', runId: 'run-first' });

@@ -63,7 +63,7 @@
 | 18 | 结果回写 | 固定结论格式 + 结果文件非空 | 参考 `dsh-task-orchestrator` 的 `outputSchema`；自由文本报告无法可靠判定完成 |
 | 19 | 运行方式 | CLI 配合按需启动的账本运行进程 | CLI 命令退出后 Agent 可继续执行；主 Agent 可再查询或持续等待账本状态（超时可选），中断后先核对状态 |
 | 20 | 宿主信息 | 各执行宿主的 MCP 配置位置与写法记录在独立的 `assets/agents.yaml` | 写入与探测读同一份事实；新增宿主或位置变化改 YAML，不改代码 |
-| 20 | 返工迭代 | 沿用任务 ID，记录每次迭代，确认能恢复原会话才继续 | 无法确认时暂停并提示，不自动新建会话 |
+| 20 | 返工与会话 | 原 task 返工沿用 taskId，在任务文件中追加返工要求；会话仍可用时通知或由检查点轮询接续 | 会话停止时核对进度，并以同一 taskId 创建新 runtime 接手；独立新工作才创建新 task |
 | 21 | 首版与初始化 | 首版包含 Copilot、DSH 执行及返工；已有项目文件直接使用，不覆盖 | 保留已有配置和内容 |
 | 22 | 初始化资源选择 | 用户选择并确认流程、技能、文档放置与 MCP；实验期 `AGENTS.md` 只选「注入（不存在时创建）」或「不注入」 | 保留特殊项目的可控性；注入项目仍可读取 lm-spec 指引 |
 | 23 | 流程资源维护 | 团队直接维护 `.spec/flows/*.yaml` 与 `.spec/config.yaml` 的 `flowResources` 节点映射；不再提供两边互相同步的命令 | setup 只准备本机状态和缓存，不覆盖团队模板或配置 |
@@ -152,14 +152,14 @@ flowchart TB
     Rules -->|complete| Done["完成并解锁依赖"]
     Rules -->|pause| Pause
     Rules -->|retry| Retry["重开验证节点及其下游"]
-    Rules -->|rework| Rework["记录指定任务返工，撤销下游通过状态"]
+    Rules -->|rework| Rework["无 target：原 task 返工；有 target：回退编码节点，追加新 task"]
     Done --> Control
     Retry --> Control
     Rework --> Control
     Pause --> Control
 ```
 
-运行状态和业务结论分别记录。失败或阻塞不能解锁下游，部分通过只能送人工确认。补充验证保留任务审查结论。代码返工保留历史，重新审查受影响的任务与产物，无法确认原子会话时暂停。没有自定义规则时正常成功即可完成，无需为每个节点重复声明。
+运行状态和业务结论分别记录。失败或阻塞不能解锁下游，部分通过只能送人工确认。补充验证保留任务审查结论。对原 task 的返工沿用 taskId，并在原任务文件中追加返工要求；用户提出独立的新工作时，更新设计文档并创建新的平铺 task。会话状态与 task 身份分开记录。没有自定义规则时正常成功即可完成，无需为每个节点重复声明。
 
 ### 3.1 分层职责
 
@@ -272,18 +272,20 @@ flowchart TB
     Host --> Submit
     Submit --> Review{"主 Agent review"}
     Review -->|通过| Reviewed["reviewed<br/>所属节点按聚合推导"]
-    Review -->|需返工| TaskRework["返工记录<br/>关联原 task 与要求"]
-    TaskRework --> Resume{"可续接原会话？"}
-    Resume -->|能| Continue["续接执行返工"]
-    Resume -->|不能| TaskPause["暂停并提示主 Agent"]
+    Review -->|需返工| TaskRework["原 task 文件追加返工记录<br/>具体交接见 §7.2"]
+    TaskRework --> Reach{"原会话可联络或能检查点轮询？"}
+    Reach -->|是| Continue["保存进度并按更新后的 task 继续"]
+    Reach -->|会话已停止| Recover["核对改动并创建新 runtime<br/>沿用原 taskId"]
+    Reach -->|状态不明| TaskPause["暂停冲突派发并核实会话状态"]
     Continue --> Submit
+    Recover --> Submit
 
     Approval -->|用户回答| Rules{"流转规则匹配"}
     Complete -->|执行结论| Rules
     DocNode -->|确认并写入| Rules
     Rules -->|complete| Done["节点完成，解锁下游"]
     Rules -->|retry| Retry["重开指定上游阶段及其下游"]
-    Rules -->|rework| NodeRework["按 tasks 列表重开编码任务<br/>撤销下游通过状态"]
+    Rules -->|rework| NodeRework["无 target：原 task 返工<br/>有 target：回退编码节点并追加新 task"]
     Rules -->|pause| Pause["暂停等待处理"]
 
     Done --> Runner["运行进程<br/>串行校验并写入账本"]
@@ -473,7 +475,6 @@ MCP 条目记录来源性质与配置写法，`installable` 表示**能否由 CL
             ├── tasks.json
             ├── tasks/               # 创建任务时生成的任务说明
             ├── results/
-            ├── reworks/
             ├── assets/
             └── evidence/
 ```
@@ -619,7 +620,6 @@ output:
     tasksDir: tasks
     ledger: tasks.json
     results: "results/{taskId}.md"
-    reworks: "reworks/{taskId}/iteration-{attempt}.md"
     evidence: "evidence/{nodeId}.md"
 templates:
   dir: .spec/templates
@@ -672,7 +672,7 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 | `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
 | `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
 | `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
-| `lifecycle.routing` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交 |
+| `lifecycle.routing` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交；`retry.target` 指向上游非 task 阶段，`rework.target` 指向上游编码 task 节点 |
 
 `when` 对多个键取交集，单个键的候选数组表示任选其一。支持 `answers.<字段>`、`result.status`、`nodes.<上游ID>.answers.<字段>`、`config.<路径>` 和 `output.<路径>`。配置条件只比较标量。下例只在选择自动或混合验收时要求浏览器技能。
 
@@ -718,7 +718,7 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 前端 P4 的合流风险随每批任务审查。P5 由主会话组织审查，再选择验收方式。验证依据与审查结论分开存放，按 output.design.evidence 中的节点 ID 生成路径。审查可报告 passed、failed、blocked；验证还可报告 partial，其下游必须为 human。
 
-普通阶段无显式 `lifecycle.routing` 时默认完成，显式失败或阻塞会停止推进。`routing` 中的 complete 推进流程，pause 等待处理，retry 回到指定上游阶段，rework 按 task 列表定位原任务。`lifecycle.completion: user-explicit` 会在节点输入卡中要求 Agent 等用户明确要求完成当前节点或进入下一步后再结束；它是给 Agent 的执行指引，CLI 不会从自然语言独立验证用户是否授权。`all-tasks-reviewed` 则由 CLI 根据节点下所有任务的审查状态推导完成。补充验证保留已审查的编码任务，返工只重开选中的任务，存在已执行的依赖任务时要求一并核实。失效节点原有答案与结论转入 history，重新填写证据并审查。
+普通阶段无显式 `lifecycle.routing` 时默认完成，显式失败或阻塞会停止推进。`routing` 中的 complete 推进流程，pause 等待处理，retry 回到指定上游非 task 阶段。`rework` 不带 `target` 时修订结果中的原 task：主 Agent 在原任务文件追加返工记录，账本以 `reworkId` 关联；会话仍可用时通过宿主通知或子代理检查点轮询继续，确认会话已停止后以同一 taskId 建立新 runtime。带 `target` 时表示用户提出新增工作范围，CLI 回退到指定上游编码节点，等待主 Agent 更新 `index.md` 并登记新的平铺 task。请求暂存在项目 cache；`task add --request` 校验文档已更新后创建任务文档并追加到账本，执行方式沿用节点默认或来源 task。`lifecycle.completion: user-explicit` 会在节点输入卡中要求 Agent 等用户明确要求完成当前节点或进入下一步后再结束；它是给 Agent 的执行指引，CLI 不会从自然语言独立验证用户是否授权。`all-tasks-reviewed` 则由 CLI 根据节点下所有任务的审查状态推导完成。补充验证保留已审查的编码任务，返工只重开选中的任务，存在已执行的依赖任务时要求一并核实。失效节点原有答案与结论转入 history，重新填写证据并审查。
 
 ### 5.4 MCP 前置机制
 
@@ -758,24 +758,24 @@ MCP 的「声明」与「获取」分离：
 | `guide/glossary` | 跨能力共享术语模板 | `lm-spec template guide/glossary` |
 | `guide/capability` | 单能力业务与代码说明模板 | `lm-spec template guide/capability` |
 | `guide/scenario` | 跨能力端到端场景模板 | `lm-spec template guide/scenario` |
-| `standard/rework` | 通用流程的返工要求 | `review --rework` 按当前流程生成 |
+| `standard/rework` | 通用流程的返工要求片段 | 追加到原 task 文档的返工记录 |
 | `standard/delivery` | 通用流程的交付摘要 | `standard.yaml` 的收尾输出 |
 | `standard/evidence` | 通用流程的节点验收证据 | `standard.yaml` 的 `outputs[].template` |
 | `front-end/feature-design` | 前端需求与重点技术实现方案骨架 | `front-end.yaml` 的 p2 与 p3 文档输出 |
 | `front-end/task-result` | 前端编码 task 的实现与验证结果 | `front-end.yaml` 的 p4 编码 task 输出 |
 | `front-end/evidence` | 前端流程的节点验收证据 | `front-end.yaml` 的 `outputs[].template` |
-| `front-end/rework` | 前端流程的返工要求 | `review --rework` 按当前流程生成 |
+| `front-end/rework` | 前端流程的返工要求片段 | 追加到原 task 文档的返工记录 |
 
 流程模板彼此独立；相同用途的流程模板（如 `evidence`、`rework`）可以各自演进。项目地图使用 `guide/*` 通用模板，与具体研发流程解耦。项目模板默认从 `.spec/templates/<模板 ID>.md` 查找，`config.yaml` 的 `templates.dir` 可整体改写该根目录；项目同 ID 文件优先于包内模板，不会回退到其他流程。
 
 `outputs[].template` 写的是完整模板 ID，不会按当前流程名称猜测模板。模板 ID 对应 `assets/templates/<flow>/<name>.md`，项目覆盖文件对应 `templates.dir/<flow>/<name>.md`（默认 `.spec/templates/<flow>/<name>.md`）。解析只匹配完整 ID：先项目同 ID 文件，再包内同 ID 文件；不会回退到全局或另一个流程的模板。两处都没有时，简报标明模板缺失并保留节点说明的执行方式。
 
-`lm-spec template` 列出内置模板和项目模板目录中的自定义模板；可用 `lm-spec template front-end/feature-design` 查看前端功能文档骨架。`init --templates copy` 只复制本次选中流程引用的模板（包括该流程的返工模板）；已存在文件不会覆盖。选择 `--templates skip` 时不复制，仍可使用包内版本。
+`lm-spec template` 列出内置模板和项目模板目录中的自定义模板；可用 `lm-spec template front-end/feature-design` 查看前端功能文档骨架。`init --templates copy` 只复制本次选中流程引用的模板（包括该流程的返工内容片段）；已存在文件不会覆盖。选择 `--templates skip` 时不复制，仍可使用包内版本。
 
 生效方式分三类：
 
 1. **节点产出**：`dispatch` 按节点声明的完整模板 ID 读取骨架，把套用了变量的内容写进任务简报「产出文档骨架」一节；简报同时报告模板来源与未替换的占位符。
-2. **中控写入**：`review --rework` 按当前流程生成返工文档，使用 `<flow>/rework` 模板。
+2. **任务返工**：主 Agent 使用 `<flow>/rework` 模板内容，在原 `tasks/<taskId>.md` 中追加返工记录；不创建独立返工文件。
 3. **按需取用**：证据等模板不由命令自动生成；项目地图模板可通过完整 ID（如 `guide/capability`）运行 `lm-spec template <模板ID> [--var k=v,...] [--json]` 查看或取得骨架。
 
 渲染只替换已知变量（`title`、`designId`、`flow`、`nodeId`、`nodeName`、`taskId`、`taskTitle`、`attempt`、`resultFile`、`nextResultFile`、`reviewNote`、`designDir`、`date` 及项目变量），未知占位符原样保留并在输出中列出名称，避免静默留空。
@@ -784,38 +784,37 @@ MCP 的「声明」与「获取」分离：
 
 ### 6.1 需求研发总体流程
 
-以下展示前端研发路径。具体节点以项目生效模板为准，主 Agent 根据 CLI 返回的 nextActions 选择下一条命令。
+以下展示前端研发路径。具体节点以项目生效模板为准，主 Agent 根据 CLI 返回的 nextActions 选择下一条命令。编码任务返工、会话暂停与接手，以及独立新任务的交互见 §7.2。
 
 ```mermaid
-flowchart TB
-    Main["用户 / 主 Agent"] --> CLI["lm-spec CLI"]
-    CLI --> Control["流程中控读取流程与账本"]
-    Control --> Req["调研与确认 → 方案与确认 → 方案文档"]
-    Req --> Plan["确认拆分与执行方式，登记编码任务"]
-    Plan --> Dispatch["依赖已审查且修改范围允许时派发"]
-    Dispatch --> Inline["内联执行"]
-    Dispatch --> Sub["子代理执行，等待通知或 flow wait"]
-    Inline --> Submit["使用本次 runId 提交非空结果"]
-    Sub --> Submit
-    Submit --> Review{"主 Agent 审查 task"}
-    Review -->|通过| All{"全部 reviewed？"}
-    All -->|否| Dispatch
-    All -->|是| Code["整体代码审查"]
-    Code -->|通过| Verify["选择验证方式并记录证据"]
-    Verify -->|通过或部分通过| Decision{"用户验收"}
-    Decision -->|补充验证| Verify
-    Decision -->|接受| Guide["预览地图，确认后写入 README"]
-    Guide --> Delivery["交付确认"]
-    Decision -->|返工| Rework["记录返工任务和原因"]
-    Review -->|不通过| Rework
-    Code -->|代码缺陷| Rework
-    Verify -->|代码缺陷| Rework
-    Rework --> Resume{"可续接原执行会话？"}
-    Resume -->|是| Fix["续接并修复，更新本轮结果"]
-    Fix --> Submit
-    Resume -->|否| Pause["暂停并提示"]
-    Verify -->|阻塞| Pause
+sequenceDiagram
+    actor User as 用户
+    participant Main as 主 Agent
+    participant CLI as lm-spec CLI
+    participant Ledger as tasks.json
+    participant Docs as index.md 与 tasks/taskId.md
+    participant Adapter as Agent 适配器
+    participant Child as 子代理会话
+
+    Main->>CLI: 创建并登记 task
+    CLI->>Docs: 写入 tasks/taskId.md
+    CLI->>Ledger: 记录 task 与执行计划
+    Main->>Adapter: 按执行方式派发
+    Adapter->>Child: 执行 task
+    Child->>CLI: task submit（runId）
+    CLI->>Ledger: 保存结果与 runtime
+    Main->>CLI: review task
+    alt 审查通过
+        CLI->>Ledger: 标记 reviewed
+        Note over Main,Ledger: 所有 task reviewed 且没有待处理请求后，主 Agent 才继续下游节点
+    else 需要返工
+        Main->>Docs: 在原 task 文件追加返工记录
+        Main->>CLI: 登记返工版本并检查会话状态
+        Note over Main,Child: 通知、检查点轮询和中断后接手见 §7.2
+    end
 ```
+
+P5 验收选择「补充验证」时，只返回验证节点；用户要求修订既有 task 时，在该 task 文件追加返工记录。用户提出独立新工作时，先更新 `index.md`，再创建新任务文档和账本 task。任务返工与新任务都由主 Agent 统一登记和派发，具体会话交互见 §7.2。
 
 ### 6.2 分级路径
 
@@ -872,13 +871,58 @@ flowchart TB
     "execution": { "mode": "subagent", "agent": "auto", "parallel": true },
     "status": "rework_requested",
     "currentRework": "rework-1",
-    "reworks": [{ "id": "rework-1", "reason": "缺少权限口径", "task": "docs/design/2026-12-06-order-export-design/reworks/task-0001/iteration-2.md", "status": "requested" }],
-    "runtimes": [{ "id": "run-示例", "agent": "dsh", "sessionRef": { "kind": "dsh-headless", "sessionId": "示例" }, "status": "succeeded", "startedAt": "2026-12-06T02:00:00.000Z" }]
+    "reworks": [{ "id": "rework-1", "status": "requested" }],
+    "runtimes": [
+      { "id": "run-1", "agent": "dsh", "sessionRef": { "kind": "dsh-headless", "sessionId": "旧会话" }, "status": "interrupted" },
+      { "id": "run-2", "agent": "dsh", "sessionRef": { "kind": "dsh-headless", "sessionId": "新会话" }, "reworkId": "rework-1", "status": "running" }
+    ]
   }]
 }
 ```
 
-`dependsOn` 要求前置任务已审查通过；两个任务均声明 `parallel: true` 且 `writeScope` 不重叠时才允许同时运行。`execution` 为计划，`runtimes` 记录运行 ID 与实际运行情况，首次执行不含 `reworkId`，返工使用 `reworkId` 关联；`currentRework` 指向当前返工，`reworks` 保留返工历史。新任务提交必须提供派发返回的 `--run-id`；旧账本的 `iterations` 保留兼容读取。CLI 不自动推导任务拆分或主动批量派发。
+`dependsOn` 要求前置任务已审查通过；两个任务均声明 `parallel: true` 且 `writeScope` 不重叠时才允许同时运行。`execution` 为计划，`runtimes` 记录每次实际执行；返工内容追加在原 `tasks/<taskId>.md`，账本中的 `reworks` 只保留返工标识和状态，`runtimes[].reworkId` 关联对应执行，`currentRework` 指向当前返工。新任务提交必须提供派发返回的 `--run-id`；旧账本的 `iterations` 保留兼容读取。CLI 不自动推导任务拆分或主动批量派发。
+
+用户提出的返工或新增需求不放入 `tasks.json` 的独立顶层请求数组，而是在 `tasks[]` 追加一条新的平铺 task。请求暂存在 `.spec/.cache/task-requests/<designId>/<requestId>.json`；CLI 记录请求来源、目标编码节点和暂存时 `index.md` 的哈希。`flow wait` 会在发现待处理请求时返回 `request_received`，`task request list` 可查看请求。P5 用户选择 `rework` 并提交 `node input` 时，CLI 自动暂存请求并把流程回退到编码节点；P4 中主 Agent 或子代理收到用户要求时，可用 `task request add` 显式暂存，子代理需附原 `taskId` 和 `runId`。
+
+目标数据关系示意：
+
+```json
+{
+  "tasks": [
+    {
+      "id": "task-0001",
+      "nodeId": "p4-implement",
+      "title": "实现已有功能",
+      "task": "docs/design/example/tasks/task-0001.md",
+      "execution": { "mode": "subagent", "agent": "auto", "parallel": false },
+      "status": "running"
+    },
+    {
+      "id": "task-0002",
+      "nodeId": "p4-implement",
+      "title": "按用户反馈增加登录历史查询",
+      "task": "docs/design/example/tasks/task-0002.md",
+      "resultFile": "docs/design/example/results/task-0002.md",
+      "dependsOn": ["task-0001"],
+      "writeScope": ["src/auth/login-history"],
+      "execution": { "mode": "subagent", "agent": "auto", "parallel": false },
+      "status": "pending",
+      "origin": {
+        "kind": "user-rework",
+        "requestId": "request-example",
+        "reportedFrom": { "kind": "subagent", "taskId": "task-0001", "runId": "run-example" },
+        "designFile": "docs/design/example/index.md"
+      },
+      "reworks": [],
+      "runtimes": []
+    }
+  ]
+}
+```
+
+新 task 放在已有 task 后面追加，保持稳定 ID 和登记顺序。数组位置不决定执行先后；实际依赖由 `dependsOn` 表达，是否可并行由 `execution.parallel` 与 `writeScope` 校验。`origin.reportedFrom` 只记录请求来自哪个会话，不自动构成依赖：若返工必须等原 task 完成并通过 review，主 Agent 才把原 task 写入 `dependsOn`；若新需求独立，则不添加该依赖。
+
+如果用户的新要求取代了正在执行的 task，主 Agent 必须先处理并核实原执行状态，再决定何时派发新 task；不能只靠数组顺序避免两项工作同时修改。当前 adapter 未提供统一取消能力，CLI 不会声称已停止原 task；停止、旧结果失效和替代关系仍需后续完善。
 
 #### 节点与任务的关系
 
@@ -913,7 +957,7 @@ flowchart TB
 
 派发前，CLI 检查前置任务已 `reviewed`，并要求与正在运行的任务都显式允许并行、均声明修改范围，且文件或目录路径不相同也不存在父子包含关系。例如 `src/pages/users` 包含 `src/pages/users/list`，两者不可同时派发。范围使用明确路径，不支持通配符；共享接口、数据库或其他非文件资源也需在任务拆分时人工识别。执行者需要遵守任务说明，范围需要扩大时先调整任务安排。CLI 当前不会自动批量派发任务。
 
-### 7.2 任务状态
+### 7.2 任务状态与返工交互
 
 | 状态 | 判定依据 |
 | --- | --- |
@@ -922,7 +966,7 @@ flowchart TB
 | `blocked` | 缺少权限、信息、前置结果或执行环境，无法继续 |
 | `completed` | 结构化结论自报成功，且结果文件真实存在、内容非空 |
 | `failed` | 启动失败、执行器明确报错，或任务自报失败 |
-| `rework_requested` | 主 Agent 或用户审查不通过，要求修订 |
+| `rework_requested` | 主 Agent 判定已有 task 需要修订；独立新需求另建 task |
 | `reviewed` | 主 Agent 审查通过，允许解锁下游 |
 
 任务状态流转：
@@ -939,16 +983,70 @@ completed →(审查不通过) rework_requested → running（新的运行 ID）
 1. 子 Agent 只能把任务推进到 `completed`，不能自签 `reviewed`。
 2. `reviewed` 统一由主 Agent 通过 `lm-spec task review` 给出；轻量任务可以简化审查深度，但仍需核对实际结果。
 3. 前置任务未 `reviewed`、审批节点未 `confirmed` 时，不得派发下游任务。
-4. 返工保留原任务 ID，在 `reworks` 中保留返工要求与状态，通过 `runtimes[].reworkId` 关联实际运行。新账本的返工次数由列表长度计算。
+4. 返工保留原任务 ID；要求正文追加到对应任务文件，`reworks` 只保留返工标识与状态，通过 `runtimes[].reworkId` 关联实际运行。任务文件和账本均不维护独立的返工目录。
 5. 结论格式不合法、自报成功但摘要为空、或结果文件缺失时，一律不进入 `completed`，而是转 `blocked` 并记录具体原因。
 
-返工视为原任务的一次迭代。流程默认 `maxAttempts: 3` 包含首次执行，允许两次返工；每次返工时读取当前流程 YAML。达到上限后暂停，由主 Agent 或用户决定后续处理。
+#### 返工流程与子任务会话
 
-审查不通过时默认生成 `reworks/{taskId}/iteration-{attempt}.md`，关联原任务和上次结果，写明问题、证据、修改范围及验收要求；账本关联该文档。CLI 先检查返工上限，再以 `reworkIntent` 写入新的 `starting` 运行记录，并把相同 `runId` 交给原会话。适配器必须回报匹配的会话 ID 和工作区，CLI 才把运行改为 `running`；仅启动适配器、缺少会话 ID 或回执不匹配时，未确认进程会被终止，运行记录转为 `blocked` 并暂停提示，不自动创建新会话。缺权限或资料导致的阻塞先处理阻塞，不自动反复返工。
+返工分为「修订已有 task」和「创建独立新 task」。修订已有 task 保持原 `taskId`；独立的新工作才创建新 `taskId`。主 Agent 判断请求类型、更新任务文档和账本并决定派发。子代理可以暂存请求，但不自行改写共享任务文档或账本。
 
-修复后，受影响的测试、验收和审查结论标记为待重新验证；重新提交并通过验证后，主 Agent 再次审查。每次迭代记录问题、证据、修改内容、验证结果与审查结论；新任务更新原结果文件，账本通过 `reworks` 和 `runtimes` 记录返工及运行历史，提交时检查结果内容已变化；旧账本继续沿用按迭代保存结果文件的规则。影响范围判定仍待设计。
+```mermaid
+flowchart TD
+    Start["用户提出修改 / review 发现缺陷"] --> Source{"由谁提出？"}
+    Source -->|主会话| Main["主 Agent 暂存或整理请求"]
+    Source -->|子代理会话| Stage["子代理运行 task request add<br/>来源 taskId / runId"]
+    Stage --> Wait["主 Agent 通过 task request list<br/>或 flow wait 发现请求"]
+    Wait --> Main
+    Main --> Kind{"修订已有 task？"}
 
-检查失败或代码审查不通过时，不等待后续人工验收节点，先记录证据并由主 Agent 判断返工范围；修复后重新执行受影响的检查和审查。`onReject` 只表达确认节点拒绝时的回退意图，回退与旧结论失效的具体调度协议仍待设计。
+    Kind -->|是| Existing["review: task review --rework<br/>用户要求: request apply"]
+    Existing --> Append["tasks/{taskId}.md<br/>追加返工要求 R1、R2……"]
+    Append --> Ledger["tasks.json 保留 taskId<br/>更新 rework 状态与关联"]
+    Ledger --> Reach{"会话状态可核实？"}
+    Reach -->|运行中| Checkpoint["子代理在安全点运行<br/>task checkpoint --run-id"]
+    Checkpoint -->|pause_for_rework| Pause["保存进度并暂停修改"]
+    Pause --> Resume["task rework<br/>同一 taskId / 新 runtime / 原会话"]
+    Reach -->|主 Agent 已核实停止| Reconcile["核对工作区、结果和未提交改动"]
+    Reconcile --> NewRuntime["task rework --session-stopped<br/>同一 taskId / 新 runtime"]
+    NewRuntime --> NewSession["按原 execution 方式交接<br/>新会话读取原任务文档"]
+    Reach -->|未知| Hold["暂停派发<br/>先核实，避免同范围并发写入"]
+
+    Kind -->|独立新工作 / 范围扩展| Design["先更新 index.md<br/>按需确认范围变更"]
+    Design --> NewTaskDoc["创建 tasks/{newTaskId}.md"]
+    NewTaskDoc --> NewTask["tasks.json 追加平铺的新 task"]
+    NewTask --> Dispatch["按已选 execution 派发<br/>subagent 使用新会话"]
+
+    Resume --> Submit["提交结果"]
+    NewSession --> Submit
+    Dispatch --> Submit
+    Submit --> Review["主 Agent 审查"]
+    Review -->|通过| Done["task reviewed<br/>流程继续"]
+    Review -->|仍需修订| Existing
+```
+
+修订已有 task 时，返工说明追加在原任务文件中，至少记录来源、原因、修改要求、验收条件和返工标识；该文件是执行要求的单一事实源。例如：
+
+```markdown
+## 返工记录
+
+### R1（rework-1）
+- 来源：主 Agent review
+- 原因：权限边界未覆盖管理员只读场景
+- 修改要求：补齐只读管理员的服务端校验和页面提示
+- 验收条件：原 task 的验收标准通过，相关权限用例重新验证
+```
+
+`tasks.json` 只保留返工标识与状态，并由 `runtimes[].reworkId` 指明某次执行对应的返工记录，不重复保存完整要求。返工正文始终追加在原 task 文件中，不创建 `reworks/` 目录；结果仍写入原任务声明的结果路径。
+
+对于已有 task 的用户返工，主 Agent 先通过 `task request apply <requestId>` 将请求追加到原 task 文件，并更新账本。审查返工由 `task review --rework` 完成同样的追加和状态更新。子代理在开始修改前及安全检查点执行 `task checkpoint <taskId> --run-id <runId>`；若返回 `pause_for_rework`，先完成当前安全操作、保存进度，再停止修改。CLI 当前不向宿主子会话推送消息；子代理的检查点命令读取账本状态，`flow wait` 只让主会话观察状态，不会通知子代理。
+
+子代理会话停止后，其进程内检查点也停止。主 Agent 只有在核实旧会话确实停止后，才能运行 `task rework <taskId> --session-stopped` 创建新 runtime 和新会话；新 runtime 保留原 `taskId` 与返工标识，并记录新 `sessionRef`。会话状态不明时暂停，不能通过 CLI 推测已停止，也不能重叠派发。
+
+独立新增或调整范围时，按请求暂存、更新 `index.md`、必要时确认需求变更、创建新的平铺任务文档、追加 `tasks.json`、最后派发的顺序执行。`task request add` 可由子代理提交请求，主 Agent 通过 `task request list` 或 `flow wait` 取得；只有主 Agent 负责更新共享文档、登记和调度。新 task 的依赖用 `dependsOn` 表达，`origin.reportedFrom` 记录请求来源但不自动建立依赖。采用 `subagent` 执行时，为这个新 task 创建新会话。
+
+已有 task 的每轮提交仍由主 Agent 审查。审查通过后 task 才能标记 `reviewed`；仍不通过则在同一任务文件追加下一条返工记录并重复此流程。因返工发生变化的测试、验收和审查证据必须重新执行或核实，旧证据不能自动代表当前版本通过。
+
+检查失败或代码审查发现实现缺陷时，不等待后续人工验收节点，先记录证据并由主 Agent 判断受影响的原 task，再走本节的 task 返工路径；修复后重新执行受影响的检查和审查。如果判断中发现用户要求已超出原确认范围，则另建变更请求并按“先更新 `index.md`，再建任务文档和新 task”的路径处理。`onReject` 只表达确认节点拒绝时的回退意图，回退与旧结论失效的具体调度协议仍待设计。
 
 ### 7.3 节点与流程状态
 
@@ -966,14 +1064,14 @@ completed →(审查不通过) rework_requested → running（新的运行 ID）
 | 流程 | `waiting_confirmation` | 需要用户决定 |
 | 流程 | `blocked` | 关键依赖缺失，无法推进 |
 | 流程 | `completed` | 全部必需节点与门禁通过 |
-| 流程 | `failed` | 执行失败；达到迭代上限时暂停并提示，由主 Agent 或用户决定下一步 |
+| 流程 | `failed` | 执行失败，由主 Agent 处理失败原因并决定是否返工 |
 
 ### 7.4 并发写入与中断恢复
 
 1. **跨进程保护**：账本读写只发生在运行进程内，请求按到达顺序串行处理，因此多个 CLI 进程并发不会互相覆盖。写入采用临时文件加 `rename` 原子替换，避免命令中途失败留下半截 JSON；Windows 下目标被占用时的替换行为仍需实测。
 2. **唯一标识**：需求 ID、节点 ID、任务 ID 与运行 ID 用于关联结果和区分重试；提交必须匹配当前运行 ID。
 3. **结果引用类型化**：结果可以是账本内联摘要、结果文件路径或经验证可恢复的会话结果；仅存在于内存的结果不保证重启可用。
-4. **重启核对**：运行进程端点由工作区路径派生，进程退出后端点由内核释放，因此「能否连上端点」是存活判定的权威依据。CLI 按需拉起运行进程；发现 lock 残留但无人监听时，用 `rename` 原子抢占回收权并重启（并发启动只有一个进程接管），lock 内记录 pid、token 与 `reclaimed`。持锁进程关闭时只在 token 仍是自己的情况下删除锁文件，锁已易主或不可读时直接跳过，不会误删他人锁文件，也不会让关闭流程失败。`running` 任务在中断后不自动重发：`status` 与 `check` 会列出未回写的 `running` 节点并提示先核对结果文件与宿主会话，由主 Agent 选择 `resume`（补齐条件后继续）或 `review --rework`。
+4. **重启核对**：运行进程端点由工作区路径派生，进程退出后端点由内核释放，因此「能否连上端点」是存活判定的权威依据。CLI 按需拉起运行进程；发现 lock 残留但无人监听时，用 `rename` 原子抢占回收权并重启（并发启动只有一个进程接管），lock 内记录 pid、token 与 `reclaimed`。持锁进程关闭时只在 token 仍是自己的情况下删除锁文件，锁已易主或不可读时直接跳过，不会误删他人锁文件，也不会让关闭流程失败。`running` 任务在中断后不自动重发：`status` 与 `check` 会列出未回写的 `running` 节点并提示核对结果文件与宿主会话。确认会话已停止后，主 Agent 保留旧 runtime 历史并可为原 taskId 创建新 runtime；会话状态不明时先核实，避免重叠派发。
 5. **空闲自退与显式停止**：按需拉起的运行进程在连续无请求达到空闲阈值（默认 15 分钟，环境变量 `LM_SPEC_RUNTIME_IDLE_MS` 调整，`0` 表示常驻）后自行关闭并释放 lock，避免机器上堆积无人使用的常驻进程；有请求在途时顺延，不会切断正在处理的命令。`lm-spec runtime` 以前台常驻方式启动，用于观察运行日志；`lm-spec runtime stop` 请求本工作区进程立即关闭，没有进程时提示并正常退出。移除或归档工作区前应先 `stop`，否则进程会驻留到空闲超时。
 6. **路径边界**：任务引用的资源与输出路径必须限制在项目工作区内。
 
@@ -1080,7 +1178,7 @@ lm-spec task dispatch <taskId> [--agent copilot|dsh] [--manual] # --manual 交�
 lm-spec task submit <taskId> --status succeeded|blocked|failed --summary "..." [--artifact p]
 lm-spec task submit <taskId> --verdict <file>
 lm-spec task review <taskId> --pass|--rework --note "..." [--actor main]
-lm-spec task rework <taskId> [--result <file>]                 # 续接原会话，否则 blocked
+lm-spec task rework <taskId> [--result <file>] [--session-stopped] # 原任务返工；会话交接见 §7.2
 lm-spec task resume <taskId> --note "..."                      # blocked 补齐条件后回到 running
 
 # 项目地图同步
@@ -1188,14 +1286,14 @@ DSH 原生子代理交接由 `adapters/dsh/hooks/subagent-handoff.ts` 生成，�
 
 ### 9.3 Codex CLI 适配器
 
-Codex 通过 `codex exec --json` 启动非交互任务，把完整指令从 stdin 传入，避免将多行技能与任务上下文拼入命令行。适配器读取 JSONL 的 `thread.started.thread_id` 并记入运行会话；返工使用该 ID 调用 `codex exec resume`，只有回报相同 `thread_id` 且账本工作区与恢复进程工作目录匹配后才继续。未取得相同 ID 时终止未确认进程并暂停。
+Codex 通过 `codex exec --json` 启动非交互任务，把完整指令从 stdin 传入，避免将多行技能与任务上下文拼入命令行。适配器读取 JSONL 的 `thread.started.thread_id` 并记入运行会话。原会话仍可用时，返工只能通过适配器实际声明并核验的会话通知或检查点流程交接；会话已停止时，主 Agent 核对工作区后为同一 taskId 建立新 runtime，不要求新 runtime 复用旧 thread。
 
 ```bash
 codex exec --json --cd <workspace> -
 codex exec resume --json <thread_id> -
 ```
 
-`subagent` 原生交接会携带技能和附加资料路径，不把正文重复塞进 prompt；文件路径通过 handoff 的 `files` 字段交给宿主子代理。Codex CLI `exec` 任务提示也只列路径，因此子代理须确认能读到文件。MCP 服务并非由每次任务派发临时配置；工具仍须在 Codex 宿主配置中可用。没有取得 `thread_id` 时仍可记录启动结果，但后续返工会暂停，不自动创建替代会话。当前适配器支持启动和按 thread ID 续接，状态查询、读取结果与取消仍不支持。
+`subagent` 原生交接会携带技能和附加资料路径，不把正文重复塞进 prompt；文件路径通过 handoff 的 `files` 字段交给宿主子代理。Codex CLI `exec` 任务提示也只列路径，因此子代理须确认能读到文件。MCP 服务并非由每次任务派发临时配置；工具仍须在 Codex 宿主配置中可用。没有取得 `thread_id` 时仍可记录启动结果，但不能据此承诺原会话可通知或恢复；会话停止后的返工按 §7.2 使用新 runtime 和同一 taskId。当前适配器支持启动和按 thread ID 续接，状态查询、读取结果与取消仍不支持。
 
 ### 9.4 后续可视化界面
 
@@ -1211,6 +1309,7 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 | 查询状态 | 能否获知执行中、已结束、失败 |
 | 读取结果 | 能否取回执行输出 |
 | 取消 / 恢复 | 能否中止或继续一次执行 |
+| 通知运行中会话 | 能否向指定会话追加指令或通知其在检查点暂停 |
 
 首版实际声明（`lm-spec doctor` 的 `adapters` 字段可直接查看）：
 
@@ -1221,12 +1320,13 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 | `readResult` 读取结果 | 不支持 | 支持 | 不支持 |
 | `cancel` 取消 | 不支持 | 不支持（无可靠中止手段） | 不支持 |
 | `resume` 续接原会话 | 不支持（没有稳定会话 ID API） | 仅有可核验 headless 会话 ID 时支持 | 支持（Codex thread ID 与工作区匹配） |
+| `notifySession` 通知运行中子会话 | 未声明 | 仅确认完成通知可排回主会话；定向通知子会话未核实 | 未声明；thread resume 不等于运行中通知 |
 
-`guard` 对未声明的能力返回可直接展示的 `blocked` 结论，不会静默当作成功；返工因此不会被悄悄改成新建会话。
+`guard` 对未声明的能力返回可直接展示的 `blocked` 结论，不会假定宿主能通知、取消或恢复会话。适配器若不支持通知，子代理只能在安全检查点主动轮询；若原会话已停止且不能恢复，主 Agent 核实状态后为原 taskId 创建新 runtime，不能把它登记成独立新 task。
 
 不支持的操作直接提示不可用；不得因为流程 YAML 写了某个要求，就假设宿主已经具备该能力。
 
-宿主识别由适配层负责：DSH 和 Codex 使用各自的环境标识及会话 ID；VS Code 环境标识只能说明运行在 VS Code，不能独自证明执行者是 Copilot。因此 Copilot 仍可由流程、项目或命令显式指定。当前调用者与原任务执行者可能不同；返工始终使用账本中原任务的宿主与会话标识，并由适配器确认续接能力。
+宿主识别由适配层负责：DSH 和 Codex 使用各自的环境标识及会话 ID；VS Code 环境标识只能说明运行在 VS Code，不能独自证明执行者是 Copilot。因此 Copilot 仍可由流程、项目或命令显式指定。返工始终沿用原 taskId 和执行计划；原会话可联络时沿用该会话，已停止时经核实后创建新的 runtime/session。
 
 ## 10. 门禁校验
 
@@ -1258,8 +1358,10 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 | 版本 | 范围 |
 | --- | --- |
-| 首版 | 已实现：`init` / `setup` / `change user` / `change global` / `upgrade` / `doctor` / `skill` / `catalog` / `agents` / `mcp config` / `template`、三层配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、按需运行进程与 IPC 及空闲自退、流程状态快照与可选超时的持续等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、项目地图定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
+| 首版 | 已实现：`init` / `setup` / `change user` / `change global` / `upgrade` / `doctor` / `skill` / `catalog` / `agents` / `mcp config` / `template`、三层配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、用户追加请求暂存、`index.md` 更新门禁和新平铺 task 登记、按需运行进程与 IPC 及空闲自退、流程快照和请求感知的持续等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、项目地图定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。新子代理请求由 CLI 暂存，不保证宿主自动通知主会话；真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
 | v1.x+ | DSH 可视化界面接入；更多适配器（Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；上游产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
+
+§7.2 的任务文件返工记录、检查点交接和中断后新 runtime 接手是本次记录的目标设计；CLI 与适配器仍需按此设计同步实现。宿主定向通知能力逐个适配器核实前，流程不能假定它可用。
 
 ## 12. 待核实事项
 

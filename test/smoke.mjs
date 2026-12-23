@@ -62,7 +62,6 @@ run('task', 'review', 'task-0002', '--rework', '--note', '未覆盖导出权限�
 run('task', 'rework', 'task-0002', '--change', changeId);
 run('task', 'status', '--change', changeId);
 run('task', 'show', 'task-0002', '--change', changeId);
-console.log('\nreworks 目录:', await readdir(path.join(root, changeRef, 'reworks')).catch(() => '（无）'));
 
 // 阶段四：第二次迭代先缺结果文件 → blocked → resume → 补齐后 submit
 run('task', 'submit', 'task-0002', '--status', 'succeeded', '--summary', '结果文件还没写', '--change', changeId);
@@ -75,11 +74,11 @@ run('task', 'status', '--change', changeId);
 run('task', 'check', '--change', changeId);
 const finalLedger = JSON.parse(await readFile(path.join(root, changeRef, 'tasks.json'), 'utf8'));
 const reworkTask = finalLedger.tasks.find(task => task.id === 'task-0002');
-console.log('\n迭代历史:', JSON.stringify(reworkTask.iterations.map(item => ({
-  attempt: item.attempt,
-  result: item.resultFile.split('/').pop(),
-  verdict: item.verdict?.status ?? null,
-  rework: item.reworkFile ? item.reworkFile.split('/').pop() : null,
+console.log('\n返工要求已追加到任务说明文件:', reworkTask?.task);
+console.log('\n返工运行历史:', JSON.stringify((reworkTask.runtimes ?? []).map(item => ({
+  id: item.id,
+  reworkId: item.reworkId ?? null,
+  status: item.status,
 })), null, 2));
 
 // 阶段五：页面流程模板（含 flow 变量解析、prerequisites 与 check/doc 节点）

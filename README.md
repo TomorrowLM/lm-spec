@@ -271,9 +271,9 @@ lm-spec task status
 lm-spec task confirm discovery-approval --note "需求范围已确认"
 ```
 
-审查不通过时使用 `lm-spec task review <任务ID> --rework --note "原因"` 生成返工记录；再使用 `lm-spec task rework <任务ID>` 继续。CLI 先检查返工上限，再把新 `runId` 以 `starting` 状态写入账本并交给原会话；适配器还必须回报相同会话 ID 与工作区，才会把该运行转为 `running`。缺少会话 ID、只启动了适配器或回执不匹配时，CLI 终止未确认进程、阻塞该运行并暂停提示，不会自动新建会话。`lm-spec task check` 检查当前需求的流程和产物；`lm-spec task archive` 目前只输出归档计划。
+审查不通过时使用 `lm-spec task review <任务ID> --rework --note "原因"`。CLI 将返工要求追加到原任务文档，保留 task ID，并在账本中记录返工 ID；再运行 `lm-spec task rework <任务ID>`。原子代理仍运行时，先让它在安全检查点运行 `lm-spec task checkpoint <任务ID> --run-id <当前运行ID>`，确认暂停后再交接。只有主 Agent 已核实原会话停止，才能加 `--session-stopped` 为同一 task 创建新 runtime 和新会话。会话状态未知时暂停，不重叠派发。`lm-spec task check` 检查当前需求的流程和产物；`lm-spec task archive` 目前只输出归档计划。
 
-任务目录默认由 `output.design.tasksDir: tasks` 配置；返工文件默认由 `output.design.reworks: 'reworks/{taskId}/iteration-{attempt}.md'` 配置。创建任务时生成任务说明，派发不会覆盖用户修改；账本记录依赖、执行设置、返工及运行记录，每次运行使用独立 ID，提交时检查是否为当前运行。新任务返工复用结果文件，必须更新内容后才可提交。旧账本保留原来的迭代路径规则。
+任务目录默认由 `output.design.tasksDir: tasks` 配置。返工要求追加在原 `tasks/<taskId>.md`，不创建 `reworks/` 文件；结果仍写入该 task 的结果路径。账本记录返工 ID、状态与 runtime 关联，每次运行使用独立 ID，提交时检查是否为当前运行。新 runtime 读取原任务文档中的最新返工记录。
 
 任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent）。流程节点可在 `lifecycle.start.interactions` 中先收集默认方式，并用 `lifecycle.tasks.execution` 声明 `selection: per-task`、`default: "{answers.<字段>}"` 和 `allowed`；`task add --mode inline|subagent` 可为单项任务覆盖默认值。未指定覆盖时，派发按节点选择写入任务账本的模式执行。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
 
@@ -295,20 +295,48 @@ lm-spec node complete verification --result-json '{"status":"partial","reason":"
 lm-spec node input verification-approval --answers-json '{"decision":"accept"}'
 ```
 
-验收确认有三个互斥选择。`accept` 接受当前结论，`supplement` 返回验证阶段，`rework` 对选中的编码任务返工。下例是其他分支，不能在已接受后继续执行。
+验收确认有三个互斥选择。`accept` 接受当前结论，`supplement` 返回验证阶段，`rework` 表示修订本次验收涉及的已审查 task。选择 `rework` 后填写要求并选中 task；CLI 将返工记录追加到原任务文档，保留 task ID 并回退到编码节点。单纯修复原确认范围内的问题不更新 `index.md`；如果要求改变了需求或方案，再先更新 `index.md`。独立新增功能走 `user-addition` / `scope-change` 请求路径并创建平铺新 task。
 
 ```powershell
 # 只补测，不修改代码
 lm-spec node input verification-approval --answers-json '{"decision":"supplement","reason":"补测空列表"}'
 
-# 或者选择返工。先查看待选任务，再填写任务和原因
-lm-spec node input verification-approval --answers-json '{"decision":"rework"}'
-lm-spec node prompt verification-approval
-lm-spec node input verification-approval --answers-json '{"tasks":["task-0001"],"reason":"保存后列表未刷新"}'
+# 验收发现已登记 task 有缺陷：填写返工要求并选择 task
+lm-spec node input verification-approval --answers-json '{"decision":"rework","reason":"保存后列表未刷新，需要补齐空状态和重试行为","tasks":["task-0001"]}'
+# CLI 在原任务文档追加返工；按返回的 currentRework 交接同一个 task
 lm-spec task rework task-0001
 ```
 
-审查或验证发现代码问题时，用 `--result-json '{"status":"failed","tasks":["task-0001"],"reason":"保存后列表未刷新"}'` 提交。CLI 创建返工文档，重置相关下游阶段，保留历史。按原会话续接并用新 runId 提交，再审查任务、更新证据、重新验收。缺少环境时提交 `blocked` 及原因，处理后用 `lm-spec node input <节点> --answers-json '{}'` 恢复，再查询状态。
+已有 task 的返工（例如编码期间用户要求修改 task-0001，或主 Agent review 不通过）：
+
+```powershell
+# 子代理提交已有任务返工请求；主会话提出时可省略来源参数
+lm-spec task request add --kind user-rework --target-task task-0001 --content "补齐权限拒绝后的提示" --source-task task-0001 --run-id RUN_ID
+# 主 Agent 查看请求并写入原任务文档
+lm-spec task request list
+lm-spec task request apply request-<UUID>
+```
+
+`task request apply` 会把用户返工追加到原任务说明，并更新 `tasks.json` 的返工状态。正在运行的子代理不会被 CLI 强制停止：它需要在安全检查点运行 `lm-spec task checkpoint task-0001 --run-id <当前运行ID>`，保存进度并确认暂停；随后主 Agent 用 `lm-spec task rework task-0001` 交接原会话。会话已停止时，主 Agent 先核对工作区和结果，再显式使用 `lm-spec task rework task-0001 --session-stopped` 创建新会话。该选项不用于“状态不明”或仍在运行的会话。
+
+在编码阶段，主 Agent 可直接暂存用户请求；子代理可附来源 task 和运行 ID 转交请求。先更新 `index.md`，再用 `task add --request` 生成任务文档并追加账本：
+
+```powershell
+lm-spec task request add --kind user-addition --content "增加登录历史查询" --node implementation
+lm-spec task request list
+# 更新 docs/design/<design>/index.md
+lm-spec task add implementation --request request-<UUID> --title "增加登录历史查询"
+```
+
+独立新增需求或调整范围继续使用新 task：
+
+```powershell
+lm-spec task request add --kind user-addition --content "增加登录历史查询" --node implementation --source-task task-0001 --run-id RUN_ID
+```
+
+`task add --request` 会生成新的任务文档、追加一条带 `origin` 的平铺 task，并沿用该节点已选或来源 task 的执行方式。若为 `subagent`，主 Agent 派发到新会话；不续接提交请求的旧会话。原 task 仍运行时，CLI 不会自动取消它。已有 task 的 `user-rework` 使用 `task request apply`，不会创建新 task。
+
+审查或验证发现代码问题时，用 `--result-json '{"status":"failed","tasks":["task-0001"],"reason":"保存后列表未刷新"}'` 提交。CLI 将返工要求追加到被选 task 的原任务文档，重置相关下游阶段并保留历史。运行中的原会话在安全检查点暂停后续接；确认停止后显式用 `--session-stopped` 建立新 runtime。修订后重新提交并审查任务，再更新证据和重新验收。缺少环境时提交 `blocked` 及原因，处理后用 `lm-spec node input <节点> --answers-json '{}'` 恢复，再查询状态。
 
 项目地图先运行 `guide preview`。得到用户许可后使用 `task confirm guide-approval --note "同意更新"`，再运行 `guide apply --design <需求标识>`。最后写入 README，并完成交付摘要和交付确认。前端流程使用 `p6-guide-approval` 和 `p6-delivery`。
 
@@ -359,7 +387,8 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task reject` | 拒绝流程确认点 |
 | `lm-spec task check` | 检查流程状态和产物 |
 | `lm-spec task archive` | 查看归档计划，当前不自动移动文件 |
-| `lm-spec task add` | 在 `lifecycle.tasks.mode: plan` 节点登记任务，`lifecycle.tasks.target` 指向执行节点 |
+| `lm-spec task add` | 在编码节点登记任务；`--request` 把暂存的用户追加要求创建为新的平铺 task |
+| `lm-spec task request add|list|reject` | 暂存、查看或拒绝用户返工/新增/范围调整请求；子代理请求附来源 task 和 runId |
 | `lm-spec node prompt <node>` / `lm-spec node prompt --next` | 输出指定节点，或唯一可处理节点的完整输入卡 |
 | `lm-spec node input <node> --answers-json <JSON> [--prompt] [--full]` | 保存当前轮次回答；`--prompt` 附带更新后的节点卡，`--full` 回显完整答案和下一步 |
 | `lm-spec node complete <node> [--result-json <JSON>]` | 校验产物并处理业务结论 |
@@ -367,11 +396,13 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task show` | 查看单个任务和执行说明 |
 | `lm-spec task dispatch` | 将任务派发到宿主或交给主会话内联执行 |
 | `lm-spec task progress` | 回报 Agent 进度，或同步宿主查询到的子代理状态 |
-| `lm-spec flow wait [--full]` | 等待账本变化；默认返回变化项，`--full` 返回完整快照 |
+| `lm-spec flow wait [--full]` | 等待账本变化或新用户请求；默认返回变化项，`--full` 返回完整快照 |
 | `lm-spec task reset` | 经明确请求后将指定的非终态任务重置为 pending，并保留历史 |
 | `lm-spec task submit` | 提交任务结论和产物 |
 | `lm-spec task review` | 审查任务，通过或要求返工 |
-| `lm-spec task rework` | 继续执行返工 |
+| `lm-spec task checkpoint` | 子代理在安全检查点确认是否需要暂停处理返工 |
+| `lm-spec task rework <taskId> [--session-stopped]` | 交接返工；已核实旧会话停止后创建新会话 |
+| `lm-spec task request add|apply|list|reject` | 暂存、查看或处理用户返工与新任务请求 |
 | `lm-spec task resume` | 补齐阻塞条件后恢复任务 |
 | `lm-spec guide preview` | 预览项目地图文档变更 |
 | `lm-spec guide apply` | 写入已确认的项目地图文档 |

@@ -87,8 +87,8 @@ export async function loadProjectConfig(root: string): Promise<{ config: Project
   design.tasksDir ??= 'tasks';
   design.ledger ??= 'tasks.json';
   design.results ??= 'results/{taskId}.md';
-  design.reworks ??= 'reworks/{taskId}/iteration-{attempt}.md';
   design.evidence ??= 'evidence/{nodeId}.md';
+  delete design.reworks;
   await projectPath(root, path.join(output.root, guide.dir));
   await projectPath(root, path.join(output.root, design.dir));
   // 新文档模型只有项目指南；旧 page/module 与 pages.yaml 注册表字段不再进入生效配置或缓存。

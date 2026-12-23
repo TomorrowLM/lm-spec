@@ -1,5 +1,5 @@
 import type { DesignContext } from '../documents/design/context.js';
-import { deriveFlowView } from '../controller/flow-state.js';
+import { deriveProjectFlowView } from '../orchestration/flow-sync.js';
 import { runOperation } from '../runtime/client.js';
 
 /** Record decisions for selected human nodes. */
@@ -24,5 +24,5 @@ export async function recordHumanDecisions(
       return { message: `确认不通过：${node.name ?? node.id}；由主 Agent 按当前流程决定下一步`, ledger };
     }
   }
-  return { message: `已确认：${names.join('、')}`, next: deriveFlowView(ledger!, context.flow).nextActions };
+  return { message: `已确认：${names.join('、')}`, next: (await deriveProjectFlowView(root, context, ledger!)).nextActions };
 }

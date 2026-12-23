@@ -154,7 +154,7 @@ test('upgrade 为当前流程补齐 project.yaml', async t => {
   } finally { await cleanupWorkspace(root); }
 });
 
-test('review --rework 生成的返工文档使用模板并填入迭代信息', async () => {
+test('review --rework 将模板内容追加到任务文档并填入返工信息', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-tpl-rework-'));
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
@@ -175,11 +175,12 @@ test('review --rework 生成的返工文档使用模板并填入迭代信息', a
     assert.equal(cli(root, 'task', 'submit', 'task-0001', '--status', 'succeeded', '--summary', '完成', '--change', id).status, 0, 'submit 应通过');
     const reviewed = cli(root, 'task', 'review', 'task-0001', '--rework', '--note', '缺少权限口径', '--change', id);
     assert.equal(reviewed.status, 0, reviewed.text);
-    const reworkFile = path.join(root, reviewed.json.reworkFile.split('/').join(path.sep));
-    const text = await readFile(reworkFile, 'utf8');
-    assert.match(text, /^# 返工 1/);
+    assert.equal(reviewed.json.taskFile, `docs/design/${id}/tasks/task-0001.md`);
+    const text = await readFile(path.join(root, reviewed.json.taskFile), 'utf8');
+    assert.match(text, /### R1 \(rework-1\)/);
     assert.match(text, /任务 task-0001：调研/);
     assert.match(text, /缺少权限口径/);
     assert.match(text, /下一版结果：docs\/design\/[^/]+\/results\/task-0001\.md/);
+    await assert.rejects(readdir(path.join(root, 'docs', 'design', id, 'reworks')), { code: 'ENOENT' });
   } finally { await cleanupWorkspace(root); }
 });

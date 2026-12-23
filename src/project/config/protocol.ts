@@ -116,12 +116,18 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
     }
     for (const t of node.transitions ?? []) {
       if (!['complete', 'pause', 'retry', 'rework'].includes(t.action) || !t.when) fail('流转规则无效');
-      if (
-        t.action === 'retry'
-          ? !ancestors.has(t.target) || nodes.get(t.target)?.type !== 'agent' || nodes.get(t.target)?.tasks
-          : t.target !== undefined
-      )
-        fail('retry 只支持上游阶段节点');
+      if (t.action === 'retry') {
+        if (!ancestors.has(t.target) || nodes.get(t.target)?.type !== 'agent' || nodes.get(t.target)?.tasks)
+          fail('retry 只支持上游非 task 阶段节点');
+      } else if (t.action === 'rework' && t.target !== undefined) {
+        const target = nodes.get(t.target);
+        const targetTasks = target?.tasks as PlainObject | undefined;
+        const isTaskExecution = targetTasks?.mode === 'execute' || (targetTasks?.mode === 'plan' && !targetTasks.target);
+        if (!ancestors.has(t.target) || target?.type !== 'agent' || !isTaskExecution)
+          fail('rework target 必须指向当前节点上游的编码 task 执行节点');
+      } else if (t.target !== undefined) {
+        fail('只有 retry 或带编码目标的 rework 可以声明 target');
+      }
       if (t.action === 'complete' && [t.when['result.status']].flat().includes('partial')) {
         const consumers = flow.nodes.filter((n) => n.dependsOn?.includes(node.id));
         if (!consumers.length || consumers.some((n) => n.type !== 'human')) fail('partial 必须转人工确认');

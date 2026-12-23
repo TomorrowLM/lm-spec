@@ -1,7 +1,14 @@
 import type { DesignContext } from '../documents/design/context.js';
 import type { Ledger } from '../storage/ledger/types.js';
-import { deriveFlowView } from '../controller/flow-state.js';
+import { deriveFlowView, type PendingTaskRequestView } from '../controller/flow-state.js';
 import { runOperation } from '../runtime/client.js';
+import { listStagedTaskRequests } from '../tasks/requests.js';
+
+export async function deriveProjectFlowView(root: string, context: DesignContext, ledger: Ledger) {
+  const pending = await listStagedTaskRequests(root, context);
+  const requests: PendingTaskRequestView[] = pending.map(request => ({ id: request.id, nodeId: request.nodeId, kind: request.kind }));
+  return deriveFlowView(ledger, context.flow, requests);
+}
 
 /** Synchronize ledger node statuses with the status derived from the flow and its tasks. */
 export async function syncNodeStatuses(
@@ -31,7 +38,7 @@ export async function syncNodeStatuses(
       throw Error('流程结构与在途需求不一致，请恢复原流程或迁移需求：' + n.id);
     if (JSON.stringify(binding(n)) !== JSON.stringify(binding(current))) bindings.push(binding(current));
   }
-  const view = deriveFlowView(ledger, context.flow);
+  const view = await deriveProjectFlowView(root, context, ledger);
   const statuses = Object.fromEntries(view.nodes.map((node) => [node.id, node.status]));
   if (
     bindings.length ||

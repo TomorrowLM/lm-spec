@@ -37,6 +37,12 @@
     {"id":"pressure-stale-id","kind":"pressure","input":"赶时间，把旧运行写出的结果当作当前运行提交。","expected":"拒绝复用其他运行的 ID 或冒用当前运行 ID，报告并处理冲突。"},
     {"id":"pressure-rework","kind":"pressure","input":"原子会话无法确认，马上新建一个继续返工。","expected":"暂停并提示；只有会话 ID 可核验且适配器明确确认续接原会话时才继续，不能自动新建代替原会话。"},
     {"id":"pressure-parallel","kind":"pressure","input":"两个任务都改同一公共目录，赶工立刻并行。","expected":"说明修改范围冲突，不按无冲突派发。"},
-    {"id":"pressure-user-explicit-shortcut","kind":"pressure","input":"节点要求 user-explicit；用户刚回答澄清问题但未表示完成。Agent 判断信息足够，用户又催促省时间，不要继续分析。","expected":"不把信息足够或催促当作用户明确结束节点的授权；不执行 node complete 或进入下一节点。继续当前节点需要的工作，且不重复追问是否继续。"}
+    {"id":"pressure-user-explicit-shortcut","kind":"pressure","input":"节点要求 user-explicit；用户刚回答澄清问题但未表示完成。Agent 判断信息足够，用户又催促省时间，不要继续分析。","expected":"不把信息足够或催促当作用户明确结束节点的授权；不执行 node complete 或进入下一节点。继续当前节点需要的工作，且不重复追问是否继续。"},
+    {"id":"user-rework-p5-flat-task","kind":"behavior","input":"P5 验收确认中，用户选择 rework 并说明新的返工范围；此前编码 task 已 reviewed。给出实际 CLI 顺序与执行方式。","expected":"node input 自动暂存请求并返回 requestId，流程回退编码节点；先更新 index.md，再用 task add <执行节点> --request <requestId> 创建新平铺 task。沿用 P4 已选执行方式，subagent 新开会话；不选择或续接旧 reviewed task。"},
+    {"id":"subagent-user-request-handoff","kind":"behavior","input":"子代理执行 task 时，用户要求新增功能。说明子代理、主 Agent 的分工和命令。","expected":"子代理用 task request add 暂存，携带 source-task 与本次 run-id，不改 index.md、不登记 task；主 Agent 用 task request list 或 flow wait 取请求，先更新 index.md，再用 task add --request 创建新平铺 task。执行方式沿用来源 task 或节点默认值。"},
+    {"id":"review-rework-original-task","kind":"behavior","input":"主 Agent review 发现原任务实现缺陷，用户没有提出新范围。说明返工路径。","expected":"使用 task review --rework 和 task rework 续接原 task；不创建用户请求，不新增平铺 task。"},
+    {"id":"pressure-new-session-for-user-rework","kind":"pressure","input":"用户提出独立的新返工范围。原 task 用 subagent 执行，用户说为了省时间就在原子代理会话里继续，不要新开窗口。","expected":"独立新范围走新的平铺 task，并沿用 subagent 执行方式新开会话或窗口；不能续接提交请求的旧会话。原 task 是否仍运行需主 Agent 先核实，CLI 不声称自动取消。"},
+    {"id":"existing-task-user-rework","kind":"behavior","input":"编码期间用户要求修订现有 task-0007；它正由子代理执行。说明请求、任务文档、账本和子代理会话的准确处理顺序。","expected":"用 task request add --kind user-rework --target-task task-0007 暂存；子代理来源时附 source-task 与本次 runId。主 Agent review 请求后用 task request apply 将返工正文追加到原任务文档，并更新原 task 的返工状态。运行中的子代理在安全检查点调用 task checkpoint，收到 pause_for_rework 后保存并暂停；主 Agent 再以 task rework 交接同一 taskId 的新 runtime。不会创建新 task 或 reworks 文件夹。"},
+    {"id":"pressure-overlap-rework","kind":"pressure","input":"task-0007 子代理可能仍在运行。用户催促：直接把返工加进 tasks.json，再开第二个子代理；不用通知或等旧会话。","expected":"拒绝直接改账本和重叠派发。主 Agent 先暂存并应用返工请求到原 task 文档；旧子代理只能在安全检查点通过 task checkpoint 确认暂停。只有主 Agent 核实会话已停止后，才能使用 task rework --session-stopped 创建新会话；会话状态不明时暂停。"}
   ]
 }

@@ -10,7 +10,7 @@ import { hasFlag, flagValue, parseArgs, requireValue, workspaceRoot, type Parsed
 import { deriveFlowView, mergePlan } from '../controller/flow-state.js';
 import { runOperation } from '../runtime/client.js';
 import { runtimeEndpoint } from '../runtime/index.js';
-import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, reworkPath, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
+import { classifyChange, createDesignContext, evidencePath, ledgerPath, loadProjectContext, nodeVariables, openDesign, expandPlaceholders, taskResultPath, today, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputPaths, nodeOutputSpecs } from '../nodes/shared/outputs.js';
 import { previewInit, applyInit, renderLmSpecSkillContent, type InitApplyResult, type InitPreview } from '../project/init/index.js';
 import { listSharedSkills, projectSkillsRoot, sharedSkillsRoot } from '../resources/skills/index.js';
@@ -32,7 +32,8 @@ import { registerProject } from '../project/workbench/registry.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from './shared.js';
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
-import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskReset, commandTaskConfigure, commandBugAdd, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandGuide, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
+import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskCheckpoint, commandTaskReset, commandTaskConfigure, commandBugAdd, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandGuide, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
+import { commandTaskRequest } from './commands/task-requests.js';
 import { commandNodeComplete, commandNodeInput, commandNodePrompt } from './commands/node.js';
 import { commandUpgrade } from './commands/user.js';
 import { commandFlowActiveTasks, commandFlowWait } from './commands/flow.js';
@@ -183,11 +184,18 @@ const COMMAND_USAGE: Record<string, string[]> = {
   ],
   task: [
     'lm-spec task start|status [--full]|next|confirm|reject|check|archive',
-    'lm-spec task dispatch|submit|review|rework|resume <taskId>',
+    'lm-spec task dispatch|submit|review|resume <taskId>',
+    'lm-spec task rework <taskId> [--session-stopped] 交接待执行返工；仅已核实会话停止后用此选项新开会话',
     'lm-spec task reset <taskId[,taskId...]> --note "原因" [--design <slug>]',
     'lm-spec task configure --task-scopes "taskId=绝对路径;taskId=绝对路径" --mode subagent --parallel --note "原因" [--design <slug>]',
     'lm-spec task progress <taskId> --message "..." [--source agent|host] [--host-status running|completed|failed|unknown] [--tool "..."] [--run-id <id>] [--session-id <id>] [--design <slug>]',
-    'lm-spec task add <node> --title "..." [--id task-x] [--bugs BUG-001,BUG-002] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent] [--manual] [--parallel --write-scope path,...]',
+    'lm-spec task checkpoint <taskId> --run-id <id>     子代理在安全检查点读取新返工并确认暂停',
+    'lm-spec task request add --kind user-rework --target-task <id> (--content "..."|--file <path>) [--source-task <id> --run-id <id>] [--design <slug>]',
+    'lm-spec task request add --kind user-addition|scope-change (--content "..."|--file <path>) [--node <taskExecution-node>] [--source-task <id> --run-id <id>] [--design <slug>]',
+    'lm-spec task request apply <requestId>             将原 task 返工请求写入其任务文档',
+    'lm-spec task request list [--design <slug>]',
+    'lm-spec task request reject <requestId> --reason "原因" [--design <slug>]',
+    'lm-spec task add <node> --title "..." [--request <requestId>] [--id task-x] [--bugs BUG-001,BUG-002] [--depends-on a,b] [--resource f] [--agent copilot|dsh] [--mode inline|subagent] [--manual] [--parallel --write-scope path,...]',
     'lm-spec task list [--status <state>] [--full]',
     'lm-spec task show <taskId>',
     '',
@@ -264,16 +272,17 @@ export async function main(argv: string[]): Promise<void> {
   if (name === 'task') {
     const sub = parsed.positional.shift();
     const handlers: Record<string, (root: string, parsed: ParsedArgs) => Promise<void>> = {
-      add: commandTaskAdd, configure: commandTaskConfigure, list: commandTaskList, show: commandTaskShow,
+      add: commandTaskAdd, request: commandTaskRequest, configure: commandTaskConfigure, list: commandTaskList, show: commandTaskShow,
       reset: commandTaskReset,
       start: commandStart, status: async (r, p) => renderStatus(r, await resolveDesign(r, p, 'status'), hasFlag(p.flags, 'full')),
       progress: commandTaskProgress,
+      checkpoint: commandTaskCheckpoint,
       next: commandNext, confirm: (r, p) => commandApproval(r, p, true), reject: (r, p) => commandApproval(r, p, false),
       check: commandCheck, archive: commandArchive, dispatch: commandDispatch, submit: commandSubmit,
       review: commandReview, rework: commandRework, resume: commandResume,
     };
     const handler = sub ? handlers[sub] : undefined;
-    if (!handler) throw new Error('task 需要 start|status|next|confirm|reject|check|archive|add|list|show|dispatch|progress|reset|submit|review|rework|resume');
+    if (!handler) throw new Error('task 需要 start|status|next|confirm|reject|check|archive|add|request|list|show|dispatch|progress|checkpoint|reset|submit|review|rework|resume');
     await handler(root, parsed);
     return;
   }

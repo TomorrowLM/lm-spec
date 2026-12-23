@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { compileProtocol } from '../dist/project/config/protocol.js';
 import { activeNode, collectAnswers, requireResources } from '../dist/nodes/shared/conditions.js';
 import { applyOperation, createLedger } from '../dist/controller/operations.js';
@@ -101,6 +104,10 @@ test('presentation 只接受 auto、compact、full 三种节点展示方式', ()
 });
 
 test('多人并行修改后，返工不能遗留已审查的下游依赖任务', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-rework-dependents-'));
+  try {
+    await writeFile(path.join(root, 'a.md'), '# A\n');
+    await writeFile(path.join(root, 'b.md'), '# B\n');
   const ledger = createLedger('demo', 'test', [
     { id: 'code', type: 'agent', status: 'reviewed', taskExecution: true },
     {
@@ -117,6 +124,7 @@ test('多人并行修改后，返工不能遗留已审查的下游依赖任务',
     nodeId: 'code',
     status: 'reviewed',
     reworks: [],
+    task: `${id}.md`,
     dependsOn: id === 'b' ? ['a'] : [],
   }));
   await assert.rejects(
@@ -129,9 +137,12 @@ test('多人并行修改后，返工不能遗留已审查的下游依赖任务',
         result: { status: 'failed', tasks: ['a'], reason: '接口变动' },
         submission: { revision: 0, files: { a: 'a.md' } },
       },
-      '.'
+      root
     ),
     /依赖任务.*b/
   );
   assert.equal(ledger.tasks[0].status, 'reviewed');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

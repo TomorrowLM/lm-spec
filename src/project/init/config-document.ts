@@ -35,7 +35,6 @@ export function projectDocument(selection: InitSelection, settings: PlainObject 
         tasksDir: 'tasks',
         ledger: 'tasks.json',
         results: 'results/{taskId}.md',
-        reworks: 'reworks/{taskId}/iteration-{attempt}.md',
         evidence: 'evidence/{nodeId}.md',
       },
     },

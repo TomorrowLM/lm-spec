@@ -63,15 +63,20 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
    - 主 Agent 负责协调节点和审查；账本仍由 CLI 管理。任何相关 task 未到 `reviewed` 都不得结束主会话，包括 pending、running、completed、rework_requested、blocked 和 failed。Copilot 用户级 Stop hook 会检查所有需求账本并阻止提前结束；hook 阻止后按状态派发/续接、等待运行任务、审查已提交结果或处理阻塞，并重复检查直到相关任务均 reviewed。只有运行中且没有其他可执行工作时，使用 `lm-spec flow wait --design <标识> --interval-ms 1000 --timeout-ms 30000`；即使并行任务中的另一个任务已 blocked，命令也会继续等仍运行任务的状态变化。超时返回最新快照后再次调用，不要空转；进度文字或心跳不会单独唤醒等待。任务提交后检查结果文件并执行主 Agent review，不能把宿主会话不可查询误判为任务完成，也不得因此重派任务。
    - DSH 原生子代理启动时分别传 `taskId` 或 `nodeId` 给 `lm_spec_start_subagent`，子代理结束后插件通过 `SessionController` 向发起它的主会话排队通知。主会话收到通知后调用 `lm_spec_subagent_status` 读取结果：任务执行者需同步宿主状态、确认子代理已 `task submit`，再由主 Agent `review`；节点执行者需检查声明的 `outputs`，确认后运行 `lm-spec node complete <nodeId>`。子代理终态通知本身不等于任务审查通过或节点完成。
    - 不支持主会话通知 API 的宿主使用 `flow wait` 轮询账本；Copilot 无可查询的宿主会话状态时，依据任务 `submit`、节点 `node complete` 和最近进度回报判断。状态未知时先检查对应会话，不自动重派。`task progress --source host --host-status ...` 只更新 Agent 状态观察，不代替子代理提交 task。Copilot Stop hook 依赖当前环境允许用户级 hooks 执行；Copilot hooks 文档为 CLI 记录了连续阻止 8 次的保护上限，VS Code 的具体行为以当前宿主版本为准，因此仍须持续轮询。
-6. 主 Agent 检查结果后用 `lm-spec task review <taskId> --pass --note "..."` 审查通过；只有 reviewed 才可解锁依赖。若审查不通过，`lm-spec task review <taskId> --rework --note "..."` 生成返工要求；按 `currentRework` 定位该任务的返工文件，使用 `lm-spec task rework <taskId>` 继续原会话。只有 CLI 明确返回已核验并续接原会话后才能继续；适配器仅显示 started/running 不算确认。保存返工返回的新 runId 并用于重新提交。不能确认恢复原会话时暂停并提示，不自动新建会话。运行仍处于 starting 或启动结果不明时先核对宿主，不重复派发。
+6. 主 Agent 检查结果后用 `lm-spec task review <taskId> --pass --note "..."` 审查通过；只有 reviewed 才可解锁依赖。若审查不通过，`lm-spec task review <taskId> --rework --note "..."` 将返工要求追加到原任务文档并保留原 taskId；再用 `lm-spec task rework <taskId>` 交接。任务文档是返工要求的唯一正文来源，账本只记录返工 ID、状态和 runtime 关联。
+   - 原子代理仍在运行时，不并发重派。它必须在开始修改前和安全检查点执行 `lm-spec task checkpoint <taskId> --run-id <当前runId>`。若返回 `pause_for_rework`，保存进度并停止当前实现；主 Agent 确认暂停后再执行 `task rework`，按 CLI 新返回的 runId 继续。`flow wait` 只观察账本，不会向子代理发送通知，也不会判断宿主会话已退出。
+   - 只有主 Agent 已核实旧会话确实停止，才能运行 `lm-spec task rework <taskId> --session-stopped`，为原 task 创建新 runtime 和新会话；该选项不能用于会话状态未知或仍运行的任务。没有可核验的会话状态时暂停，不能启动可能与旧会话冲突的执行者。
+   - 用户在主会话提出针对现有 task 的返工时，用 `lm-spec task request add --kind user-rework --target-task <taskId> --content "..."` 暂存；子代理提出时再附 `--source-task <taskId> --run-id <本次runId>`。主 Agent 用 `task request list` 查看并决定，然后执行 `lm-spec task request apply <requestId>`；这会追加到原 task 文档并登记返工状态，不新建 task。子代理只提交请求，不改共享 `index.md`、任务文档或账本。
+   - 用户提出独立新功能或扩大范围时，使用 `user-addition` 或 `scope-change` 请求；主 Agent 接受后先更新需求技术文档 `index.md`，再运行 `lm-spec task add <执行节点> --request <requestId> --title "..."`。CLI 创建新的平铺任务文档并追加 task。新 task 沿用节点已选默认方式或来源 task 的方式；若为 `subagent`，必须新开会话/窗口，不续接提交请求的旧会话。原 task 不会自动取消。
+   - P5 验收确认选择 `rework` 时，填写返工要求并选择需要返工的已审查 task；CLI 在原任务文档追加返工、保留 taskId 并回退到编码节点。它不创建新 task，也不需要更新 `index.md`，除非返工实际改变已确认的需求或方案。独立新增功能使用 `user-addition` / `scope-change` 请求路径；先更新 `index.md`，再登记平铺新 task。`supplement` 只重跑验证，不创建编码 task。
 7. **账本只能经 CLI 改**：`tasks.json` 的状态、结论、审查记录一律由 submit/review/confirm/node complete 等命令写入，任何情况下不得手工编辑——submit 因环境受限（如沙箱禁止 shell）跑不了时，把情况写进结果文件并在会话里报告 blocked，交主 Agent 处理；自己改账本伪造 completed/reviewed 属违规。reviewed 只能由主 Agent 审查后给出。只有用户明确要求初始化任务状态时才可运行 `lm-spec task reset <taskId[,taskId...]> --design <标识> --note "原因"`；它只改指定 task 的账本状态，保留运行记录，且不会停止宿主中的 Agent，重置可能仍运行的任务前须得到用户明确授权。
 8. 最终文档同步节点按实际变更更新项目地图：在 `output.guide.capability` 指定的路径维护受影响能力说明；跨多个能力的流程按需维护 `output.guide.scenario`；共享术语写入 `output.guide.glossary`。README 只保留能力摘要、代码入口和链接，最后更新 `output.guide.readme` 指向的入口文件。按业务需要在能力或场景文档中补充业务流程图、状态机图和时序图；不创建或维护 `pages.yaml` 页面注册表。
 
 ## 文件检查范围
 
-先审查代码，再选择验收方式。审查或验证完成后提交 `lm-spec node complete <node> --result-json '{"status":"passed"}'`。人工或混合验证须等到真实用户反馈。验证仅部分覆盖时提交 partial 和 reason，进入人工确认。验收决定 accept 表示接受，supplement 需补充 reason 后重新验证，rework 需选择 tasks 并说明 reason。代码缺陷可直接提交 failed、tasks、reason，环境阻塞提交 blocked 与 reason。恢复时按 CLI 提示重新输入，不能把命令返回成功当作验收通过。
+先审查代码，再选择验收方式。审查或验证完成后提交 `lm-spec node complete <node> --result-json '{"status":"passed"}'`。人工或混合验证须等到真实用户反馈。验证仅部分覆盖时提交 partial 和 reason，进入人工确认。验收决定 accept 表示接受，supplement 需补充 reason 后重新验证；P5 选择 rework 时，按交互选择已审查 task 并说明修订要求，CLI 将返工追加到原任务文档并回退到编码节点。代码审查发现缺陷可直接提交 failed、tasks、reason，仍走原 task 审查返工；环境阻塞提交 blocked 与 reason。恢复时按 CLI 提示重新输入，不能把命令返回成功当作验收通过。
 
-补充验证和返工后，重新检查账本、读取 retryReason、更新本轮证据。按 task rework 返回的 runId 和原任务范围执行，无法确认原会话时暂停，不另开会话。
+补充验证和返工后，重新检查账本、读取当前返工记录、更新本轮证据。按 `task rework` 返回的 runId 和原任务范围执行；只有已核实旧会话停止后才可用 `--session-stopped` 建新会话，否则暂停。
 
 返工复查和最终验收时，先对照任务结果和版本差异，确认本次需求实际改动的文件。Lint、格式和类型检查仅限其中仍存在的文件，不扩大到未改动的调用方或其他工作区改动。按文件类型向工具传入明确路径，清单为空时跳过。工具无法限定范围时记录未验证及原因，不自动运行全仓脚本或构建。功能验收仍按已确认的验收标准逐项核对。
 
@@ -86,7 +91,7 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 各类事实的唯一记录位置如下：
 
 - 需求背景、范围、验收标准与总体方案 → 当前流程声明的需求入口；默认入口为 `index.md`，不重复记录事实。
-- 任务拆分和执行要求 → 按合并配置 `output.design.tasksDir` 和账本的 `task` 路径读取任务说明，默认是需求目录的 `tasks/`；返工要求读取 `currentRework` 对应的文件。
+- 任务拆分和执行要求 → 按合并配置 `output.design.tasksDir` 和账本的 `task` 路径读取任务说明，默认是需求目录的 `tasks/`；返工要求读取原 task 文件中与 `currentRework` 对应的追加记录。
 - 原始证据 → 按生效配置和流程节点声明的路径保存；任务结论写入账本指定的 `resultFile`，避免复制证据正文。
 - guide 文档用 `lm-spec guide preview --target <相对 guide 目录路径> --content "..."` 预览，收到用户明确确认后先完成对应的 human 地图确认节点，再运行 `lm-spec guide apply --design <需求标识>`；正式产物只写入 `.spec/.cache/config.yaml` 的 `output.guide` 所指目录。内容过长必须走 `--file` 时，用完即删。先更新能力、术语或场景文档，最后更新 README；只有应用流程 guide.sync 节点声明的 README 输出才会推进该节点。
 

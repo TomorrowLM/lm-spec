@@ -1,29 +1,22 @@
-import { reworkPath } from '../../documents/design/context.js';
-import { taskReworkCount } from '../../tasks/state.js';
-import type { Ledger, NodeResult } from '../../storage/ledger/types.js';
+import type { FlowNode, Ledger, NodeResult } from '../../storage/ledger/types.js';
 import { activeNode } from '../../nodes/shared/conditions.js';
-import { deriveFlowView } from '../../controller/flow-state.js';
 import type { DesignContext } from '../../documents/design/context.js';
 import { nodeOutputPaths } from '../../nodes/shared/outputs.js';
 import { buildNodePrompt } from '../../nodes/shared/prompt.js';
 import { runOperation } from '../../runtime/client.js';
 import { currentLedger, output, requirePosition, resolveDesign, syncNodeStatuses } from '../shared.js';
+import { deriveProjectFlowView } from '../../orchestration/flow-sync.js';
 import { hasFlag, type ParsedArgs } from '../args.js';
 
 function submission(context: DesignContext, ledger: Ledger) {
-  const files = Object.fromEntries(
-    ledger.tasks
-      .filter((t) => t.status === 'reviewed')
-      .map((t) => [t.id, reworkPath(context, t.id, taskReworkCount(t) + 2)])
-  );
-  return { revision: ledger.revision, files };
+  return { revision: ledger.revision, files: {} };
 }
 
 /** Return the complete internal node context and any user-facing presentation override. */
 export async function commandNodePrompt(root: string, parsed: ParsedArgs): Promise<void> {
   const context: DesignContext = await resolveDesign(root, parsed, 'node prompt');
   const { ledger } = await currentLedger(root, context);
-  const view = deriveFlowView(ledger, context.flow);
+  const view = await deriveProjectFlowView(root, context, ledger);
   let nodeId: string;
   if (hasFlag(parsed.flags, 'next')) {
     if (parsed.positional.length) throw new Error('node prompt --next 不接受节点名称；请去掉节点参数');
@@ -77,8 +70,8 @@ export async function commandNodeInput(root: string, parsed: ParsedArgs): Promis
   });
   const recorded = updated.nodes.find((n) => n.id === nodeId)!;
   const effective = activeNode(recorded, updated);
-  const updatedView = deriveFlowView(updated, context.flow);
-  const previousView = deriveFlowView(ledger, context.flow);
+  const updatedView = await deriveProjectFlowView(root, context, updated);
+  const previousView = await deriveProjectFlowView(root, context, ledger);
   const nextActionsChanged = JSON.stringify(previousView.nextActions) !== JSON.stringify(updatedView.nextActions);
   const full = hasFlag(parsed.flags, 'full');
   let promptNodeId: string | undefined;
@@ -126,7 +119,7 @@ export async function commandNodeComplete(root: string, parsed: ParsedArgs): Pro
   const outputs = nodeOutputPaths(context, definition);
 
   const { ledger, relative } = await currentLedger(root, context);
-  const nodeView = deriveFlowView(ledger, context.flow).nodes.find((node) => node.id === nodeId);
+  const nodeView = (await deriveProjectFlowView(root, context, ledger)).nodes.find((node) => node.id === nodeId);
   if (nodeView?.status !== 'ready')
     throw new Error(`节点 ${nodeId} 当前为 ${nodeView?.status ?? 'pending'}，只有 ready 阶段可以 complete`);
   let result: NodeResult | undefined;
@@ -148,7 +141,7 @@ export async function commandNodeComplete(root: string, parsed: ParsedArgs): Pro
     result,
     submission: submission(context, ledger),
   });
-  const view = deriveFlowView(updated, context.flow);
+  const view = await deriveProjectFlowView(root, context, updated);
   const status = updated.nodes.find((n) => n.id === nodeId)?.status;
   output({
     message: status === 'completed' ? '阶段节点已完成：' + nodeId : '已记录节点结论：' + nodeId,

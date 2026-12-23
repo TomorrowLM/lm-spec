@@ -83,11 +83,17 @@ export interface TaskActivity {
   tool?: string;
   sessionId?: string;
 }
-export interface TaskInput { id: string; nodeId: string; title: string; dependsOn: string[]; executor?: string; resultFile: string; task?: string; writeScope?: string[]; execution?: { mode: 'inline' | 'subagent'; agent: string; parallel?: boolean; source?: 'node-default' }; resources?: string[]; maxAttempts?: number; }
+export interface TaskOrigin {
+  kind: 'user-rework' | 'user-addition' | 'scope-change';
+  requestId: string;
+  reportedFrom: { kind: 'main' | 'subagent'; taskId?: string; runId?: string };
+  designFile: string;
+}
+export interface TaskInput { id: string; nodeId: string; title: string; dependsOn: string[]; executor?: string; resultFile: string; task?: string; writeScope?: string[]; execution?: { mode: 'inline' | 'subagent'; agent: string; parallel?: boolean; source?: 'node-default' }; resources?: string[]; maxAttempts?: number; origin?: TaskOrigin; }
 export interface TaskExecutionHistory { changedAt: string; note: string; previousExecution: TaskInput['execution']; previousWriteScope?: string[]; }
-export interface Iteration { attempt: number; resultFile: string; verdict?: Verdict; reviewNote?: string; reworkFile?: string; }
+export interface Iteration { attempt: number; resultFile: string; verdict?: Verdict; reviewNote?: string; }
 export interface TaskResetRecord { from: TaskStatus; to: 'pending'; resetAt: string; note: string; previousRunId?: string; previousDiagnostic?: string; }
-export interface Task extends TaskInput { status: TaskStatus; attempt: number; executionHistory?: TaskExecutionHistory[]; reworkCount?: number; sessionRef?: SessionRef; activity?: TaskActivity; resetHistory?: TaskResetRecord[]; verdict?: Verdict; reviewNote?: string; diagnostic?: string; dispatch?: 'intent' | 'started'; iterations?: Iteration[]; previousResultHash?: string; currentRework?: string; reworks?: { id: string; iteration?: number; reason: string; task: string; status: 'requested' | 'running' | 'completed' | 'reviewed' }[]; runtimes?: { id?: string; iteration?: number; agent?: string; sessionRef?: SessionRef; activity?: TaskActivity; reworkId?: string; status: string; startedAt: string; completedAt?: string }[]; }
+export interface Task extends TaskInput { status: TaskStatus; attempt: number; executionHistory?: TaskExecutionHistory[]; reworkCount?: number; sessionRef?: SessionRef; activity?: TaskActivity; resetHistory?: TaskResetRecord[]; verdict?: Verdict; reviewNote?: string; diagnostic?: string; dispatch?: 'intent' | 'started'; iterations?: Iteration[]; previousResultHash?: string; currentRework?: string; reworks?: { id: string; status: 'requested' | 'running' | 'completed' | 'reviewed' }[]; runtimes?: { id?: string; iteration?: number; agent?: string; sessionRef?: SessionRef; activity?: TaskActivity; reworkId?: string; status: string; startedAt: string; completedAt?: string }[]; }
 export interface Ledger {
   schemaVersion: 1 | 2;
   revision: number;
@@ -114,10 +120,12 @@ export type Operation =
   | { type: 'configureTasks'; tasks: { taskId: string; mode: 'inline' | 'subagent'; parallel: boolean; writeScope: string[] }[]; note: string }
   | { type: 'dispatchIntent'; taskId: string; runId?: string; executionMode?: 'inline' | 'subagent' }
   | { type: 'markRunning'; taskId: string; runId?: string; sessionRef: SessionRef }
+  | { type: 'checkpoint'; taskId: string; runId: string }
+  | { type: 'requestRework'; taskId: string; requestId: string; content: string; reportedFrom: TaskOrigin['reportedFrom'] }
   | { type: 'progress'; taskId: string; runId?: string; attempt?: number; message: string; source: 'agent' | 'host'; hostStatus?: 'running' | 'completed' | 'failed' | 'unknown'; tool?: string; sessionId?: string }
   | { type: 'submit'; taskId: string; runId?: string; attempt?: number; verdict: Verdict; expectedOutputs?: string[] }
-  | { type: 'review'; taskId: string; passed: boolean; actor: string; note: string; reworkFile?: string; reworkContent?: string }
-  | { type: 'reworkIntent'; taskId: string; runId?: string; maxAttempts?: number; resultFile?: string }
+  | { type: 'review'; taskId: string; passed: boolean; actor: string; note: string; reworkContent?: string }
+  | { type: 'reworkIntent'; taskId: string; runId?: string; maxAttempts?: number; resultFile?: string; startNewSession?: boolean }
   | { type: 'rework'; taskId: string; runId?: string; maxAttempts?: number; resumeConfirmed: boolean; resultFile?: string }
   | { type: 'block'; taskId: string; reason: string }
   | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }

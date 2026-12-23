@@ -54,7 +54,9 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
   assert.equal(implement.interactions.find(item => item.id === 'defaultExecution')?.required, true)
   assert.deepEqual(implement.resourceSelection.skills.map(i=>i.name), ['test-driven-development', 'gitnexus'])
   assert.deepEqual(implement.resourceSelection.order, ['skill:test-driven-development', 'skill:gitnexus'])
-  assert.doesNotMatch(implement.instructions, /请用户选择|task add/)
+  assert.doesNotMatch(implement.instructions, /请用户选择/)
+  assert.match(implement.instructions, /task request apply/)
+  assert.match(implement.instructions, /task add p4-implement --request/)
   assert.match(implement.instructions, /只执行.*已登记/)
   assert.equal(implement.outputs[0].template, 'front-end/task-result')
 
@@ -65,6 +67,7 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
   assert.deepEqual(verify.dependsOn, ['p5-review'])
   assert.deepEqual(review.dependsOn, ['p4-implement'])
   assert.deepEqual(flow.nodes.find(node => node.id === 'p5-approval').dependsOn, ['p5-verify'])
+  assert.match(flow.nodes.find(node => node.id === 'p5-approval').instructions, /选择 rework 时选中需返工的已审查 task/)
 
   const ledger = {
     nodes: flow.nodes.map(node => ({

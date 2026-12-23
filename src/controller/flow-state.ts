@@ -25,6 +25,12 @@ export interface FlowView {
   mergedGroup: string[];
 }
 
+export interface PendingTaskRequestView {
+  id: string;
+  nodeId: string;
+  kind: string;
+}
+
 const REVIEWED_NODE_STATUSES = ['reviewed', 'confirmed'];
 const isTaskExecutor = (node: PlainObject): boolean => node.taskExecution === true || (node.taskSplit === true && node.taskTarget === undefined);
 
@@ -78,7 +84,7 @@ function taskAggregate(tasks: Task[]): NodeStatus {
   return 'pending';
 }
 
-export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
+export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequests: PendingTaskRequestView[] = []): FlowView {
   const nodes = ledger.nodes as PlainObject[];
   const definitions = new Map((flow.nodes ?? []).map(node => [node.id, node]));
   const views = new Map<string, NodeView>();
@@ -153,6 +159,31 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
         view.hint = `${modeLabel}并写入 outputs，完成后运行 lm-spec node complete ${view.id}${parallelPeers.length ? `；并行组 ${parallelGroup}（同时执行：${parallelPeers.join('、')}）` : ''}`;
       }
       else if (group.length && window.has(view.id) && view.dependsOn.some(isGroupApproval)) view.hint = '轻量路径：可与合并确认点一起评审';
+    }
+  }
+
+  if (pendingRequests.length) {
+    const requestNodes = new Set(pendingRequests.map(request => request.nodeId));
+    const invalidated = new Set(requestNodes);
+    let size: number;
+    do {
+      size = invalidated.size;
+      for (const node of views.values()) if (node.dependsOn.some(id => invalidated.has(id))) invalidated.add(node.id);
+    } while (size !== invalidated.size);
+    for (const request of pendingRequests) {
+      const view = views.get(request.nodeId);
+      if (view) {
+        view.status = 'running';
+        view.hint = `待处理用户请求 ${request.id}；先更新需求文档并登记新 task`;
+      }
+    }
+    for (const id of invalidated) {
+      if (requestNodes.has(id)) continue;
+      const view = views.get(id);
+      if (view) {
+        view.status = 'pending';
+        view.hint = '上游编码节点有待处理用户请求，完成登记后重新评估';
+      }
     }
   }
 
@@ -247,5 +278,6 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition): FlowView {
   for (const node of active.filter(item => item.status === 'ready' && item.type === 'action')) nextActions.push(`运行 lm-spec node prompt ${node.id} --design ${ledger.designId}，按节点展示方式呈现操作预览和确认；再按节点声明执行 guide preview / apply`);
   for (const task of ledger.tasks.filter(item => item.status === 'rework_requested' && item.dependsOn.every(id=>ledger.tasks.some(t=>t.id===id && t.status==='reviewed')))) nextActions.push(`lm-spec task rework ${task.id}`);
   for (const task of ledger.tasks.filter(item => item.status === 'completed')) nextActions.push(`lm-spec task review ${task.id} --pass --note "..."`);
+  for (const request of pendingRequests) nextActions.push(`处理用户请求 ${request.id}：更新 index.md 后运行 lm-spec task add ${request.nodeId} --request ${request.id} --title "..."`);
   return { nodes: ordered, flowStatus, nextActions, mergedGroup: pendingGroup };
 }

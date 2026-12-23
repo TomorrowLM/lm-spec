@@ -1,13 +1,13 @@
 import { currentRun } from '../tasks/state.js';
-import { deriveFlowView } from '../controller/flow-state.js';
+import { deriveFlowView, type PendingTaskRequestView } from '../controller/flow-state.js';
 import type { FlowDefinition } from '../project/config/index.js';
 import type { Ledger } from '../storage/ledger/types.js';
 import { taskStatusView } from '../tasks/status.js';
 import type { FlowSnapshot } from './types.js';
 
 /** Compose the one authoritative ledger into a main-agent-facing workflow snapshot. */
-export function createFlowSnapshot(ledger: Ledger, flow: FlowDefinition): FlowSnapshot {
-  const view = deriveFlowView(ledger, flow);
+export function createFlowSnapshot(ledger: Ledger, flow: FlowDefinition, pendingRequests: PendingTaskRequestView[] = []): FlowSnapshot {
+  const view = deriveFlowView(ledger, flow, pendingRequests);
   return {
     flowStatus: view.flowStatus,
     nodes: view.nodes,
@@ -23,8 +23,8 @@ export function createFlowSnapshot(ledger: Ledger, flow: FlowDefinition): FlowSn
 }
 
 /** Fingerprint decision-relevant state, excluding timestamps and progress text. */
-export function flowStateSignature(ledger: Ledger, flow: FlowDefinition): string {
-  const snapshot = createFlowSnapshot(ledger, flow);
+export function flowStateSignature(ledger: Ledger, flow: FlowDefinition, pendingRequests: PendingTaskRequestView[] = []): string {
+  const snapshot = createFlowSnapshot(ledger, flow, pendingRequests);
   return JSON.stringify({
     flowStatus: snapshot.flowStatus,
     nodes: snapshot.nodes.map(node => [node.id, node.status]),

@@ -187,11 +187,6 @@ export function taskResultPath(context: DesignContext, taskId: string, attempt: 
   return designRelative(context, `${relative.slice(0, relative.length - extension.length)}-iter${attempt}${extension || `-${attempt}`}`);
 }
 
-export function reworkPath(context: DesignContext, taskId: string, attempt: number): string {
-  const template = context.config.output.design.reworks ?? 'reworks/{taskId}/iteration-{attempt}.md';
-  return designRelative(context, expandPlaceholders(template, { taskId, attempt: String(attempt) }, 'output.design.reworks'));
-}
-
 export function evidencePath(context: DesignContext, nodeId: string): string {
   const template = context.config.output.design.evidence ?? 'evidence/{nodeId}.md';
   return designRelative(context, expandPlaceholders(template, { nodeId }, 'output.design.evidence'));

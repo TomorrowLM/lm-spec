@@ -1,8 +1,7 @@
-import { mkdir, realpath, writeFile, unlink } from 'node:fs/promises';
-import { dirname, resolve, relative, isAbsolute, sep } from 'node:path';
 import type { FlowNode, FlowSubmission, Ledger, NodeResult } from '../storage/ledger/types.ts';
 import { matches } from '../nodes/shared/conditions.ts';
 import { taskReworkCount } from '../tasks/state.js';
+import { appendTaskRework } from '../tasks/record-rework.js';
 
 export function confirmHuman(ledger: Ledger, node: FlowNode, approved: boolean) {
   if (node.bugApproval) {
@@ -49,6 +48,21 @@ function reopen(node: FlowNode, reason: string) {
   }
   node.status = 'pending';
   node.retryReason = reason;
+}
+
+/** Reopen an execution node and its downstream gate when a user task is appended later. */
+export function reopenTaskBranch(ledger: Ledger, nodeId: string, reason: string): void {
+  const affected = descendants(ledger, [nodeId]);
+  const ids = new Set(affected.map(node => node.id));
+  const downstreamTasks = ledger.tasks.filter(task => task.nodeId !== nodeId && ids.has(task.nodeId) && task.status !== 'pending');
+  if (downstreamTasks.length) {
+    throw Error(`下游节点已有非 pending task，不能自动回退：${downstreamTasks.map(task => task.id).join('、')}`);
+  }
+  for (const node of affected) {
+    const selectedExecution = node.id === nodeId ? node.inputAnswers : undefined;
+    reopen(node, reason);
+    if (selectedExecution) node.inputAnswers = selectedExecution;
+  }
 }
 
 export async function transition(
@@ -105,13 +119,21 @@ export async function transition(
     for (const n of affected) reopen(n, reason);
     return;
   }
+  const targetNodeId = rule?.target;
+  if (targetNodeId) {
+    const target = ledger.nodes.find((item) => item.id === targetNodeId);
+    if (!target || (target.taskExecution !== true && !(target.taskSplit === true && target.taskTarget === undefined)))
+      throw Error(`返工目标必须是编码 task 执行节点：${targetNodeId}`);
+    if (!descendants(ledger, [target.id]).includes(node)) throw Error(`返工目标 ${target.id} 不是当前节点的上游`);
+  }
   const ids = result?.tasks ?? answers.tasks;
   if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length)
     throw Error('请选择返工任务 tasks，不能重复');
   const tasks = ids.map((id) => {
     const task = ledger.tasks.find((t) => t.id === id);
-    if (!task || task.status !== 'reviewed' || !task.reworks || !submission?.files[id])
+    if (!task || task.status !== 'reviewed' || !task.task)
       throw Error('仅可返工已审查的任务：' + id);
+    if (targetNodeId && task.nodeId !== targetNodeId) throw Error(`任务 ${id} 不属于返工节点 ${targetNodeId}`);
     if (!descendants(ledger, [task.nodeId]).includes(node)) throw Error('返工任务不属于当前上游');
     return task;
   });
@@ -122,46 +144,25 @@ export async function transition(
     throw Error('请同时核实并选择受影响的依赖任务：' + dependents.map((t) => t.id).join('、'));
   const owners = new Set(tasks.map((t) => t.nodeId));
   const affected = descendants(ledger, [...owners]);
+  if (targetNodeId && !owners.has(targetNodeId)) throw Error(`返工目标 ${targetNodeId} 没有被选中的 reviewed task`);
   if (
     affected.some((n) => !owners.has(n.id) && ledger.tasks.some((t) => t.nodeId === n.id && !ids.includes(t.id)))
   )
     throw Error('请先核实下游编码节点');
-  const created: string[] = [];
-  const realRoot = await realpath(root);
-  const inside = (p: string) => {
-    const r = relative(realRoot, p);
-    if (!r || isAbsolute(r) || r === '..' || r.startsWith('..' + sep)) throw Error('返工文件路径超出工作区');
-  };
-  try {
-    for (const task of tasks) {
-      const file = submission!.files[task.id];
-      const dest = resolve(realRoot, file);
-      inside(dest);
-      await mkdir(dirname(dest), { recursive: true });
-      inside(resolve(await realpath(dirname(dest)), 'file'));
-      const id = 'rework-' + (taskReworkCount(task) + 1);
-      const body =
-        '# ' +
-        task.id +
-        ' 返工要求\n\n' +
-        reason +
-        '\n\n原任务 ' +
-        task.task +
-        '\n\n结果 ' +
-        task.resultFile +
-        '\n\n按原范围修复，重新提交并审查。\n';
-      await writeFile(dest, body, { flag: 'wx' });
-      created.push(dest);
-      task.reworks!.push({ id, task: file, reason, status: 'requested' });
-      task.currentRework = id;
-      task.status = 'rework_requested';
-    }
-  } catch (error) {
-    await Promise.all(created.map((p) => unlink(p)));
-    throw error;
+  for (const task of tasks) {
+    const sequence = taskReworkCount(task) + 1;
+    const id = `rework-${sequence}`;
+    await appendTaskRework(root, task, id, sequence,
+      `- 来源：${node.id} 的验收\n- 原因：${reason}\n\n#### 修改范围与验收\n遵循原任务的已确认范围和验收标准；完成后重新提交并由主 Agent 审查。`);
+    task.reworks ??= [];
+    task.reworks.push({ id, status: 'requested' });
+    task.currentRework = id;
+    task.status = 'rework_requested';
   }
   for (const n of affected) {
+    const executionAnswers = owners.has(n.id) ? n.inputAnswers : undefined;
+    reopen(n, reason);
+    if (executionAnswers) n.inputAnswers = executionAnswers;
     if (owners.has(n.id)) n.status = 'running';
-    else reopen(n, reason);
   }
 }
