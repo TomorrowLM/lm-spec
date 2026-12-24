@@ -128,6 +128,9 @@ export async function stageTaskRequest(input: {
   if (!owner || (owner.taskExecution !== true && !(owner.taskSplit === true && owner.taskTarget === undefined))) {
     throw new Error(`请求目标 ${candidateId} 不是编码 task 执行节点`);
   }
+  if (input.kind === 'user-rework' && targetTask && owner.id !== targetTask.nodeId) {
+    throw new Error(`返工目标 task ${targetTask.id} 属于节点 ${targetTask.nodeId}，不能挂到 ${owner.id}`);
+  }
   if (input.kind !== 'user-rework' && sourceTaskNodeId && sourceTaskNodeId !== owner.id) throw new Error(`来源 task 属于 ${sourceTaskNodeId}，不能把请求改挂到 ${owner.id}`);
   const ownerView = deriveFlowView(ledger, input.context.flow).nodes.find(node => node.id === owner.id);
   const sourceTask = reportedFrom.taskId ? ledger.tasks.find(task => task.id === reportedFrom.taskId) : undefined;

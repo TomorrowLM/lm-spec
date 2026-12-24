@@ -37,15 +37,14 @@ export async function commandTaskRequest(root: string, parsed: ParsedArgs): Prom
     const relative = await ledgerPath(context);
     const ledger = await readLedger(await projectPath(root, relative));
     const task = ledger.tasks.find(item => item.id === taskId);
-    if (!task?.task) throw new Error(`返工目标 task ${taskId} 没有任务文档`);
-    const taskFile = await projectPath(root, task.task);
-    const currentText = await readFile(taskFile, 'utf8');
-    const requestMarker = `- 来源请求：${request.id}`;
-    if (currentText.includes(requestMarker)) {
+    if (!task) throw new Error(`返工目标 task 不存在：${taskId}`);
+    const applied = task.reworks?.find(item => item.requestId === request.id);
+    if (applied) {
       await consumeTaskRequest(root, context, request.id);
-      output({ message: '返工请求已写入任务文档，清理重复暂存项', taskId, taskFile: task.task, reworkId: task.currentRework, status: task.status });
+      output({ message: '账本已记录返工请求，清理重复暂存项', taskId, taskFile: task.task, reworkId: applied.id, status: task.status });
       return;
     }
+    if (!task.task) throw new Error(`返工目标 task ${taskId} 没有任务文档`);
     const updated = await runOperation(root, relative, {
       type: 'requestRework', taskId, requestId: request.id, content: request.content, reportedFrom: request.reportedFrom,
     });

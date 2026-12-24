@@ -5,6 +5,13 @@ import { createCodexAdapter, createCopilotAdapter, createDshAdapter, detectHost 
 import { launchCopilot, resolveCodeCommand } from '../src/adapters/copilot/launcher.ts';
 import { launchCodex } from '../src/adapters/codex/launcher.ts';
 import { DshJsonlSessionHook } from '../src/adapters/dsh/hooks/jsonl-session.ts';
+import { defaultSpawn } from '../src/adapters/shared/process.ts';
+
+test('Windows cmd 启动器拒绝包含换行和 shell 元字符的参数', () => {
+  if (process.platform !== 'win32') return;
+  assert.throws(() => defaultSpawn('fake-code.cmd', ['safe', 'unsafe\nargument'], process.cwd(), false), /参数含换行或/);
+  assert.throws(() => defaultSpawn('fake-code.cmd', ['unsafe&argument'], process.cwd(), false), /参数含换行或/);
+});
 
 test('Copilot CLI 环境变量可覆盖项目配置的 command', () => {
   const previousLmSpec = process.env.LM_SPEC_CODE_CLI;

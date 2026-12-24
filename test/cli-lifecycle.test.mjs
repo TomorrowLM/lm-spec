@@ -327,6 +327,55 @@ test('子代理用户返工遇到会话 ID 未知时暂停且不生成新运行�
   } finally { await rmAll(root); }
 });
 
+test('返工文档已有请求标记但账本未提交时，apply 会恢复账本返工状态', async () => {
+  const root = await workspace();
+  try {
+    cli(root, 'task', 'start', 'request-recovery', '--title', '返工请求恢复');
+    const id = await changeId(root);
+    const ref = path.join('docs', 'design', id);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    assert.equal(cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id).status, 0);
+    await writeFile(path.join(root, ref, 'index.md'), '# 需求\n范围已确认\n');
+
+    const staged = cli(root, 'task', 'request', 'add', '--kind', 'user-rework', '--target-task', 'task-0001',
+      '--content', '补充失败状态处理', '--change', id);
+    assert.equal(staged.status, 0, staged.text);
+    const taskFile = path.join(root, ref, 'tasks', 'task-0001.md');
+    const original = await readFile(taskFile, 'utf8');
+    await writeFile(taskFile, `${original}\n## 返工记录\n\n### R1 (rework-1)\n\n- 来源请求：${staged.json.id}\n- 用户要求：补充失败状态处理\n`);
+
+    const applied = cli(root, 'task', 'request', 'apply', staged.json.id, '--change', id);
+    assert.equal(applied.status, 0, applied.text);
+    const ledger = JSON.parse(await readFile(path.join(root, ref, 'tasks.json'), 'utf8'));
+    assert.equal(ledger.tasks[0].status, 'rework_requested');
+    assert.equal(ledger.tasks[0].reworks.at(-1).requestId, staged.json.id);
+    assert.equal(cli(root, 'task', 'request', 'list', '--change', id).json.pendingRequests.length, 0);
+  } finally { await rmAll(root); }
+});
+
+test('用户返工请求不能挂到目标 task 所属节点之外', async () => {
+  const root = await workspace();
+  try {
+    const flowFile = path.join(root, '.spec', 'flows', 'standard.yaml');
+    await writeFile(flowFile, [
+      'version: 2', 'name: standard', 'nodes:',
+      '  - id: discovery', '    type: agent', '    tasks: { mode: plan }',
+      '  - id: implementation', '    type: agent', '    tasks: { mode: plan }', '',
+    ].join('\n'));
+    cli(root, 'task', 'start', 'wrong-rework-node', '--title', '返工节点校验');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
+    assert.equal(cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id).status, 0);
+    await writeFile(path.join(root, 'docs', 'design', id, 'index.md'), '# 需求\n范围已确认\n');
+
+    const request = cli(root, 'task', 'request', 'add', '--kind', 'user-rework', '--target-task', 'task-0001', '--node', 'implementation',
+      '--content', '补充失败状态处理', '--change', id);
+    assert.equal(request.status, 1, request.text);
+    assert.match(request.text, /目标 task.*节点|返工.*归属节点/);
+    assert.equal(cli(root, 'task', 'request', 'list', '--change', id).json.pendingRequests.length, 0);
+  } finally { await rmAll(root); }
+});
+
 test('执行器缺失或无效时派发前拒绝，账本不生成运行记录', async () => {
   const root = await workspace();
   try {
@@ -742,7 +791,7 @@ test('返工拒绝仍存在的旧项目工作区，不启动宿主也不预留�
   }
 });
 
-test('VS Code 中 agent:auto 解析项目默认 Copilot 执行器并按平台安全规则派发', async () => {
+test('VS Code 中 agent:auto 解析项目默认 Copilot 执行器并安全派发', async () => {
   const root = await workspace();
   try {
     const targetRoot = path.join(root, 'target-repository');
@@ -768,11 +817,15 @@ test('VS Code 中 agent:auto 解析项目默认 Copilot 执行器并按平台安
       LM_SPEC_TEST_ARGS_FILE: argsFile,
     }, 'task', 'dispatch', 'task-0001', '--change', id);
     if (process.platform === 'win32') {
-      assert.equal(dispatched.status, 1, dispatched.text);
-      assert.match(dispatched.text, /需经 cmd\.exe，参数含换行/);
-      await assert.rejects(readFile(cwdFile, 'utf8'), { code: 'ENOENT' });
-      const blocked = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
-      assert.equal(blocked.tasks[0].status, 'blocked');
+      assert.equal(dispatched.status, 0, dispatched.text);
+      assert.equal(dispatched.json.executor, 'copilot');
+      assert.equal((await readFile(cwdFile, 'utf8')).trim(), targetRoot);
+      const copilotArgs = await readFile(argsFile, 'utf8');
+      assert.ok(copilotArgs.includes(path.resolve(root, dispatched.json.briefFile)));
+      assert.ok(copilotArgs.includes('--cwd') && copilotArgs.includes(root) && copilotArgs.includes('task checkpoint'));
+      const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+      assert.equal(ledger.tasks[0].status, 'running');
+      assert.equal(ledger.tasks[0].runtimes[0].agent, 'copilot');
       return;
     }
     assert.equal(dispatched.status, 0, dispatched.text);
@@ -780,7 +833,7 @@ test('VS Code 中 agent:auto 解析项目默认 Copilot 执行器并按平台安
     assert.equal((await readFile(cwdFile, 'utf8')).trim(), targetRoot);
     const copilotArgs = await readFile(argsFile, 'utf8');
     assert.ok(copilotArgs.includes(path.resolve(root, dispatched.json.briefFile)));
-    assert.ok(copilotArgs.includes('--cwd') && copilotArgs.includes(root) && copilotArgs.includes('task progress'));
+    assert.ok(copilotArgs.includes('--cwd') && copilotArgs.includes(root) && copilotArgs.includes('task checkpoint'));
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(ledger.tasks[0].status, 'running');
     assert.equal(ledger.tasks[0].runtimes[0].agent, 'copilot');

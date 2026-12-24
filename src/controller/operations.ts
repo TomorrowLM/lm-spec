@@ -370,6 +370,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
       }
       case 'requestRework': {
         assertString(operation.requestId, 'requestId');
+        if (task.reworks?.some(item => item.requestId === operation.requestId)) break;
         assertString(operation.content, 'rework request content');
         if (!['running', 'completed', 'reviewed'].includes(task.status)) throw new Error(`任务 ${task.id} 当前为 ${task.status}，不能接收返工请求`);
         const active = task.currentRework && task.reworks?.find(item => item.id === task.currentRework);
@@ -383,7 +384,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         reopenTaskBranch(ledger, task.nodeId, `任务 ${task.id} 收到用户返工请求 ${operation.requestId}`);
         await appendTaskRework(workspaceRoot, task, id, sequence, body);
         task.reworks ??= [];
-        task.reworks.push({ id, status: 'requested' });
+        task.reworks.push({ id, requestId: operation.requestId, status: 'requested' });
         task.currentRework = id;
         task.status = 'rework_requested';
         delete task.diagnostic;

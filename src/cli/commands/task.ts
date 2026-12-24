@@ -389,7 +389,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const filePaths = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) || path.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
   const files = filePaths.map(item => path.isAbsolute(item) ? item : path.resolve(root, item));
   let prompt = `请执行 lm-spec 任务 ${taskId}，完整简报见 ${briefAbsolute}。开始工作和每个重要阶段完成后，执行 lm-spec --cwd "${root}" task progress ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。在开始修改前及每个安全检查点执行 lm-spec --cwd "${root}" task checkpoint ${taskId} --design ${context.designId} --run-id ${runId}；返回 pause_for_rework 时保存进度并停止修改，等待主 Agent 交接。完成后必须执行 lm-spec --cwd "${root}" task submit ${taskId} --design ${context.designId}${runId ? ` --run-id ${runId}` : ''} 回写结构化结论，不要只在对话里说明结果。`;
-  prompt += '\n本次生效资源（按序执行）：' + JSON.stringify(node.resources?.items ?? []);
+  if (task.execution?.mode !== 'subagent') prompt += '\n本次生效资源（按序执行）：' + JSON.stringify(node.resources?.items ?? []);
   if (inline) {
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
     output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, resources:node.resources?.items, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
@@ -398,9 +398,10 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   requireDispatchAgent(kind);
   if (!runId) throw new Error(`任务 ${taskId} 缺少本次运行 ID，无法构造 Agent 交接`);
   const selectedAdapter = createAdapter(kind, adapterOptions(context, kind));
+  const handoffPrompt = `请执行 lm-spec 任务 ${taskId}，按交接提供的任务简报执行并遵守其中的目标、范围、验收、资源和回写要求。开始修改前及每个安全检查点执行 lm-spec --cwd "${root}" task checkpoint ${taskId} --design ${context.designId} --run-id ${runId}；返回 pause_for_rework 时保存进度并停止修改，等待主 Agent 交接。`;
   const handoffRequest = task.execution?.mode === 'subagent'
     ? await buildSubagentHandoffRequest({ root, context, task: task as unknown as PlainObject,
-      node: node as unknown as PlainObject, taskId, runId, prompt, label: task.title, briefFile: briefRelative })
+      node: node as unknown as PlainObject, taskId, runId, prompt: handoffPrompt, label: task.title, briefFile: briefRelative })
     : undefined;
   if (selectedAdapter.prepareSubagentHandoff && handoffRequest) {
     const handoff = await selectedAdapter.prepareSubagentHandoff(handoffRequest);
@@ -412,7 +413,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   }
   const launch = await startAgentTask({ root, ledgerPath: relative, taskId, runId, kind,
     options: () => adapterOptions(context, kind),
-    request: { workspaceRoot: agentWorkspaceRoot, prompt, files: [...new Set([...files, ...(handoffRequest?.files ?? [])])],
+    request: { workspaceRoot: agentWorkspaceRoot, prompt: handoffRequest?.prompt ?? prompt, files: [...new Set([...files, ...(handoffRequest?.files ?? [])])],
       sessionId: taskSession(task)?.sessionId, ...(handoffRequest ? { resourceContext: handoffRequest.resourceContext } : {}) } });
   if (launch.status === 'blocked') {
     output({ message: `任务未启动：${taskId}`, reason: launch.reason, briefFile: briefRelative,
