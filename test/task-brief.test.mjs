@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { taskBrief } from '../dist/tasks/brief.js';
+import { taskBrief } from '../dist/prompts/task-brief.js';
 
 test('任务简报压缩用户输入 JSON，并只列一次结果文件', async () => {
   const context = {

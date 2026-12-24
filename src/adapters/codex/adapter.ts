@@ -1,4 +1,4 @@
-import type { AgentAdapter, AdapterKind, AdapterOperation, AdapterCapabilities, BlockedOutcome, DispatchRequest, ResumeRequest, AdapterOutcome, SubagentHandoffRequest, SubagentHandoffResult } from '../contract.ts';
+import type { AgentAdapter, AdapterKind, AdapterOperation, AdapterCapabilities, BlockedOutcome, DispatchRequest, ResumeRequest, AdapterOutcome, SubagentHandoffRequest, SubagentHandoffResult, UserInteractionOption, UserInteractionRequest } from '../contract.ts';
 import { delay, sameWorkspace, text, withTimeout } from '../shared/process.ts';
 import { codexOptions, type CodexAdapterOptions } from './options.ts';
 import { launchCodex } from './launcher.ts';
@@ -10,6 +10,37 @@ export function createCodexAdapter(options: CodexAdapterOptions = codexOptions()
   const kind: AdapterKind = 'codex';
   const command = text(options.command) || text(process.env.LM_SPEC_CODEX_CLI) || 'codex';
   const launch = options.launch ?? launchCodex;
+  const userInteraction = {
+    tool: 'request_user_input',
+    limits: ['仅根会话且宿主协作模式允许时可用', '一次最多 3 个问题；每题需 2–3 个互斥选项', '多选、自由文本和不支持的输入类型使用整组语言兜底'],
+    prepare(request: UserInteractionRequest) {
+      if (!request.questions.length || request.questions.length > 3) return null;
+      const questions: { id: string; header: string; question: string; options: { label: string; description: string }[] }[] = [];
+      for (let index = 0; index < request.questions.length; index++) {
+        const question = request.questions[index];
+        if (question.type !== 'select' && question.type !== 'confirm') return null;
+        const choices: UserInteractionOption[] = question.type === 'confirm'
+          ? [{ value: 'true', label: '确认' }, { value: 'false', label: '不确认' }]
+          : question.options ?? [];
+        if (choices.length < 2 || choices.length > 3) return null;
+        questions.push({
+          id: question.id,
+          header: question.label.slice(0, 12),
+          question: [index === 0 ? request.prompt : undefined, question.label, question.help,
+            question.required ? '此项必填。' : '此项可跳过。'].filter(Boolean).join('\n\n'),
+          options: choices.map(option => ({
+            label: option.label,
+            description: option.description ?? '',
+          })),
+        });
+      }
+      return {
+        tool: 'request_user_input',
+        arguments: { questions },
+        answerFormat: '按问题 id 读取返回答案；选择项按统一请求的 options.label -> options.value 映射，confirm 转为 boolean，再用 lm-spec node input 一次保存。',
+      };
+    },
+  };
   const commonArgs = (): string[] => [
     '--json',
     ...(text(options.model) ? ['--model', text(options.model)] : []),
@@ -21,6 +52,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = codexOptions()
   };
   return {
     kind, capabilities, supports: operation => capabilities[operation], guard,
+    userInteraction,
     async prepareSubagentHandoff(request: SubagentHandoffRequest): Promise<SubagentHandoffResult> {
       // Codex handoff already passes the canonical brief in files; keep it out of prompt to avoid duplicating child context.
       const sections = [request.prompt];

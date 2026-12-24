@@ -77,9 +77,9 @@ agents:
           progressReport: true     # Agent 是否能报告任务进度
           structuredSubmit: true   # Agent 是否能按结构提交结果
           hostStatusQuery: false   # 是否能从宿主查询真实运行状态
-        # 原生提问桥接、聊天兜底及回答保存方式。
+        # 适配器是否能把统一问题转换为宿主原生提问 API；不代表当前会话一定暴露该工具。
         interaction:
-          nativeBridge: false                    # lm-spec 是否已接通宿主原生提问 API
+          nativeBridge: false                    # Copilot 当前没有 lm-spec 到 QuickPick 的扩展桥接
           promptFallback: true                   # 是否可退回普通聊天提问
           answerPersistedBy: "lm-spec node input" # 用户回答写入账本的机制
         # lm-spec 实际接入的宿主 hooks；handledEvents 列出已处理事件。
@@ -89,9 +89,9 @@ agents:
     # 能力声明对应的实现代码位置，仅供核查，不参与能力判断；子字段按实现领域归类。
     implementationEvidence:
       adapter: [src/adapters/copilot/adapter.ts]
-      resourceInjection: [src/adapters/copilot/adapter.ts, src/tasks/brief.ts]
-      taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts]
-      userInputCollection: [src/nodes/shared/prompt.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
+      resourceInjection: [src/adapters/copilot/adapter.ts, src/prompts/task-brief.ts]
+      taskProgressAndSubmit: [src/prompts/task-brief.ts, src/prompts/task-execution.ts, src/cli/commands/task.ts, src/controller/operations.ts]
+      userInputCollection: [src/prompts/node-input.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
       hooks: [src/adapters/copilot/hooks/stop.ts]
 
   codex:
@@ -146,7 +146,7 @@ agents:
           structuredSubmit: true
           hostStatusQuery: false
         interaction:
-          nativeBridge: false
+          nativeBridge: true
           promptFallback: true
           answerPersistedBy: "lm-spec node input"
         hooks:
@@ -154,9 +154,9 @@ agents:
           handledEvents: []
     implementationEvidence:
       adapter: [src/adapters/codex/adapter.ts]
-      resourceInjection: [src/adapters/codex/adapter.ts, src/tasks/brief.ts]
-      taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts]
-      userInputCollection: [src/nodes/shared/prompt.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
+      resourceInjection: [src/adapters/codex/adapter.ts, src/prompts/task-brief.ts]
+      taskProgressAndSubmit: [src/prompts/task-brief.ts, src/prompts/task-execution.ts, src/cli/commands/task.ts, src/controller/operations.ts]
+      userInputCollection: [src/adapters/codex/adapter.ts, src/prompts/node-input.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
 
   dsh:
     display: DeepSeek Harness
@@ -209,7 +209,7 @@ agents:
           structuredSubmit: true
           hostStatusQuery: true
         interaction:
-          nativeBridge: false
+          nativeBridge: true
           promptFallback: true
           answerPersistedBy: "lm-spec node input"
         hooks:
@@ -217,9 +217,9 @@ agents:
           handledEvents: []
     implementationEvidence:
       adapter: [src/adapters/dsh/adapter.ts, src/adapters/dsh/hooks/subagent-handoff.ts]
-      resourceInjection: [src/adapters/dsh/hooks/subagent-handoff.ts, src/tasks/brief.ts]
-      taskProgressAndSubmit: [src/tasks/brief.ts, src/cli/commands/task.ts, src/controller/operations.ts, src/tasks/status.ts]
-      userInputCollection: [src/nodes/shared/prompt.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
+      resourceInjection: [src/adapters/dsh/hooks/subagent-handoff.ts, src/prompts/task-brief.ts]
+      taskProgressAndSubmit: [src/prompts/task-brief.ts, src/prompts/task-execution.ts, src/cli/commands/task.ts, src/controller/operations.ts, src/tasks/status.ts]
+      userInputCollection: [src/adapters/dsh/adapter.ts, src/prompts/node-input.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
 
   cursor:
     display: Cursor

@@ -176,13 +176,14 @@ flowchart TB
 | 流程中控 | 由 CLI 命令逻辑与 `controller/`、`orchestration/` 协作，判断依赖、汇总状态并返回 `nextActions`；主 Agent 决定下一条命令，不自动派发 |
 | 任务管理 | 创建任务、维护状态、关联任务规格与结果文件、记录审查与返工 |
 | 节点执行器 | 执行文档处理、人工确认、检查、Agent 任务等具体工作，只返回结果 |
+| 提示词组装 | 从流程、账本和已确认输入中选取当前任务所需上下文，生成节点输入卡、任务简报与交接指令；不收集或复制完整聊天历史 |
 | Agent 适配器 | 把统一的任务请求映射到具体宿主能力，并声明实际支持范围 |
 | 宿主钩子适配 | `adapters/<agent>/hooks/` 安装或转换特定宿主钩子；它与公共生命周期事件订阅分开，按各宿主实际能力实现 |
 | 存储层 | 账本与文档文件；提供跨进程安全写入与工作区路径校验 |
 
 下面按实际执行顺序自上而下展示。主 Agent 位于最上方，中控位于主 Agent 与具体节点执行之间；中控读取流程定义和任务账本来计算状态及下一步动作。运行进程单独作为账本写入服务，不承担自动调度职责。
 
-源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。DSH 的 `SessionController` 通知仍由 DSH 插件宿主执行，lm-spec 只构造交接协议。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
+源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查，`prompts/` 负责从这些模块提供的有效上下文中生成节点输入卡、任务简报和 Agent 交接文本。`prompts/` 不读取完整聊天历史，也不决定节点状态、任务状态或宿主 API；流程指令仍由 `assets/flows/` 定制，结构化交互则由 `adapters/<agent>/` 映射到宿主 API。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。DSH 的 `SessionController` 通知仍由 DSH 插件宿主执行，lm-spec 只构造交接协议。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
 
 当前源码目录如下。npm 命令只从 `bin/lm-spec.js` 进入，再调用 `src/cli/index.ts` 的构建产物；模块搬迁后不保留旧路径的转发文件。构建先清理 `dist/`，避免旧编译入口混入安装包。
 
@@ -227,7 +228,12 @@ src/
 │   ├── credentials/          # 凭据管理
 │   ├── gateway/              # 聚合网关
 │   └── servers/lm-swagger/   # 内置 Swagger MCP
-├── nodes/                    # 流程节点操作
+├── nodes/                    # 流程节点操作、输入校验与产物检查
+├── prompts/                  # 面向 Agent 的上下文筛选和文本组装
+│   ├── node-input.ts         # 节点执行卡和交互提示
+│   ├── task-brief.ts         # 任务简报和产出骨架
+│   ├── task-execution.ts     # 任务派发与返工交接提示
+│   └── variables.ts          # Flow 指令占位符统一解析
 ├── project/
 │   ├── clean/                # 项目初始化内容清理
 │   ├── config/               # 项目配置与合并缓存
@@ -1187,7 +1193,7 @@ lm-spec guide apply
 lm-spec task archive                                         # 输出归档目标路径与计划，不自动移动文件
 ```
 
-`node prompt --next` 只在当前恰有一个 `ready` 或 `waiting` 节点时自动生成输入卡；候选为零或多个时返回清楚的诊断，要求主 Agent 显式指定节点。输入卡把当前一轮已激活的问题集中展示，并在资源选择后再展示条件问题。它会列出上游产物和 `references` 作为按需查阅的上下文；`dependsOn` 仍只决定流程先后，不等价于强制阅读。状态类命令默认省略不变或详细运行数据，需要排查时使用 `--full`；`flow wait` 只在下一步动作变化时返回 `nextActions`，传入 `--full` 可强制返回完整快照。`node input` 默认只回显已保存字段名和发生变化的下一步动作；`--full` 回显完整答案，`--prompt` 附带更新后的当前节点卡，或在当前节点已结束且唯一下游节点可处理时附带下游节点卡。
+`node prompt --next` 只在当前恰有一个 `ready` 或 `waiting` 节点时自动生成输入卡；候选为零或多个时返回清楚的诊断，要求主 Agent 显式指定节点。输入卡将当前一轮已激活的问题、说明、类型和选项值合并成统一请求；资源选择后再展示条件问题。适配器把请求映射为宿主原生提问工具参数，主 Agent 调用实际可用的工具；工具不可用或字段类型无法完整映射时，才按同一请求一次性语言兜底。DSH 使用 `ask_user_question`；Codex 在根会话且当前模式允许时使用 `request_user_input`；Copilot 尚无 lm-spec 到 VS Code QuickPick 的桥接。回答最终统一归一为字段 ID 并由 `node input` 校验、保存。输入卡还会列出上游产物和 `references` 作为按需查阅的上下文；`dependsOn` 仍只决定流程先后，不等价于强制阅读。状态类命令默认省略不变或详细运行数据，需要排查时使用 `--full`；`flow wait` 只在下一步动作变化时返回 `nextActions`，传入 `--full` 可强制返回完整快照。`node input` 默认只回显已保存字段名和发生变化的下一步动作；`--full` 回显完整答案，`--prompt` 附带更新后的当前节点卡，或在当前节点已结束且唯一下游节点可处理时附带下游节点卡。
 
 `dispatch` 写出的任务简报除 §8.1 各节外，还会为声明了 `template` 的产出附上渲染后的文档骨架与模板来源，见 §5.5。子代理交接传递技能和附加资料路径，避免在提示中复制正文；Copilot 将路径作为附件，Codex 原生子代理请求带文件列表，DSH 提示中列出路径。子代理无法读取文件时必须报告受阻，不能当作已加载。
 

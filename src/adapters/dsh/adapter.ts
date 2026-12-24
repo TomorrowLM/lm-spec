@@ -1,4 +1,4 @@
-import type { AgentAdapter, AdapterKind, AdapterOperation, AdapterCapabilities, BlockedOutcome, DispatchRequest, ResumeRequest, AdapterOutcome, SubagentHandoffRequest, SubagentHandoffResult } from '../contract.ts';
+import type { AgentAdapter, AdapterKind, AdapterOperation, AdapterCapabilities, BlockedOutcome, DispatchRequest, ResumeRequest, AdapterOutcome, SubagentHandoffRequest, SubagentHandoffResult, UserInteractionRequest } from '../contract.ts';
 import { sameWorkspace, text, withTimeout } from '../shared/process.ts';
 import { dshOptions, type DshAdapterOptions } from './options.ts';
 import { launchDsh, resolveDshCommand } from './launcher.ts';
@@ -13,6 +13,32 @@ export function createDshAdapter(rawOptions: DshAdapterOptions = dshOptions()): 
   const profile = text(options.profile) || 'headless';
   const permissionMode = text(options.permissionMode);
   const launch = options.launch ?? launchDsh;
+  const userInteraction = {
+    tool: 'ask_user_question',
+    limits: ['由当前 DSH 根会话调用；子代理不能直接提问', '用户跳过必填项时，Agent 必须继续追问，不能写入空答案'],
+    prepare(request: UserInteractionRequest) {
+      if (!request.questions.length) return null;
+      return {
+        tool: 'ask_user_question',
+        arguments: {
+          questions: request.questions.map((question, index) => ({
+            id: question.id,
+            header: question.label.slice(0, 12),
+            question: [index === 0 ? request.prompt : undefined, question.label, question.help,
+              question.required ? '此项必填。' : '此项可跳过。'].filter(Boolean).join('\n\n'),
+            ...(question.options?.length ? {
+              options: question.options.map(option => ({
+                label: option.label,
+                ...(option.description ? { description: option.description } : {}),
+              })),
+            } : {}),
+            ...(question.type === 'multiSelect' ? { multi_select: true } : {}),
+          })),
+        },
+        answerFormat: 'answers: [{ id, selected: [选项标签], custom?: string }]；按统一请求的 options.label -> options.value 映射，confirm 转为 boolean、number 转为 number，再用 lm-spec node input 一次保存。',
+      };
+    },
+  };
   const args = (sessionId?: string): string[] => ['--profile', profile, '--json', ...(text(sessionId) ? ['--session-id', text(sessionId)] : []), '-'];
   const guard = (operation: AdapterOperation): BlockedOutcome | null => capabilities[operation] ? null : {
     status: 'blocked', adapter: kind,
@@ -56,6 +82,7 @@ export function createDshAdapter(rawOptions: DshAdapterOptions = dshOptions()): 
   };
   return {
     kind, capabilities, supports: operation => capabilities[operation], guard,
+    userInteraction,
     start: request => launchRequest(request),
     async resume(request: ResumeRequest): Promise<AdapterOutcome> {
       const session = request.session;

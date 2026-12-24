@@ -2,6 +2,7 @@ import type { PlainObject } from '../project/config/index.js';
 import { evidencePath, nodeVariables, taskResultPath, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputSpecs } from '../nodes/shared/outputs.js';
 import { renderTemplate, resolveTemplate } from '../documents/templates/index.js';
+import { resolvePromptText } from './variables.js';
 
 export async function taskBrief(context: DesignContext, node: PlainObject, task: PlainObject, designTitle?: string, executionId?: string, inputAnswers: Record<string, Record<string, unknown>> = {}): Promise<string> {
   const variables = { nodeId: node.id, taskId: task.id, attempt: String(task.attempt ?? 1), nodeEvidence: evidencePath(context, node.id) };
@@ -40,17 +41,7 @@ export async function taskBrief(context: DesignContext, node: PlainObject, task:
       const raw = String(node.instructions ?? '').trim();
       if (!raw) return '（节点未声明 instructions，按节点名称和上游产物执行）';
       const vars = nodeVariables(context, variables);
-      // 裸占位符查节点变量；带点路径（如 {output.guide.dir}）直接按合并配置树取值。
-      return raw.replace(/\{([a-zA-Z_][\w]*(?:\.[a-zA-Z_][\w]*)*)\}/g, (match, name: string) => {
-        if (typeof vars[name] === 'string') return vars[name];
-        if (!name.includes('.')) return match;
-        let cursor: any = context.config;
-        for (const key of name.split('.')) {
-          if (!cursor || typeof cursor !== 'object' || !(key in cursor)) return match;
-          cursor = cursor[key];
-        }
-        return typeof cursor === 'string' || typeof cursor === 'number' ? String(cursor) : match;
-      });
+      return resolvePromptText(context, vars, raw);
     })(),
     ...(typeof task.requestContent === 'string' && task.requestContent.trim() ? ['', '## 用户追加要求', task.requestContent.trim()] : []),
     ``,

@@ -83,6 +83,7 @@ nodes:
         - { type: skill, name: test-driven-development, instructions: 对修复行为先建立失败证据，再做最小修复并复测。 }
     instructions: |
       只执行 fix-split 已登记并归属本节点的 task，遵守任务范围、依赖和并行声明。
+      编码期间用户提出新的代码修改要求、但没有明确归属时，先让用户选择“返工现有子任务”或“新增功能/扩大范围”；优先调用节点输入卡提供的宿主适配器原生交互 API，并把问题说明和选项合并在同一请求中。API 不可用或不能完整表达字段时，才用一条语言提示展示相同问题。不得按措辞自行分类。返工选项保留原 taskId；用户未指定目标 task 时，再通过同一交互 API 让用户从当前 tasks.json 的任务中选择，API 不可用时用语言提示兜底。新增选项更新 index.md 后登记平铺 task。明确指定类别和目标的请求不重复询问；fix-approval 已负责区分验收、补充验证与代码返工。
       若用户要求修订已有 task，先用 lm-spec task request add --kind user-rework --target-task <taskId> 暂存；子代理须附 --source-task 和 --run-id。主 Agent 用 task request apply 将返工追加到原任务文档，不新建 task。运行中的子代理在安全检查点执行 task checkpoint；返回 pause_for_rework 后保存并暂停，再由主 Agent 执行 task rework。仅在主 Agent 核实旧会话已停止后才使用 --session-stopped 新开会话；状态不明时不重派。
       若是独立新功能或范围扩展，暂存 user-addition 或 scope-change 请求；主 Agent 更新 index.md 后使用 lm-spec task add fix-split --request <requestId> 创建平铺新 task。它会生成任务文档、追加 tasks.json，并沿用既有任务的执行方式。subagent 方式必须启动新的子代理会话，不续接提交请求的旧会话。
       对每个关联 Bug 按 TDD 修复：先在 Bug 文档记录能复现问题的测试或检查及失败结果，再实现最小修改并记录通过结果。

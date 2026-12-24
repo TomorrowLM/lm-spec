@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { buildNodePrompt } from '../dist/nodes/shared/prompt.js';
+import { buildNodePrompt } from '../dist/prompts/node-input.js';
 import { loadFlow } from '../dist/project/config/flow.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 

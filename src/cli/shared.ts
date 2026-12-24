@@ -75,4 +75,4 @@ export async function currentLedger(root: string, context: DesignContext): Promi
   return { ledger: await syncNodeStatuses(root, context, relative), relative };
 }
 
-export { taskBrief } from '../tasks/brief.js';
+export { taskBrief } from '../prompts/task-brief.js';

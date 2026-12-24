@@ -25,6 +25,47 @@ export interface AgentResourceContext {
   missingSkills: string[];
 }
 
+export type UserInteractionFieldType = 'confirm' | 'select' | 'multiSelect' | 'text' | 'textarea' | 'number' | 'file';
+
+export interface UserInteractionOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+/** Host-neutral question data. Adapters translate it to their host's user-input API. */
+export interface UserInteractionQuestion {
+  id: string;
+  type: UserInteractionFieldType;
+  label: string;
+  required: boolean;
+  help?: string;
+  placeholder?: string;
+  options?: UserInteractionOption[];
+}
+
+export interface UserInteractionRequest {
+  title: string;
+  prompt?: string;
+  questions: UserInteractionQuestion[];
+}
+
+export interface NativeUserInteractionCall {
+  tool: string;
+  arguments: Record<string, unknown>;
+  answerFormat: string;
+}
+
+/**
+ * Describes a host-native question tool. prepare() returns null when a request
+ * cannot be represented faithfully; callers then use the conversational fallback.
+ */
+export interface UserInteractionCapability {
+  tool: string;
+  limits: string[];
+  prepare(request: UserInteractionRequest): NativeUserInteractionCall | null;
+}
+
 export interface DispatchRequest {
   workspaceRoot: string;
   prompt: string;
@@ -115,6 +156,8 @@ export interface AgentAdapter {
   guard(operation: AdapterOperation): BlockedOutcome | null;
   start(request: DispatchRequest): Promise<AdapterOutcome>;
   resume(request: ResumeRequest): Promise<AdapterOutcome>;
+  /** Host-native structured user questions, when this adapter can prepare them. */
+  userInteraction?: UserInteractionCapability;
   /** 原生子代理宿主可实现；返回 null 表示改用 start() 启动独立 Agent 进程。 */
   prepareSubagentHandoff?(request: SubagentHandoffRequest): Promise<SubagentHandoffResult | null>;
 }

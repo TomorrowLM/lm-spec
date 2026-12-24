@@ -1,24 +1,17 @@
-import { activeNode } from './conditions.js';
-import type { PlainObject } from '../../project/config/index.js';
-import type { Ledger } from '../../storage/ledger/types.js';
-import { evidencePath, nodeVariables, type DesignContext } from '../../documents/design/context.js';
-import { nodeOutputSpecs } from './outputs.js';
-import { nodeInputContext } from './inputs.js';
+import { activeNode } from '../nodes/shared/conditions.js';
+import type { PlainObject } from '../project/config/index.js';
+import type { Ledger } from '../storage/ledger/types.js';
+import { evidencePath, nodeVariables, type DesignContext } from '../documents/design/context.js';
+import { nodeOutputSpecs } from '../nodes/shared/outputs.js';
+import { nodeInputContext } from '../nodes/shared/inputs.js';
+import type { UserInteractionCapability, UserInteractionQuestion, UserInteractionRequest } from '../adapters/contract.js';
+import { resolvePromptText } from './variables.js';
 
 function resolvedText(context: DesignContext, node: PlainObject, value: unknown): string {
   const source = typeof value === 'string' ? value.trim() : '';
   if (!source) return '（节点未声明 instructions）';
   const variables = nodeVariables(context, { nodeId: node.id, nodeEvidence: evidencePath(context, node.id) });
-  return source.replace(/\{([a-zA-Z_][\w]*(?:\.[a-zA-Z_][\w-]*)*)\}/g, (match, name: string) => {
-    if (typeof variables[name] === 'string') return variables[name];
-    if (!name.includes('.')) return match;
-    let cursor: any = context.config;
-    for (const key of name.split('.')) {
-      if (!cursor || typeof cursor !== 'object' || !(key in cursor)) return match;
-      cursor = cursor[key];
-    }
-    return typeof cursor === 'string' || typeof cursor === 'number' ? String(cursor) : match;
-  });
+  return resolvePromptText(context, variables, source);
 }
 
 function resolveStructured(context: DesignContext, node: PlainObject, value: unknown): unknown {
@@ -56,7 +49,7 @@ function inputArtifacts(context: DesignContext, ledger: Ledger, node: PlainObjec
 }
 
 /** Assemble the node-specific prompt card for display and reuse by the executing agent. */
-export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: PlainObject): string {
+export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: PlainObject, interactionCapability?: UserInteractionCapability): string {
   node = activeNode(node,ledger);
   const recorded = ledger.nodes.find(item=>item.id===node.id);
   const selection = node.resourceSelection && typeof node.resourceSelection === 'object' && !Array.isArray(node.resourceSelection)
@@ -143,25 +136,53 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
   const missingQuestionInput = (hasResourceInput && currentAnswers.resources === undefined)
     || activeUnansweredInputs.some((item: PlainObject) => item.required !== false);
   const needsInteraction = (hasResourceInput && currentAnswers.resources === undefined) || activeUnansweredInputs.length > 0;
+  const interactionQuestions: UserInteractionQuestion[] = [];
+  if (hasResourceInput && currentAnswers.resources === undefined) {
+    interactionQuestions.push({
+      id: 'resources', type: 'multiSelect', label: '选择本节点可用资源', required: true,
+      help: 'all 和 none 必须单独选择；也可以选择一个或多个资源。',
+      options: [
+        { value: 'all', label: '全部资源', description: '使用全部声明资源' },
+        ...resourceChoices.map(item => ({ value: item.id, label: `${item.kind} ${item.name}`, description: item.detail })),
+        { value: 'none', label: '不使用资源', description: '不使用本节点声明的技能、MCP 和工具' },
+      ],
+    });
+  }
+  for (const item of activeUnansweredInputs as PlainObject[]) {
+    const options = item.type === 'confirm'
+      ? [{ value: 'true', label: '确认' }, { value: 'false', label: '不确认' }]
+      : Array.isArray(item.options) ? item.options.map((option: PlainObject) => ({
+      value: String(option.value), label: String(option.label),
+      ...(typeof option.description === 'string' ? { description: option.description } : {}),
+    })) : undefined;
+    interactionQuestions.push({
+      id: String(item.id), type: item.type as UserInteractionQuestion['type'], label: String(item.label),
+      required: item.required !== false,
+      ...(typeof item.help === 'string' ? { help: item.help } : {}),
+      ...(typeof item.placeholder === 'string' ? { placeholder: item.placeholder } : {}),
+      ...(options?.length ? { options } : {}),
+    });
+  }
+  const interactionRequest: UserInteractionRequest | undefined = needsInteraction ? {
+    title: String(node.name ?? node.id),
+    ...(typeof node.prompt === 'string' && node.prompt.trim() ? { prompt: resolvedText(context, node, node.prompt) } : {}),
+    questions: interactionQuestions,
+  } : undefined;
+  const nativeInteraction = interactionRequest ? interactionCapability?.prepare(interactionRequest) ?? null : null;
   const inputLines = hasQuestionInput ? [
     '',
     `## 用户输入${needsInteraction ? (missingQuestionInput ? '（开始前需要收集）' : '（可选补充）') : ''}`,
     ...(Object.keys(inputContext).length ? ['已收集的本节点及上游输入：', '```json', JSON.stringify(inputContext), '```'] : []),
     ...(needsInteraction ? [
-      '先收集本节点尚缺的输入，再继续当前节点。资源按模板声明顺序执行；先确定资源选择，再展示由该选择启用的条件问题。对当前已激活且彼此独立的问题，尽量一次向用户展示并收集，保持 inputs 配置顺序。优先使用当前会话实际提供的原生提问工具；不要根据 Agent 名称推测工具存在。没有可用工具，或工具不能准确表达字段类型/多选要求时，在聊天窗一次提出同一轮问题并等待用户回复。只使用当前会话实际提供的工具，不得声称已经弹框。用户回答前不要读取按选择才启用的技能、调用 MCP/工具或开始节点任务。',
-      `收到当前轮次的答案后，按下方 ID 整理成 JSON，并用一次 node input 命令提交：lm-spec node input ${node.id} --design ${context.designId} --answers-json '<JSON>'。命令成功后重新读取节点状态及新激活的条件问题；不可猜答案或跳过必填项。`,
-      ...(hasResourceInput && currentAnswers.resources === undefined ? [
-        '资源选择字段名为 resources，值为以下 ID 的字符串数组；all 和 none 是独占值。',
-        '只读取或调用用户所选资源；all 表示全部，none 表示不使用声明资源。',
-        '- all：使用全部声明资源。',
-        ...resourceChoices.map(item => `- ${item.id}：${item.kind} ${item.name}${item.detail ? `（${item.detail}）` : ''}`),
-        '- none：不使用声明资源。',
-      ] : []),
-      ...activeUnansweredInputs.flatMap((item: PlainObject) => [
-        `- ${item.id}（${item.label}，${item.type}${item.required === false ? '，可选' : typeof item.whenResourceSelected === 'string' ? `，仅当选择 ${item.whenResourceSelected} 时必填` : '，必填'}）${item.help ? `：${item.help}` : ''}`,
-        ...(Array.isArray(item.options) ? item.options.map((option: PlainObject) => `  - ${option.value}：${option.label}${option.description ? `（${option.description}）` : ''}`) : []),
-        ...(typeof item.placeholder === 'string' ? [`  - 输入提示：${item.placeholder}`] : []),
+      '先按统一交互请求收集当前已激活的问题，再继续节点。彼此独立的问题一次提交，保持声明顺序；回答后按字段 ID 和选项 value 组成答案 JSON。必填项被跳过时继续追问，不得自行补值。资源选择和其条件问题分轮处理；用户完成本轮资源选择前，不读取对应技能或调用相应 MCP/工具。',
+      ...(nativeInteraction ? [
+        `当前适配器提供原生提问 API：${nativeInteraction.tool}。使用下面生成的调用参数一次展示整组问题；API 返回后按 answerFormat 归一化，再提交 node input。若当前会话没有暴露此 API 或调用不可用，改用统一交互请求做一次语言兜底，不要重复展示两份问题。`,
+        '原生调用参数：', '```json', JSON.stringify(nativeInteraction), '```',
+      ] : [
+        '当前适配器没有可用的原生 API，或该 API 无法完整表达本轮字段。用统一交互请求在一条语言提示中展示所有问题与选项；收齐答案后一次提交 node input。',
       ]),
+      '统一交互请求：', '```json', JSON.stringify(interactionRequest), '```',
+      `收集并校验答案后用一次命令保存：lm-spec node input ${node.id} --design ${context.designId} --answers-json '<JSON>'。命令成功后重新读取节点状态和新激活的条件问题；不要猜答案。`,
     ] : ['本轮输入已保存；按已确认值继续当前节点，不要重复询问。']),
   ] : [];
   const execution = (node.execution ?? {}) as PlainObject;
@@ -183,6 +204,14 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
       return result ? [id + ' 结论：' + JSON.stringify(result)] : [];
     })),
     ...(typeof node.instructions === 'string' && node.instructions.trim() ? [resolvedText(context, node, node.instructions)] : []),
+  ];
+  const interactionApiLines = interactionCapability ? [
+    '', '## 临时用户交互 API',
+    `当前适配器可准备 ${interactionCapability.tool}。节点中临时出现需要用户确认、选择或补充信息的情况时，优先用该 API 展示一组结构化问题；受限条件：${interactionCapability.limits.join('；')}。`,
+    '只有当前会话确实暴露该 API 且它能表达问题类型时才调用；否则将相关问题合并成一条语言提示。',
+  ] : [
+    '', '## 临时用户交互',
+    '当前适配器没有接通原生提问 API。节点中临时出现需要用户确认、选择或补充信息的情况时，将相关问题和选项合并成一条语言提示；收到答案后再继续。',
   ];
   const presentationLines = node.presentation === 'compact'
     ? [
@@ -206,9 +235,10 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     ...(execution.mode ? [`- 执行方式：${execution.mode === 'subagent' ? '子代理' : '内联'}`] : []),
     ...(execution.parallel === true && group ? [`- 并行组：${group}${peers.length ? `；同时执行：${peers.join('、')}` : ''}`] : []),
     ...presentationLines,
+    ...interactionApiLines,
     '',
     ...(instructionLines.length ? ['', '## 节点指令', ...instructionLines] : []),
-    ...(typeof node.prompt === 'string' ? ['', '## 确认问题', resolvedText(context, node, node.prompt)] : []),
+    ...(typeof node.prompt === 'string' && !needsInteraction ? ['', '## 确认问题', resolvedText(context, node, node.prompt)] : []),
     ...(dependencyInputs.length ? [
       '',
       '## 上游产物（按需查阅；dependsOn 仅控制流程先后）',

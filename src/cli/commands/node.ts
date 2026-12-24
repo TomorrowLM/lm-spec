@@ -2,11 +2,12 @@ import type { FlowNode, Ledger, NodeResult } from '../../storage/ledger/types.js
 import { activeNode } from '../../nodes/shared/conditions.js';
 import type { DesignContext } from '../../documents/design/context.js';
 import { nodeOutputPaths } from '../../nodes/shared/outputs.js';
-import { buildNodePrompt } from '../../nodes/shared/prompt.js';
+import { buildNodePrompt } from '../../prompts/node-input.js';
 import { runOperation } from '../../runtime/client.js';
 import { currentLedger, output, requirePosition, resolveDesign, syncNodeStatuses } from '../shared.js';
 import { deriveProjectFlowView } from '../../orchestration/flow-sync.js';
 import { hasFlag, type ParsedArgs } from '../args.js';
+import { createAdapter, detectHost } from '../../adapters/index.js';
 
 function submission(context: DesignContext, ledger: Ledger) {
   return { revision: ledger.revision, files: {} };
@@ -42,7 +43,10 @@ export async function commandNodePrompt(root: string, parsed: ParsedArgs): Promi
     );
   if (definition.taskExecution === true && !nodeView?.tasks.length)
     throw new Error(`节点 ${nodeId} 尚无归属任务，等待任务拆分节点登记 task`);
-  output(buildNodePrompt(context, ledger, definition));
+  const detected = detectHost();
+  const adapterKind = detected.host === 'vscode-agent' ? 'copilot' : detected.host === 'unknown' ? undefined : detected.host;
+  const interactionCapability = adapterKind ? createAdapter(adapterKind).userInteraction : undefined;
+  output(buildNodePrompt(context, ledger, definition, interactionCapability));
 }
 
 /** Persist answers collected by the host's native question UI or conversational fallback. */

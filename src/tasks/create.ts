@@ -8,7 +8,7 @@ import { readLedger } from '../storage/ledger/index.js';
 import type { Ledger, TaskOrigin } from '../storage/ledger/types.js';
 import { runOperation } from '../runtime/client.js';
 import { nextTaskId } from './id.js';
-import { taskBrief } from './brief.js';
+import { taskBrief } from '../prompts/task-brief.js';
 
 export interface PreparedTaskNode { node: PlainObject; planner: PlainObject; ledger: Ledger; ledgerPath: string }
 export interface TaskCreationInput {
