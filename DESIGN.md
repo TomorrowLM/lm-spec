@@ -670,7 +670,7 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 ### 5.3 流程 YAML
 
-流程文件使用 `version: 2`。按依赖进入节点；用 `lm-spec node prompt --next` 取得唯一可处理节点的输入卡。当前独立问题合并收集，资源选择启用的问题在选择提交后出现。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
+流程文件使用 `version: 2`；节点交互、任务和流转必须分别声明在 `lifecycle.start.interactions`、`lifecycle.tasks`、`lifecycle.routing`，旧式平铺字段不再加载。按依赖进入节点；用 `lm-spec node prompt --next` 取得唯一可处理节点的输入卡。当前独立问题合并收集，资源选择启用的问题在选择提交后出现。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
 
 | 配置 | 运行含义 |
 | --- | --- |
