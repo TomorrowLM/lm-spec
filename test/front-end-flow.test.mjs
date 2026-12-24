@@ -129,4 +129,12 @@ test('flow loader rejects old protocol versions and legacy node types/fields', a
     '  - id: start', '    type: agent', '    parallelGroup: checks',
   ].join('\n'), 'utf8')
   await assert.rejects(loadFlow(root, 'legacy'), /不支持旧字段 parallelGroup/)
+
+  for (const field of ['interactions', 'tasks', 'transitions']) {
+    await writeFile(file, [
+      'version: 2', 'name: legacy', 'nodes:',
+      '  - id: start', '    type: agent', `    ${field}: []`,
+    ].join('\n'), 'utf8')
+    await assert.rejects(loadFlow(root, 'legacy'), new RegExp(`不支持旧字段 ${field}`))
+  }
 })

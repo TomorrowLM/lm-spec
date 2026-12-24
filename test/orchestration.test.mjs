@@ -32,7 +32,7 @@ test('flow wait ignores progress heartbeats and returns when a task reaches a te
   await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\n');
   await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
     'version: 2', 'name: standard', 'nodes:',
-    '  - id: implementation', '    name: 实现任务', '    type: agent', '    tasks: { mode: execute }', '',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { tasks: { mode: execute } }', '',
   ].join('\n'));
   const ledgerFile = path.join(root, 'docs', 'design', 'demo', 'tasks.json');
   const ledger = {
@@ -99,7 +99,7 @@ test('flow wait 黑盒：状态变化时省略未变化的 nextActions，--full 
   await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\n');
   await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
     'version: 2', 'name: standard', 'nodes:',
-    '  - id: implementation', '    name: 实现任务', '    type: agent', '    tasks: { mode: execute }', '',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { tasks: { mode: execute } }', '',
   ].join('\n'));
   const ledgerFile = path.join(root, 'docs', 'design', 'demo', 'tasks.json');
   const ledger = {

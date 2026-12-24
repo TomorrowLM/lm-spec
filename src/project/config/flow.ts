@@ -55,12 +55,19 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   const legacyNodeFields = [
     'parallelGroup', 'protocol', 'conditionValues', 'inputs', 'prerequisites', 'resourceInstructions',
     'missingResources', 'resourceSelection', 'userInputs', 'taskSplit', 'taskTarget', 'taskExecution',
-    'executionModeRequired', 'onReject',
+    'executionModeRequired', 'onReject', 'interactions', 'tasks', 'transitions',
   ];
   for (const candidate of flow.nodes) {
     const node = object(candidate, '流程节点');
     const legacyField = legacyNodeFields.find(key => Object.hasOwn(node, key));
-    if (legacyField) throw new Error(`流程 ${name} 节点 ${node.id ?? '?'} 使用了不支持旧字段 ${legacyField}`);
+    if (legacyField) {
+      const lifecyclePath = ({
+        interactions: 'lifecycle.start.interactions',
+        tasks: 'lifecycle.tasks',
+        transitions: 'lifecycle.routing',
+      } as Record<string, string>)[legacyField];
+      throw new Error(`流程 ${name} 节点 ${node.id ?? '?'} 使用了不支持旧字段 ${legacyField}${lifecyclePath ? `；请迁移到 ${lifecyclePath}` : ''}`);
+    }
   }
   compileProtocol(flow, configTree);
   flow.nodes = flow.nodes.map(candidate => {
