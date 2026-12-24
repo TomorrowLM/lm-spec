@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { text } from '../shared/process.ts';
 import { copilotOptions, type CopilotAdapterOptions } from './options.ts';
 import { launchCopilot, resolveCodeCommand } from './launcher.ts';
+import { renderAgentResourceContext, renderCopilotResourceReminder } from '../../prompts/agent-context.ts';
 
 const capabilities: AdapterCapabilities = { start: true, queryStatus: false, readResult: false, cancel: false, resume: false };
 const operationLabels: Record<AdapterOperation, string> = { start: '启动任务', queryStatus: '查询状态', readResult: '读取结果', cancel: '取消执行', resume: '续接会话' };
@@ -13,17 +14,12 @@ const operationLabels: Record<AdapterOperation, string> = { start: '启动任务
 async function resourceNote(request: DispatchRequest): Promise<string | undefined> {
   const context = request.resourceContext;
   if (!context) return undefined;
-  const lines = ['# lm-spec Agent resources', '', `MCP mode: ${context.mcpMode}`, 'Use only the following resources that are actually available in the current Copilot session.'];
-  for (const mcp of context.mcps) {
-    const tools = (mcp.tools ?? []).map(tool => context.mcpMode === 'gateway' ? `${mcp.server}__${tool}` : tool);
-    lines.push('', `## MCP: ${mcp.server}`, `Tools: ${tools.join(', ') || '(declared by host)'}`, `Required: ${mcp.required ? 'yes' : 'no'}`);
-    if (mcp.instructions) lines.push(mcp.instructions);
-  }
-  if (context.missingSkills.length) lines.push('', `Missing skills: ${context.missingSkills.join(', ')}`, 'If required, report blocked rather than claiming the skill was used.');
+  const content = renderAgentResourceContext(context);
+  if (!content) return undefined;
   const directory = path.join(tmpdir(), 'lm-spec-copilot-context');
   await mkdir(directory, { recursive: true });
   const file = path.join(directory, `${randomUUID()}.md`);
-  await writeFile(file, `${lines.join('\n')}\n`, 'utf8');
+  await writeFile(file, `${content}\n`, 'utf8');
   return file;
 }
 
@@ -44,12 +40,10 @@ export function createCopilotAdapter(rawOptions: CopilotAdapterOptions = copilot
   };
   const start = async (request: DispatchRequest): Promise<AdapterOutcome> => {
     const originalPrompt = text(request.prompt);
-    const prompt = request.resourceContext
-      ? `${originalPrompt} Read the attached lm-spec skill and resource files. Use declared MCP tools only when the current session actually exposes them; otherwise report blocked.`
-      : originalPrompt;
-    if (!prompt) return { status: 'failed', adapter: kind, reason: '任务简报为空，未启动 Copilot 聊天' };
+    if (!originalPrompt) return { status: 'failed', adapter: kind, reason: '任务简报为空，未启动 Copilot 聊天' };
     const command = resolveCodeCommand(options.command);
     const note = await resourceNote(request);
+    const prompt = note ? `${originalPrompt} ${renderCopilotResourceReminder()}` : originalPrompt;
     const files = [...new Set([...(request.files ?? []), ...(request.resourceContext?.resources.map(item => item.path) ?? []),
       ...(request.resourceContext?.skills.map(item => item.path) ?? []), ...(note ? [note] : [])])];
     const launchArgs = args(files, prompt);

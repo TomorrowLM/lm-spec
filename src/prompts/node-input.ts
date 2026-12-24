@@ -5,7 +5,8 @@ import { evidencePath, nodeVariables, type DesignContext } from '../documents/de
 import { nodeOutputSpecs } from '../nodes/shared/outputs.js';
 import { nodeInputContext } from '../nodes/shared/inputs.js';
 import type { UserInteractionCapability, UserInteractionQuestion, UserInteractionRequest } from '../adapters/contract.js';
-import { resolvePromptText } from './variables.js';
+import { resolvePromptText } from './variables.ts';
+import { renderUserInteractionLimits } from './agent-interaction.ts';
 
 function resolvedText(context: DesignContext, node: PlainObject, value: unknown): string {
   const source = typeof value === 'string' ? value.trim() : '';
@@ -158,7 +159,11 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     interactionQuestions.push({
       id: String(item.id), type: item.type as UserInteractionQuestion['type'], label: String(item.label),
       required: item.required !== false,
-      ...(typeof item.help === 'string' ? { help: item.help } : {}),
+      ...(typeof item.help === 'string'
+        ? { help: item.help }
+        : typeof item.whenResourceSelected === 'string'
+          ? { help: `仅当选择 ${item.whenResourceSelected} 时${item.required === false ? '需要填写' : '必填'}` }
+          : {}),
       ...(typeof item.placeholder === 'string' ? { placeholder: item.placeholder } : {}),
       ...(options?.length ? { options } : {}),
     });
@@ -207,7 +212,7 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
   ];
   const interactionApiLines = interactionCapability ? [
     '', '## 临时用户交互 API',
-    `当前适配器可准备 ${interactionCapability.tool}。节点中临时出现需要用户确认、选择或补充信息的情况时，优先用该 API 展示一组结构化问题；受限条件：${interactionCapability.limits.join('；')}。`,
+    `当前适配器可准备 ${interactionCapability.tool}。节点中临时出现需要用户确认、选择或补充信息的情况时，优先用该 API 展示一组结构化问题；受限条件：${renderUserInteractionLimits(interactionCapability.limits)}。`,
     '只有当前会话确实暴露该 API 且它能表达问题类型时才调用；否则将相关问题合并成一条语言提示。',
   ] : [
     '', '## 临时用户交互',

@@ -56,13 +56,21 @@ export interface NativeUserInteractionCall {
   answerFormat: string;
 }
 
+export type UserInteractionLimit =
+  | 'root-session-only'
+  | 'required-follow-up'
+  | 'max-three-questions'
+  | 'select-confirm-only'
+  | 'two-to-three-options'
+  | 'unsupported-types-fallback';
+
 /**
  * Describes a host-native question tool. prepare() returns null when a request
  * cannot be represented faithfully; callers then use the conversational fallback.
  */
 export interface UserInteractionCapability {
   tool: string;
-  limits: string[];
+  limits: readonly UserInteractionLimit[];
   prepare(request: UserInteractionRequest): NativeUserInteractionCall | null;
 }
 

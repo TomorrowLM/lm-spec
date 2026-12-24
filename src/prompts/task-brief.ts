@@ -2,7 +2,7 @@ import type { PlainObject } from '../project/config/index.js';
 import { evidencePath, nodeVariables, taskResultPath, type DesignContext } from '../documents/design/context.js';
 import { nodeOutputSpecs } from '../nodes/shared/outputs.js';
 import { renderTemplate, resolveTemplate } from '../documents/templates/index.js';
-import { resolvePromptText } from './variables.js';
+import { resolvePromptText } from './variables.ts';
 
 export async function taskBrief(context: DesignContext, node: PlainObject, task: PlainObject, designTitle?: string, executionId?: string, inputAnswers: Record<string, Record<string, unknown>> = {}): Promise<string> {
   const variables = { nodeId: node.id, taskId: task.id, attempt: String(task.attempt ?? 1), nodeEvidence: evidencePath(context, node.id) };

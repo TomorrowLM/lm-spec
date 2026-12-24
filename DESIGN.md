@@ -183,7 +183,7 @@ flowchart TB
 
 下面按实际执行顺序自上而下展示。主 Agent 位于最上方，中控位于主 Agent 与具体节点执行之间；中控读取流程定义和任务账本来计算状态及下一步动作。运行进程单独作为账本写入服务，不承担自动调度职责。
 
-源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查，`prompts/` 负责从这些模块提供的有效上下文中生成节点输入卡、任务简报和 Agent 交接文本。`prompts/` 不读取完整聊天历史，也不决定节点状态、任务状态或宿主 API；流程指令仍由 `assets/flows/` 定制，结构化交互则由 `adapters/<agent>/` 映射到宿主 API。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。DSH 的 `SessionController` 通知仍由 DSH 插件宿主执行，lm-spec 只构造交接协议。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
+源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查，`prompts/` 从有效上下文生成节点输入卡、任务简报、任务交接、资源说明、用户交互回答格式和下一步动作文本。控制层只选择动作，不拼装给 Agent 的自然语言；适配器将 prompts 生成的内容映射到宿主调用参数并负责投递。`prompts/` 不读取完整聊天历史，也不决定节点状态、任务状态或宿主 API；流程指令仍由 `assets/flows/` 定制，结构化交互则由 `adapters/<agent>/` 映射到宿主 API。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。DSH 的 `SessionController` 通知仍由 DSH 插件宿主执行，lm-spec 只构造交接协议。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
 
 当前源码目录如下。npm 命令只从 `bin/lm-spec.js` 进入，再调用 `src/cli/index.ts` 的构建产物；模块搬迁后不保留旧路径的转发文件。构建先清理 `dist/`，避免旧编译入口混入安装包。
 
@@ -230,6 +230,10 @@ src/
 │   └── servers/lm-swagger/   # 内置 Swagger MCP
 ├── nodes/                    # 流程节点操作、输入校验与产物检查
 ├── prompts/                  # 面向 Agent 的上下文筛选和文本组装
+│   ├── agent-context.ts      # 通用资源上下文和运行 ID 提醒
+│   ├── agent-handoff.ts      # DSH/Codex 子代理交接指令
+│   ├── agent-interaction.ts  # 原生提问文案、能力限制与答案格式
+│   ├── flow-actions.ts       # 控制层动作提示的文本渲染
 │   ├── node-input.ts         # 节点执行卡和交互提示
 │   ├── task-brief.ts         # 任务简报和产出骨架
 │   ├── task-execution.ts     # 任务派发与返工交接提示

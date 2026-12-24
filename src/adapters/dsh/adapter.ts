@@ -3,6 +3,7 @@ import { sameWorkspace, text, withTimeout } from '../shared/process.ts';
 import { dshOptions, type DshAdapterOptions } from './options.ts';
 import { launchDsh, resolveDshCommand } from './launcher.ts';
 import { buildDshTaskSubagentHandoff } from './hooks/subagent-handoff.ts';
+import { renderNativeInteractionQuestion, renderUserInteractionAnswerFormat } from '../../prompts/agent-interaction.ts';
 
 const capabilities: AdapterCapabilities = { start: true, queryStatus: true, readResult: true, cancel: false, resume: true };
 const operationLabels: Record<AdapterOperation, string> = { start: '启动任务', queryStatus: '查询状态', readResult: '读取结果', cancel: '取消执行', resume: '续接会话' };
@@ -15,7 +16,7 @@ export function createDshAdapter(rawOptions: DshAdapterOptions = dshOptions()): 
   const launch = options.launch ?? launchDsh;
   const userInteraction = {
     tool: 'ask_user_question',
-    limits: ['由当前 DSH 根会话调用；子代理不能直接提问', '用户跳过必填项时，Agent 必须继续追问，不能写入空答案'],
+    limits: ['root-session-only', 'required-follow-up'] as const,
     prepare(request: UserInteractionRequest) {
       if (!request.questions.length) return null;
       return {
@@ -24,8 +25,7 @@ export function createDshAdapter(rawOptions: DshAdapterOptions = dshOptions()): 
           questions: request.questions.map((question, index) => ({
             id: question.id,
             header: question.label.slice(0, 12),
-            question: [index === 0 ? request.prompt : undefined, question.label, question.help,
-              question.required ? '此项必填。' : '此项可跳过。'].filter(Boolean).join('\n\n'),
+            question: renderNativeInteractionQuestion(request, question, index),
             ...(question.options?.length ? {
               options: question.options.map(option => ({
                 label: option.label,
@@ -35,7 +35,7 @@ export function createDshAdapter(rawOptions: DshAdapterOptions = dshOptions()): 
             ...(question.type === 'multiSelect' ? { multi_select: true } : {}),
           })),
         },
-        answerFormat: 'answers: [{ id, selected: [选项标签], custom?: string }]；按统一请求的 options.label -> options.value 映射，confirm 转为 boolean、number 转为 number，再用 lm-spec node input 一次保存。',
+        answerFormat: renderUserInteractionAnswerFormat('dsh'),
       };
     },
   };

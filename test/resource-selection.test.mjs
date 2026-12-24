@@ -28,17 +28,27 @@ test('v2 resources 输入卡展示资源选项、原生提问与聊天回退，�
     },
     instructions: '完成技术方案。',
   };
-  const prompt = buildNodePrompt(promptContext(node), { designId: 'demo-design', title: 'Demo 需求', nodes: [], tasks: [] }, node);
-  assert.match(prompt, /## 用户输入（开始前需要收集）/);
-  assert.match(prompt, /当前会话实际提供的原生提问工具/);
-  assert.match(prompt, /在聊天窗一次提出同一轮问题并等待用户回复/);
-  assert.match(prompt, /- all：使用全部声明资源/);
-  assert.match(prompt, /skill:writing-doc：技能 writing-doc/);
-  assert.match(prompt, /mcp:lm-swagger：MCP lm-swagger/);
-  assert.match(prompt, /tool:search_docs：工具 search_docs/);
-  assert.match(prompt, /- none：不使用声明资源/);
-  assert.match(prompt, /用户回答前不要读取按选择才启用的技能、调用 MCP\/工具或开始节点任务/);
-  assert.match(prompt, /按项目模板整理技术文档/);
+  const context = promptContext(node);
+  const ledger = { designId: 'demo-design', title: 'Demo 需求', nodes: [], tasks: [] };
+  const fallback = buildNodePrompt(context, ledger, node);
+  assert.match(fallback, /## 用户输入（开始前需要收集）/);
+  assert.match(fallback, /当前适配器没有接通原生提问 API/);
+  assert.match(fallback, /统一交互请求/);
+  assert.match(fallback, /"value":"all","label":"全部资源"/);
+  assert.match(fallback, /"value":"skill:writing-doc","label":"技能 writing-doc"/);
+  assert.match(fallback, /"value":"mcp:lm-swagger","label":"MCP lm-swagger"/);
+  assert.match(fallback, /"value":"tool:search_docs","label":"工具 search_docs"/);
+  assert.match(fallback, /"value":"none","label":"不使用资源"/);
+  assert.match(fallback, /用户完成本轮资源选择前，不读取对应技能或调用相应 MCP\/工具/);
+  assert.match(fallback, /按项目模板整理技术文档/);
+
+  const native = buildNodePrompt(context, ledger, node, {
+    tool: 'ask_user_question', limits: ['root-session-only'],
+    prepare: request => ({ tool: 'ask_user_question', arguments: { questions: request.questions }, answerFormat: 'answers by id' }),
+  });
+  assert.match(native, /当前适配器可准备 ask_user_question/);
+  assert.match(native, /原生调用参数/);
+  assert.match(native, /"value":"mcp:lm-swagger","label":"MCP lm-swagger"/);
 });
 
 test('节点执行卡中的嵌套 JSON 使用紧凑序列化', () => {
@@ -76,8 +86,8 @@ test('v2 resources 先收资源选择，再显示该选择激活的条件问题'
   };
   const prompt = buildNodePrompt(promptContext(node), { designId: 'demo-design', title: 'Demo 需求', nodes: [], tasks: [] }, node);
   assert.doesNotMatch(prompt, /workItemIds|figmaReference/);
-  assert.match(prompt, /mcp:yunxiao：MCP yunxiao/);
-  assert.match(prompt, /mcp:figma：MCP figma/);
+  assert.match(prompt, /"value":"mcp:yunxiao","label":"MCP yunxiao"/);
+  assert.match(prompt, /"value":"mcp:figma","label":"MCP figma"/);
 
   const selectedPrompt = buildNodePrompt(promptContext(node), {
     designId: 'demo-design', title: 'Demo 需求',

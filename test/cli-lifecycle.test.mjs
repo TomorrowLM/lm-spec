@@ -89,7 +89,7 @@ test('节点输入卡黑盒：自动取唯一节点、合并提交答案，并�
     const initial = cli(root, 'node', 'prompt', '--next', '--design', id);
     assert.equal(initial.status, 0, initial.text);
     assert.match(initial.text, /输入主题 \(ask\)/);
-    assert.match(initial.text, /topic（主题/);
+    assert.match(initial.text, /"id":"topic","type":"text","label":"主题"/);
 
     const saved = cli(root, 'node', 'input', 'ask', '--answers-json', '{"topic":"订单导出"}', '--prompt', '--design', id);
     assert.equal(saved.status, 0, saved.text);

@@ -16,8 +16,8 @@ test('编码流程先让用户选择已有 task 返工或新增工作', async ()
     const node = flow.nodes.find(item => item.id === nodeId);
     assert.ok(node, `${flowFile} 缺少编码节点 ${nodeId}`);
     assert.match(node.instructions, /先让用户选择“返工现有子任务”或“新增功能\/扩大范围”/);
-    assert.match(node.instructions, /原生 select/);
+    assert.match(node.instructions, /宿主适配器原生交互 API/);
     assert.match(node.instructions, /不得按措辞自行分类/);
-    assert.match(node.instructions, /用户未指定目标 task 时，再从当前 tasks\.json 的任务中让用户选择/);
+    assert.match(node.instructions, /用户未指定目标 task 时，再通过同一交互 API 让用户从当前 tasks\.json 的任务中选择/);
   }
 });
