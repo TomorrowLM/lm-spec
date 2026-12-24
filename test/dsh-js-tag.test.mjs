@@ -22,7 +22,8 @@ test('DSH !!js 标签不会执行或输出警告，setup 检测和 MCP 配置仍
     const setup = spawnSync(process.execPath, [bin, 'setup', '--agents', 'dsh', '--preview', '--cwd', project], { env, encoding: 'utf8', timeout: 15000 });
     assert.equal(setup.status, 0, setup.stderr);
     assert.doesNotMatch(setup.stderr, /TAG_RESOLVE_FAILED|YAMLWarning/);
-    assert.match(setup.stdout, /"name": "gitnexus"[\s\S]*?"missing": false/);
+    const setupResult = JSON.parse(setup.stdout);
+    assert.equal(setupResult.resources.mcps.find(item => item.name === 'gitnexus')?.missing, false);
     const config = spawnSync(process.execPath, [bin, 'mcp', 'config', 'lm-swagger', '--agent', 'dsh', '--scope', 'shared', '--profile', 'headless', '--cwd', project], { env, encoding: 'utf8', timeout: 15000 });
     assert.equal(config.status, 0, config.stderr);
     assert.doesNotMatch(config.stderr, /TAG_RESOLVE_FAILED|YAMLWarning/);

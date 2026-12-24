@@ -146,7 +146,7 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
   const inputLines = hasQuestionInput ? [
     '',
     `## 用户输入${needsInteraction ? (missingQuestionInput ? '（开始前需要收集）' : '（可选补充）') : ''}`,
-    ...(Object.keys(inputContext).length ? ['已收集的本节点及上游输入：', '```json', JSON.stringify(inputContext, null, 2), '```'] : []),
+    ...(Object.keys(inputContext).length ? ['已收集的本节点及上游输入：', '```json', JSON.stringify(inputContext), '```'] : []),
     ...(needsInteraction ? [
       '先收集本节点尚缺的输入，再继续当前节点。资源按模板声明顺序执行；先确定资源选择，再展示由该选择启用的条件问题。对当前已激活且彼此独立的问题，尽量一次向用户展示并收集，保持 inputs 配置顺序。优先使用当前会话实际提供的原生提问工具；不要根据 Agent 名称推测工具存在。没有可用工具，或工具不能准确表达字段类型/多选要求时，在聊天窗一次提出同一轮问题并等待用户回复。只使用当前会话实际提供的工具，不得声称已经弹框。用户回答前不要读取按选择才启用的技能、调用 MCP/工具或开始节点任务。',
       `收到当前轮次的答案后，按下方 ID 整理成 JSON，并用一次 node input 命令提交：lm-spec node input ${node.id} --design ${context.designId} --answers-json '<JSON>'。命令成功后重新读取节点状态及新激活的条件问题；不可猜答案或跳过必填项。`,
@@ -226,7 +226,7 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     ] : []),
     ...(!inputs.length ? ['', '## 前置输入与参考材料', '- 无声明'] : []),
     ...((Array.isArray(node.sources) && node.sources.length) || (Array.isArray(node.source) && node.source.length)
-      ? ['', '## 来源要求', '```json', JSON.stringify(resolveStructured(context, node, node.sources ?? node.source), null, 2), '```']
+      ? ['', '## 来源要求', '```json', JSON.stringify(resolveStructured(context, node, node.sources ?? node.source)), '```']
       : []),
     ...(Array.isArray(node.commands) && node.commands.length ? ['', '## 必须执行的命令', ...node.commands.map((command: string) => `- ${command}`)] : []),
     '',

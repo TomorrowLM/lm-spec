@@ -41,6 +41,17 @@ test('v2 resources 输入卡展示资源选项、原生提问与聊天回退，�
   assert.match(prompt, /按项目模板整理技术文档/);
 });
 
+test('节点执行卡中的嵌套 JSON 使用紧凑序列化', () => {
+  const node = {
+    id: 'design', name: '技术方案', type: 'agent',
+    sources: [{ kind: 'api', required: true, record: ['tool', 'source'] }],
+    instructions: '完成技术方案。',
+  };
+  const prompt = buildNodePrompt(promptContext(node), { designId: 'demo-design', title: 'Demo 需求', nodes: [], tasks: [] }, node);
+  assert.match(prompt, /\{"kind":"api","required":true,"record":\["tool","source"\]\}/);
+  assert.doesNotMatch(prompt, /\n  "kind": "api"/);
+});
+
 test('v2 resources 先收资源选择，再显示该选择激活的条件问题', () => {
   const node = {
     id: 'bug-analysis', name: 'Bug 分析', type: 'agent',

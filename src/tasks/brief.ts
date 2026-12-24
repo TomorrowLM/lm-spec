@@ -6,6 +6,8 @@ import { renderTemplate, resolveTemplate } from '../documents/templates/index.js
 export async function taskBrief(context: DesignContext, node: PlainObject, task: PlainObject, designTitle?: string, executionId?: string, inputAnswers: Record<string, Record<string, unknown>> = {}): Promise<string> {
   const variables = { nodeId: node.id, taskId: task.id, attempt: String(task.attempt ?? 1), nodeEvidence: evidencePath(context, node.id) };
   const specs = nodeOutputSpecs(context, node, variables);
+  const taskResultFile = typeof task.resultFile === 'string' ? task.resultFile : undefined;
+  const additionalOutputs = specs.filter(item => item.file !== taskResultFile);
   const prerequisites = node.prerequisites ?? {};
   const inputs = (node.inputs ?? []).map((input: PlainObject) => `${input.node}(${input.artifact ?? 'outputs'})`).join('、') || '无';
   // 套用模板的产出把骨架直接写进简报，子 Agent 无需再猜文档结构。
@@ -55,12 +57,12 @@ export async function taskBrief(context: DesignContext, node: PlainObject, task:
     `## 上游参考（按需查阅）`,
     `- 相关产物：${inputs}`,
     `依赖只控制流程先后；这些路径供任务需要时参考，不要求全部打开。`,
-    ...(Object.keys(inputAnswers).length ? ['', '## 已确认的用户输入', '以下回答来自节点输入账本，必须沿用；不要重复询问或自行替换。', '```json', JSON.stringify(inputAnswers, null, 2), '```'] : []),
+    ...(Object.keys(inputAnswers).length ? ['', '## 已确认的用户输入', '以下回答来自节点输入账本，必须沿用；不要重复询问或自行替换。', '```json', JSON.stringify(inputAnswers), '```'] : []),
     ...(Array.isArray(task.resources) && task.resources.length ? task.resources.map((item: string) => `- 附加资料：${item}`) : []),
     ``,
     `## 必须产出`,
-    ...(specs.length ? specs.map(item => `- ${item.file}`) : ['- 结果文件（见下）']),
-    `- 结果文件：${task.resultFile}`,
+    ...(additionalOutputs.length ? additionalOutputs.map(item => `- ${item.file}`) : []),
+    ...(taskResultFile ? [`- 结果文件：${taskResultFile}`] : ['- 结果文件（见任务记录）']),
     ...(skeletons.length ? [``, `## 产出文档骨架`, ...skeletons] : []),
     ``,
     `## 前置能力`,

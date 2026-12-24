@@ -28,8 +28,9 @@ import { WizardCancel, runSteps, type WizardIO, type WizardStep } from './wizard
 import { createTextIO } from './wizard/text.js';
 import { createTuiIO } from './wizard/tui.js';
 import { applyClean, previewClean, type CleanPreview } from '../project/clean/index.js';
+import { formatCliOutput } from './output.js';
 
-export function output(value: unknown): void { console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2)); }
+export function output(value: unknown): void { console.log(formatCliOutput(value, process.stdout.isTTY === true)); }
 
 export async function readJsonFile(root: string, relative: string, label: string): Promise<PlainObject> {
   const absolute = await projectPath(root, relative);
