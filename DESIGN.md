@@ -678,14 +678,14 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；对应上游产物在输入卡中作为按需参考。`references` 补充其他参考产物，同样不要求逐项阅读 |
 | `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `task.dispatch` route 的 `input` 配置，并可逐任务覆盖 |
 | `lifecycle.start.interactions` | 节点开始时按序收集选择或补充信息，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
-| `task.register` | 规划节点登记任务；`input.targetNode` 指向下游编码节点，省略时由本节点执行 |
+| `task.register` | 规划节点登记任务，必须声明可追踪的 route `id`；`input.targetNode` 指向下游编码节点，省略时由本节点执行 |
 | `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
 | `lifecycle.userIntents` | 用自然语言 `trigger` 描述执行中何时处理请求，并用 `interactions` 声明需要补充的字段；`user-intent` route 依据回答选择 task action |
 | `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
 | `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
 | `lifecycle.routing` | 集中声明节点状态和任务事件流转。节点结果用 `when` / `then.action`；任务事件用 `on` / `when` / `then.action` |
 
-所有流转条件集中在 `lifecycle.routing`。普通节点路由用 `when` / `then.action`，动作是 `node.complete`、`node.retry`、`node.rework`、`node.pause`。任务事件路由使用 `on` 指定 `task-ready` 或 `user-intent`，再用 `when` 匹配交互答案；任务动作固定为 `task.register`、`task.dispatch`、`task.rework`、`task.create`。编译器会把事件规则从节点结果流转中分离，避免将任务动作误当成节点状态动作。
+所有流转条件集中在 `lifecycle.routing`。普通节点路由用 `when` / `then.action`，动作是 `node.complete`、`node.retry`、`node.rework`、`node.pause`。任务事件路由使用带来源 `id` 的 `on` 指定 `task-ready` 或 `user-intent`，再用 `when` 匹配交互答案；任务动作固定为 `task.register`、`task.dispatch`、`task.rework`、`task.create`。`task-ready` 的 ID 必须引用对应 `task.register` route ID；`user-intent` 的 ID 必须引用同节点 `lifecycle.userIntents[].id`。任务记录将登记来源保存为 `sourceRouteId`，供 `task list`、`task show` 与派发输出追踪。编译器会把事件规则从节点结果流转中分离，避免将任务动作误当成节点状态动作。
 
 ```yaml
 lifecycle:
@@ -712,7 +712,10 @@ lifecycle:
           required: true
           when: { answers.changeKind: rework }
   routing:
-    - on: { event: task-ready }
+    - id: implementation-task-registration
+      trigger: 用户确认任务方案后登记实现任务。
+      then: { action: task.register }
+    - on: { event: task-ready, id: implementation-task-registration }
       then:
         action: task.dispatch
         input: { selection: per-task, default: answers.defaultExecution, allowed: [inline, subagent] }
@@ -915,6 +918,7 @@ P5 验收选择「补充验证」时，只返回验证节点；用户要求修�
   "tasks": [{
     "id": "task-0001",
     "nodeId": "implementation",
+    "sourceRouteId": "implementation-task-registration",
     "title": "实现订单导出",
     "task": "docs/design/2026-12-06-order-export-design/tasks/task-0001.md",
     "resultFile": "docs/design/2026-12-06-order-export-design/results/task-0001.md",
@@ -932,7 +936,7 @@ P5 验收选择「补充验证」时，只返回验证节点；用户要求修�
 }
 ```
 
-`dependsOn` 要求前置任务已审查通过；两个任务均声明 `parallel: true` 且 `writeScope` 不重叠时才允许同时运行。`execution` 为计划，`runtimes` 记录每次实际执行；返工内容追加在原 `tasks/<taskId>.md`，账本中的 `reworks` 只保留返工标识和状态，`runtimes[].reworkId` 关联对应执行，`currentRework` 指向当前返工。新任务提交必须提供派发返回的 `--run-id`；旧账本的 `iterations` 保留兼容读取。CLI 不自动推导任务拆分或主动批量派发。
+`sourceRouteId` 指向生成任务的 `task.register` route ID，可沿账本、CLI 任务详情及派发结果追踪登记来源。`dependsOn` 要求前置任务已审查通过；两个任务均声明 `parallel: true` 且 `writeScope` 不重叠时才允许同时运行。`execution` 为计划，`runtimes` 记录每次实际执行；返工内容追加在原 `tasks/<taskId>.md`，账本中的 `reworks` 只保留返工标识和状态，`runtimes[].reworkId` 关联对应执行，`currentRework` 指向当前返工。新任务提交必须提供派发返回的 `--run-id`；旧账本的 `iterations` 保留兼容读取。CLI 不自动推导任务拆分或主动批量派发。
 
 用户提出的返工或新增需求不放入 `tasks.json` 的独立顶层请求数组。请求暂存在 `.spec/.cache/task-requests/<designId>/<requestId>.json`；CLI 记录请求来源、目标编码节点和暂存时 `index.md` 的哈希。`flow wait` 会在发现待处理请求时返回 `request_received`，`task request list` 可查看请求。P5 用户选择 `rework` 并提交 `node input` 时，CLI 自动暂存请求并把流程回退到编码节点；编码阶段则由 `lifecycle.userIntents.trigger` 描述何时处理用户改动，Agent 根据原话判断类别和目标，再用 `task request add` 暂存，子代理需附原 `taskId` 和 `runId`。
 

@@ -119,7 +119,8 @@ test('任务请求按 trigger 触发交互，并按声明的 task routing 动作
         ],
       }],
       routing: [
-        { on: { event: 'task-ready' }, then: { action: 'task.dispatch' } },
+        { id: 'implementation-task-registration', trigger: '用户确认任务方案后登记任务。', then: { action: 'task.register' } },
+        { on: { event: 'task-ready', id: 'implementation-task-registration' }, then: { action: 'task.dispatch' } },
         { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'rework' }, then: { action: 'task.rework', input: { taskIds: 'answers.taskIds' } } },
         { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'addition' }, then: { action: 'task.create', input: { brief: 'answers.taskBrief', execution: 'answers.execution' } } },
       ],
@@ -144,6 +145,7 @@ test('任务请求按 trigger 触发交互，并按声明的 task routing 动作
   assert.match(prompt, /ask_user_question/);
   assert.match(prompt, /选择需要返工的任务/);
   assert.match(prompt, /task-ready.*task\.dispatch/);
+  assert.match(prompt, /implementation-task-registration/);
   assert.match(prompt, /task\.rework/);
   assert.match(prompt, /task\.create/);
   assert.match(prompt, /task request add --kind user-rework/);
@@ -235,7 +237,7 @@ test('文字型用户意图和统一节点 routing 在缓存字段排序时保�
   try {
     const flowDir = path.join(root, '.spec', 'flows');
     await mkdir(flowDir, { recursive: true });
-    await writeFile(path.join(flowDir, 'demo.yaml'), `version: 2\nname: demo\nnodes:\n  - id: implementation\n    type: agent\n    lifecycle:\n      userIntents:\n        - id: task-change\n          trigger: 用户提出新要求时触发。\n          interactions:\n            - id: kind\n              type: select\n              label: 处理方式\n              options: [{ value: addition, label: 新增 }]\n      routing:\n        - on: { event: task-ready }\n          then: { action: task.dispatch }\n        - on: { event: user-intent, id: task-change }\n          when: { answers.kind: addition }\n          then: { action: task.create }\n  - id: verification\n    type: agent\n    dependsOn: [implementation]\n    lifecycle:\n      routing:\n        - when: { 'result.status': passed }\n          then: { action: node.complete }\n`);
+    await writeFile(path.join(flowDir, 'demo.yaml'), `version: 2\nname: demo\nnodes:\n  - id: implementation\n    type: agent\n    lifecycle:\n      userIntents:\n        - id: task-change\n          trigger: 用户提出新要求时触发。\n          interactions:\n            - id: kind\n              type: select\n              label: 处理方式\n              options: [{ value: addition, label: 新增 }]\n      routing:\n        - id: implementation-task-registration\n          trigger: 用户确认任务方案后登记任务。\n          then: { action: task.register }\n        - on: { event: task-ready, id: implementation-task-registration }\n          then: { action: task.dispatch }\n        - on: { event: user-intent, id: task-change }\n          when: { answers.kind: addition }\n          then: { action: task.create }\n  - id: verification\n    type: agent\n    dependsOn: [implementation]\n    lifecycle:\n      routing:\n        - when: { 'result.status': passed }\n          then: { action: node.complete }\n`);
     const flow = await loadFlow(root, 'demo');
     const ordered = orderFlowNodeFields(flow);
     const routes = ordered.nodes[1].lifecycle.routing;

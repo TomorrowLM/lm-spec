@@ -125,9 +125,10 @@ nodes:
                 - { value: subagent, label: 子代理执行 }
               when: { answers.changeKind: addition }
       routing:
-        - trigger: 实施任务拆分方案确认后，将任务登记到当前节点。
+        - id: implementation-task-registration
+          trigger: 实施任务拆分方案确认后，将任务登记到当前节点。
           then: { action: task.register }
-        - on: { event: task-ready }
+        - on: { event: task-ready, id: implementation-task-registration }
           then:
             action: task.dispatch
             input: { selection: per-task, default: answers.defaultExecution, allowed: [inline, subagent] }

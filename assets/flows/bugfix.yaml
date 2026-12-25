@@ -48,7 +48,8 @@ nodes:
       - bug-approval
     lifecycle:
       routing:
-        - trigger: 修复任务拆分方案确认后，将每项任务登记到修复实现节点。
+        - id: fix-task-registration
+          trigger: 修复任务拆分方案确认后，将每项任务登记到修复实现节点。
           then:
             action: task.register
             input: { targetNode: fix-implementation }
@@ -110,7 +111,7 @@ nodes:
                 - { value: subagent, label: 子代理执行 }
               when: { answers.changeKind: addition }
       routing:
-        - on: { event: task-ready }
+        - on: { event: task-ready, id: fix-task-registration }
           then:
             action: task.dispatch
             input: { selection: per-task, default: answers.defaultExecution, allowed: [inline, subagent] }

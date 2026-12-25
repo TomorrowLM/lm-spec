@@ -161,7 +161,7 @@ export async function commandTaskAdd(root: string, parsed: ParsedArgs): Promise<
     const alreadyCreated = prepared.ledger.tasks.find(task => task.origin?.requestId === request.id);
     if (alreadyCreated) {
       await consumeTaskRequest(root, context, request.id);
-      output({ message: `请求已关联任务：${alreadyCreated.id}`, requestId: request.id, taskId: alreadyCreated.id });
+      output({ message: `请求已关联任务：${alreadyCreated.id}`, requestId: request.id, taskId: alreadyCreated.id, sourceRouteId: alreadyCreated.sourceRouteId ?? null });
       return;
     }
     await assertDesignDocumentUpdated(root, request);
@@ -217,6 +217,7 @@ export async function commandTaskList(root: string, parsed: ParsedArgs): Promise
   output(tasks.map(task => ({
     id: task.id,
     node: task.nodeId,
+    sourceRouteId: task.sourceRouteId ?? null,
     title: task.title,
     status: task.status,
     ...(hasFlag(parsed.flags, 'full') ? {
@@ -401,7 +402,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
     includeResources: task.execution?.mode !== 'subagent', resources: node.resources?.items ?? [], taskRequestPrompt });
   if (inline) {
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
-    output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, resources:node.resources?.items, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
+    output({ message: `已标记为内联执行：${taskId}`, taskId, sourceRouteId: task.sourceRouteId ?? null, runId, briefFile: briefRelative, resources:node.resources?.items, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
     return;
   }
   requireDispatchAgent(kind);
@@ -415,7 +416,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   if (selectedAdapter.prepareSubagentHandoff && handoffRequest) {
     const handoff = await selectedAdapter.prepareSubagentHandoff(handoffRequest);
     if (handoff) {
-      output({ message: `已准备原生子代理任务包：${taskId}`, executor: `${kind}-native-subagent`, runId,
+      output({ message: `已准备原生子代理任务包：${taskId}`, taskId, sourceRouteId: task.sourceRouteId ?? null, executor: `${kind}-native-subagent`, runId,
         tool: handoff.tool, arguments: handoff.arguments, briefFile: briefRelative, files, ...handoff.metadata, instructions: handoff.instructions });
       return;
     }
@@ -425,12 +426,12 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
     request: { workspaceRoot: agentWorkspaceRoot, prompt: handoffRequest?.prompt ?? prompt, files: [...new Set([...files, ...(handoffRequest?.files ?? [])])],
       sessionId: taskSession(task)?.sessionId, ...(handoffRequest ? { resourceContext: handoffRequest.resourceContext } : {}) } });
   if (launch.status === 'blocked') {
-    output({ message: `任务未启动：${taskId}`, reason: launch.reason, briefFile: briefRelative,
+    output({ message: `任务未启动：${taskId}`, taskId, sourceRouteId: task.sourceRouteId ?? null, reason: launch.reason, briefFile: briefRelative,
       ...(launch.startError ? { note: '任务已记为 blocked；确认宿主可用后 lm-spec task resume 继续，或重新派发。' } : {}) });
     process.exitCode = 1;
     return;
   }
-  output({ message: `已派发：${taskId}`, runId, executor: kind, briefFile: briefRelative, sessionRef: launch.sessionRef, note: '启动成功不等于任务完成；等待子 Agent 回写 submit，主 Agent 再用 review 判定 reviewed。' });
+  output({ message: `已派发：${taskId}`, taskId, sourceRouteId: task.sourceRouteId ?? null, runId, executor: kind, briefFile: briefRelative, sessionRef: launch.sessionRef, note: '启动成功不等于任务完成；等待子 Agent 回写 submit，主 Agent 再用 review 判定 reviewed。' });
 }
 
 export async function commandSubmit(root: string, parsed: ParsedArgs): Promise<void> {

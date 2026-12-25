@@ -43,12 +43,12 @@ async function workspace() {
   await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
   await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
     'version: 2', 'name: standard', 'nodes:',
-    '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }',
+    '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    lifecycle: { routing: [{ id: discovery-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }',
     '    outputs:', '      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }',
     '  - id: discovery-approval', '    name: 需求确认', '    type: human', '    dependsOn: [discovery]', '    lifecycle: { start: { interactions: [{ id: confirmed, type: confirm, label: 需求确认, required: true }] } }',
-    '  - id: design-and-plan', '    name: 技术方案与实施计划', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: [discovery-approval]',
+    '  - id: design-and-plan', '    name: 技术方案与实施计划', '    type: agent', '    lifecycle: { routing: [{ id: design-plan-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: [discovery-approval]',
     '  - id: plan-approval', '    name: 方案确认', '    type: human', '    dependsOn: [design-and-plan]', '    lifecycle: { start: { interactions: [{ id: confirmed, type: confirm, label: 方案确认, required: true }] } }',
-    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: [plan-approval]', '',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { routing: [{ id: implementation-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: [plan-approval]', '',
   ].join('\n'));
   return root;
 }
@@ -208,7 +208,7 @@ test('sources 声明的必填记录字段缺失时 L12 报告，补齐后不再�
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
       'version: 2', 'name: standard', 'nodes:',
-      '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: []',
+      '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    lifecycle: { routing: [{ id: discovery-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: []',
       '    sources:', '      - { kind: api, required: true, record: [tool, source, result] }',
       '  - id: discovery-approval', '    name: 需求确认', '    type: human', '    dependsOn: [discovery]', '    lifecycle: { start: { interactions: [{ id: confirmed, type: confirm, label: 需求确认, required: true }] } }', '',
     ].join('\n'));
@@ -359,8 +359,8 @@ test('用户返工请求不能挂到目标 task 所属节点之外', async () =>
     const flowFile = path.join(root, '.spec', 'flows', 'standard.yaml');
     await writeFile(flowFile, [
       'version: 2', 'name: standard', 'nodes:',
-      '  - id: discovery', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }',
-      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '',
+      '  - id: discovery', '    type: agent', '    lifecycle: { routing: [{ id: discovery-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }',
+      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ id: implementation-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }', '',
     ].join('\n'));
     cli(root, 'task', 'start', 'wrong-rework-node', '--title', '返工节点校验');
     const id = await changeId(root);
@@ -397,7 +397,7 @@ test('外部返工达到 maxAttempts 时先阻止，不会启动 DSH 进程', as
   try {
     const flowFile = path.join(root, '.spec', 'flows', 'standard.yaml');
     const flowText = await readFile(flowFile, 'utf8');
-    await writeFile(flowFile, flowText.replace('    type: agent\n    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    type: agent\n    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }\n    maxAttempts: 1'));
+    await writeFile(flowFile, flowText.replace('    type: agent\n    lifecycle: { routing: [{ id: discovery-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    type: agent\n    lifecycle: { routing: [{ id: discovery-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }\n    maxAttempts: 1'));
     cli(root, 'task', 'start', 'rework-cap', '--title', '返工上限');
     const id = await changeId(root);
     cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
@@ -887,7 +887,7 @@ test('DSH 环境输出简报与技能路径，不重复嵌入技能正文', asyn
     await writeFile(path.join(root, '.agents', 'skills', 'test-skill', 'SKILL.md'), '# Skill injection evidence\n');
     await writeFile(path.join(root, '.spec', 'flows', 'handoff.yaml'), [
       'version: 2', 'name: handoff', 'title: Native handoff test', 'nodes:',
-      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    resources: { mode: all, items: [{ type: skill, name: test-skill }] }',
+      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ id: implementation-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    resources: { mode: all, items: [{ type: skill, name: test-skill }] }',
       '    instructions: Implement the task.', '',
     ].join('\n'));
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
@@ -939,7 +939,7 @@ test('Codex 子代理派发传递技能文件路径，保留 starting 直到宿�
     await writeFile(path.join(root, '.agents', 'skills', 'test-skill', 'SKILL.md'), '# TDD injection evidence\n');
     await writeFile(path.join(root, '.spec', 'flows', 'handoff.yaml'), [
       'version: 2', 'name: handoff', 'title: Codex handoff test', 'nodes:',
-      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }',
+      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ id: implementation-task-registration, trigger: 任务方案确认后登记, then: { action: task.register } }] }',
       '    resources: { mode: all, items: [{ type: skill, name: test-skill }, { type: mcp, name: yunxiao, tools: [get_work_item], required: true, instructions: 查询云效任务 }] }',
       '    instructions: Implement the task.', '',
     ].join('\n'));

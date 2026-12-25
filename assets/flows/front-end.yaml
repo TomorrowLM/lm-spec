@@ -108,7 +108,8 @@ nodes:
       - p2-approval
     lifecycle:
       routing:
-        - trigger: 任务拆分方案确认后，将每项任务登记到编码实现节点。
+        - id: implementation-task-registration
+          trigger: 任务拆分方案确认后，将每项任务登记到编码实现节点。
           then:
             action: task.register
             input: { targetNode: p4-implement }
@@ -173,7 +174,7 @@ nodes:
                 - { value: subagent, label: 子代理执行 }
               when: { answers.changeKind: addition }
       routing:
-        - on: { event: task-ready }
+        - on: { event: task-ready, id: implementation-task-registration }
           then:
             action: task.dispatch
             input: { selection: per-task, default: answers.defaultExecution, allowed: [inline, subagent] }

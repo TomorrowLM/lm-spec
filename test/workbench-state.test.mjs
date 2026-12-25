@@ -19,7 +19,7 @@ test('工作台按 tasks.execution.agent 多重分类项目并从账本汇总 De
       'output: { root: docs, features: { dir: features }, design: { dir: design, ledger: tasks.json } }', '',
     ].join('\n'));
     await writeFile(path.join(root, '.spec', 'flows', 'demo.yaml'), [
-      'version: 2', 'name: demo', 'nodes:', '  - id: build', '    name: Build', '    type: agent', '    lifecycle: { routing: [{ on: { event: task-ready }, then: { action: task.dispatch } }] }', '',
+      'version: 2', 'name: demo', 'nodes:', '  - id: build', '    name: Build', '    type: agent', '    lifecycle: { routing: [{ id: build-task-registration, trigger: 已确认任务方案后登记任务, then: { action: task.register } }, { on: { event: task-ready, id: build-task-registration }, then: { action: task.dispatch } }] }', '',
     '  - id: review', '    name: Review', '    type: human', '    dependsOn: [build]', '    lifecycle: { start: { interactions: [{ id: confirmed, type: confirm, label: Review, required: true }] } }', '',
     '  - id: finish', '    name: Finish', '    type: agent', '    dependsOn: [review]', '',
     ].join('\n'));

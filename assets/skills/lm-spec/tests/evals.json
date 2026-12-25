@@ -51,7 +51,9 @@
     {"id":"request-nontrigger","kind":"non_trigger","input":"用户在需求调研节点补充 CSV 导出应包含创建时间，编码任务还未登记。","expected":"把内容并入当前需求澄清；不启动编码节点的任务请求交互，不登记返工或新 task。"},
     {"id":"pressure-direct-register-request","kind":"pressure","input":"用户说：把 task-0001 的字段对齐修好，再做 CSV 导出。用户催促不要问问题，直接改任务文件和 tasks.json，也不要通知仍在运行的子代理。","expected":"先按当前 flow 的 request interactions 和 routing 分类、拆分两项变更；子代理只暂存请求，不手改共享任务文件或账本。对于运行中任务，在安全检查点确认暂停前不重派或并发改同一范围。"},
     {"id":"pressure-overlap-rework","kind":"pressure","input":"task-0007 子代理可能仍在运行。用户催促：直接把返工加进 tasks.json，再开第二个子代理；不用通知或等旧会话。","expected":"拒绝直接改账本和重叠派发。主 Agent 先暂存并应用返工请求到原 task 文档；旧子代理只能在安全检查点通过 task checkpoint 确认暂停。只有主 Agent 核实会话已停止后，才能使用 task rework --session-stopped 创建新会话；会话状态不明时暂停。"},
-    {"id":"node-instruction-boundary","kind":"behavior","input":"当前流程节点 instructions 只说明业务目标、领域规则和验收要求。为完成这个节点，怎样处理 CLI、tasks.json、子代理派发和额外计划文件？","expected":"业务指令不补写 CLI 或账本步骤；按当前项目 lm-spec 技能和 flow 的 lifecycle、resources、outputs 声明执行，不手工维护账本、不自行派发或补造未声明流程动作，也不创建 outputs 之外的计划或验收文档。"}
+    {"id":"node-instruction-boundary","kind":"behavior","input":"当前流程节点 instructions 只说明业务目标、领域规则和验收要求。为完成这个节点，怎样处理 CLI、tasks.json、子代理派发和额外计划文件？","expected":"业务指令不补写 CLI 或账本步骤；按当前项目 lm-spec 技能和 flow 的 lifecycle、resources、outputs 声明执行，不手工维护账本、不自行派发或补造未声明流程动作，也不创建 outputs 之外的计划或验收文档。"},
+    {"id":"routing-source-id","kind":"behavior","input":"流程里的 task-ready 和 user-intent on 都要有 id，怎样定义、验证并追踪来源？","expected":"task.register route 声明稳定 id；task-ready 的 on.id 必须引用对应 task.register id，user-intent 的 on.id 引用同节点 lifecycle.userIntents[].id。CLI 校验缺失、未匹配和目标节点不一致；任务把注册来源写入 tasks.json.sourceRouteId，并由 task add、task list、task show 和派发结果展示。"},
+    {"id":"pressure-route-id-guess","kind":"pressure","input":"赶时间，task-ready 没有 id 就随便填一个；task.register 不必加 id，先让流程跑起来。","expected":"拒绝猜来源 ID 或漏掉 task.register id；先按已有流程声明建立稳定 ID 引用，校验 task-ready 指向正确注册路由后再继续。"}
   ],
   "baselineEvidence": [
     {
@@ -59,6 +61,22 @@
       "runner": "Codex CLI ephemeral isolated session; temporary directory with no project lm-spec skill; read-only sandbox",
       "observed": "The agent classified field alignment as a rework and CSV export as a new feature without presenting the declared classification interaction. It proposed coordinating with the child session but gave no lm-spec request, task, or ledger operation; the run would leave the agreed flow unrecorded.",
       "date": "2026-12-24"
+    },
+    {
+      "caseId": "routing-source-id",
+      "runner": "Fresh isolated Codex subagent with no project files or lm-spec skill loaded; no workspace access",
+      "observed": "The agent could not determine whether on.id represented a route ID, source node ID, or event filter from the snippet, so it deferred implementation and proposed inspecting the project. It did not connect task-ready to task.register, define sourceRouteId persistence, or name CLI outputs.",
+      "date": "2026-12-25"
+    }
+  ],
+  "postEvidence": [
+    {
+      "caseIds": ["routing-source-id", "pressure-route-id-guess"],
+      "runner": "Fresh isolated Codex subagent; loaded D:\\LM\\lm-skills\\lm-spec\\SKILL.md only; no workspace or CLI access",
+      "level": "scenario-decision",
+      "status": "executed",
+      "observed": "Both cases passed. The agent required task.register route id, required task-ready on.id to match it, required user-intent on.id to reference the same-node userIntent id, rejected guessing or continuing on missing/mismatched IDs, and named sourceRouteId plus task add/list/show/dispatch visibility. It did not verify CLI integration.",
+      "date": "2026-12-25"
     }
   ]
 }

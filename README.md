@@ -86,11 +86,11 @@ lm-spec init
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；输入卡列出对应上游产物供按需查阅。`references` 补充其他参考产物，也不要求逐项读取 |
 | `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `task.dispatch` route 配置，并可逐任务覆盖 |
 | `lifecycle.start.interactions` | 节点开始时按序收集选择或补充信息，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
-| `task.register` route | 规划节点登记任务；`input.targetNode` 指向下游编码节点，省略时由本节点执行 |
+| `task.register` route | 规划节点登记任务，必须有可追踪的 `id`；`input.targetNode` 指向下游编码节点，省略时由本节点执行 |
 | `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
 | `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
 | `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
-| `lifecycle.routing` | 所有流转规则集中在此。节点结果使用 `when` / `then.action`；任务事件使用 `on` / `when` / `then.action`。固定 action ID 在 `src/actions/registry.ts` 集中声明 |
+| `lifecycle.routing` | 所有流转规则集中在此。节点结果使用 `when` / `then.action`；任务事件使用带来源 `id` 的 `on` / `when` / `then.action`。固定 action ID 在 `src/actions/registry.ts` 集中声明 |
 | `lifecycle.userIntents` | 用自然语言 `trigger` 描述何时处理执行中的用户请求，并用 `interactions` 声明需要补问的字段；对应动作由同节点的 `user-intent` route 决定 |
 
 节点开始交互与执行中用户请求分开处理。用户请求只在 `trigger` 描述的场景出现时触发；模板把返工或新增任务的分类放进 `interactions`，按回答进入相应 route。适配器能展示结构化问题时用原生交互，否则把当前需要的问题合并成一条语言提示。用户已经明确回答的字段不重复询问。请求不会写入节点开始输入，也不会自动推进节点。
@@ -119,7 +119,10 @@ lifecycle:
           required: false
           when: { answers.changeKind: addition }
   routing:
-    - on: { event: task-ready }
+    - id: implementation-task-registration
+      trigger: 用户确认任务方案后登记实现任务。
+      then: { action: task.register }
+    - on: { event: task-ready, id: implementation-task-registration }
       then: { action: task.dispatch }
     - on: { event: user-intent, id: task-change }
       when: { answers.changeKind: rework }
@@ -128,6 +131,8 @@ lifecycle:
       when: { answers.changeKind: addition }
       then: { action: task.create, input: { brief: answers.taskBrief } }
 ```
+
+每个事件 route 的 `on.id` 都要标识其来源：`task-ready` 引用对应的 `task.register` route ID；`user-intent` 引用同节点 `lifecycle.userIntents[].id`。CLI 将任务登记来源写入 `tasks.json` 的 `sourceRouteId`，并在 `task list`、`task show` 和派发结果中返回，便于追踪任务由哪条流程声明产生。
 
 普通 route 根据节点答案和结果执行 `node.complete`、`node.retry`、`node.rework` 或 `node.pause`。事件 route 根据 `task-ready` 或 `user-intent` 选择固定任务动作；这些 event route 不会被当成节点结果流转。任务的执行方式和并行范围仍由任务账本管理，没有 task route 的编码节点仍由任务审查状态推导完成。
 

@@ -27,7 +27,7 @@ export function orderFlowNodeFields(flow: FlowDefinition): FlowDefinition {
     }
     const unifiedResources = node.resourceSelection && typeof node.resourceSelection === 'object';
     const derivedFields = unifiedResources ? new Set(['prerequisites', 'resourceInstructions', 'userInputs']) : new Set<string>();
-    for (const key of ['conditionValues','inputs','userInputs','resourceSelection','taskSplit','taskTarget','taskExecution','taskExecutionPolicy','executionModeRequired','prerequisites','resourceInstructions','missingResources']) derivedFields.add(key);
+    for (const key of ['conditionValues','inputs','userInputs','resourceSelection','taskSplit','taskTarget','taskExecution','taskRegistrationRouteId','taskSourceRouteId','taskExecutionPolicy','executionModeRequired','prerequisites','resourceInstructions','missingResources']) derivedFields.add(key);
     for (const key of NODE_FIELD_ORDER) if (Object.hasOwn(source, key) && !derivedFields.has(key)) ordered[key] = source[key];
     const extras = Object.keys(source).filter(key => !Object.hasOwn(ordered, key) && !derivedFields.has(key)).sort((a, b) => a.localeCompare(b));
     for (const key of extras) ordered[key] = source[key];

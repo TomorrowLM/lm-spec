@@ -97,7 +97,17 @@ function validateIntentRouteWhen(intentId: string, when: unknown, fields: Map<st
   }
 }
 
-function validateTaskRouting(node: PlainObject, routing: PlainObject[], intents: Map<string, Map<string, PlainObject>>, fail: (message: string) => never): void {
+interface TaskRegistrationSource { sourceNodeId: string; targetNodeId: string; }
+interface TaskReadySourceRef { node: PlainObject; sourceRouteId: string; }
+
+function validateTaskRouting(
+  node: PlainObject,
+  routing: PlainObject[],
+  intents: Map<string, Map<string, PlainObject>>,
+  registrationSources: Map<string, TaskRegistrationSource>,
+  taskReadySources: TaskReadySourceRef[],
+  fail: (message: string) => never,
+): void {
   const seen = new Set<string>();
   const intentRouteCounts = new Map([...intents.keys()].map(intentId => [intentId, 0]));
   const routedSelectValues = new Map<string, Set<string>>();
@@ -112,7 +122,9 @@ function validateTaskRouting(node: PlainObject, routing: PlainObject[], intents:
     }
 
     if (then.action === ACTION_IDS.taskRegister) {
-      if (Object.keys(candidate).some(key => !['trigger', 'then'].includes(key))) fail('task.register 路由只支持文字 trigger 和 then');
+      if (Object.keys(candidate).some(key => !['id', 'trigger', 'then'].includes(key))) fail('task.register 路由只支持 id、文字 trigger 和 then');
+      if (typeof candidate.id !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(candidate.id)) fail('task.register 必须声明有效的来源 id');
+      if (registrationSources.has(candidate.id)) fail(`task.register 来源 id 重复：${candidate.id}`);
       if (node.type !== 'agent' || typeof candidate.trigger !== 'string' || !candidate.trigger.trim()) fail('task.register 需要 agent 节点和非空文字 trigger');
       if (registerRoute) fail('每个节点只能声明一条 task.register 路由');
       const input = then.input ?? {};
@@ -121,6 +133,8 @@ function validateTaskRouting(node: PlainObject, routing: PlainObject[], intents:
       }
       if (input.targetNode !== undefined && (typeof input.targetNode !== 'string' || !input.targetNode.trim())) fail('task.register input.targetNode 必须是节点 ID');
       registerRoute = candidate;
+      registrationSources.set(candidate.id, { sourceNodeId: String(node.id), targetNodeId: String(input.targetNode ?? node.id) });
+      node.taskRegistrationRouteId = candidate.id;
       node.taskSplit = true;
       if (input.targetNode !== undefined) node.taskTarget = input.targetNode;
       continue;
@@ -131,16 +145,19 @@ function validateTaskRouting(node: PlainObject, routing: PlainObject[], intents:
       if (Object.keys(candidate).some(key => !['on', 'when', 'then', 'trigger'].includes(key))) fail('lifecycle.routing 事件规则只支持 on、when、then 和文字 trigger');
       if (candidate.trigger !== undefined && (typeof candidate.trigger !== 'string' || !candidate.trigger.trim())) fail('routing.trigger 必须是非空文字');
       if (!on || typeof on !== 'object' || Array.isArray(on) || Object.keys(on).some(key => !['event', 'id'].includes(key))) {
-        fail('lifecycle.routing.on 必须只包含 event 和可选 id');
+        fail('lifecycle.routing.on 必须只包含 event 和 id');
       }
       const event = on.event;
-      const intentId = on.id;
+      const sourceId = on.id;
+      if (typeof sourceId !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(sourceId)) fail(`task-ready 或 user-intent 事件必须声明有效的来源 id：${String(event)}`);
       if (event === 'task-ready') {
-        if (intentId !== undefined || candidate.when !== undefined) fail('task-ready 事件不能声明 id 或 when');
+        if (candidate.when !== undefined) fail('task-ready 事件不能声明 when');
         if (node.type !== 'agent') fail('task-ready 事件只适用于 agent 节点');
         taskReadyRouteCount++;
         if (taskReadyRouteCount > 1) fail('task-ready 事件只能声明一条路由');
         if (then.action !== ACTION_IDS.taskDispatch) fail('task-ready 事件只能路由到 task.dispatch');
+        taskReadySources.push({ node, sourceRouteId: sourceId });
+        node.taskSourceRouteId = sourceId;
         const input = then.input ?? {};
         if (!input || typeof input !== 'object' || Array.isArray(input)
           || Object.keys(input).some(key => !['selection', 'default', 'allowed'].includes(key))) fail('task.dispatch input 只支持 selection、default 和 allowed');
@@ -158,6 +175,7 @@ function validateTaskRouting(node: PlainObject, routing: PlainObject[], intents:
         }
         node.taskExecution = true;
       } else if (event === 'user-intent') {
+        const intentId = sourceId;
         if (typeof intentId !== 'string' || !intents.has(intentId)) fail('user-intent 事件必须引用本节点 lifecycle.userIntents 的 id');
         validateIntentRouteWhen(intentId, candidate.when, intents.get(intentId)!, fail);
         intentRouteCounts.set(intentId, (intentRouteCounts.get(intentId) ?? 0) + 1);
@@ -221,6 +239,8 @@ function validateTaskRouting(node: PlainObject, routing: PlainObject[], intents:
 export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
   if (flow.version !== 2) throw Error(`流程 ${flow.name ?? ''} 只支持 version: 2`);
   const nodes = new Map(flow.nodes.map((n) => [n.id, n]));
+  const registrationSources = new Map<string, TaskRegistrationSource>();
+  const taskReadySources: TaskReadySourceRef[] = [];
   for (const node of flow.nodes) {
     const fail = (why: string): never => {
       throw Error('节点 ' + node.id + ' ' + why);
@@ -240,7 +260,7 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
         : new Map<string, Map<string, PlainObject>>();
       const routing = lifecycle.routing ?? [];
       if (!Array.isArray(routing)) fail('lifecycle.routing 必须是列表');
-      validateTaskRouting(node, routing as PlainObject[], intentFields, fail);
+      validateTaskRouting(node, routing as PlainObject[], intentFields, registrationSources, taskReadySources, fail);
       const nodeRoutes = routing.filter((route: unknown) => {
         if (!route || typeof route !== 'object' || Array.isArray(route)) return true;
         const then = (route as PlainObject).then;
@@ -375,6 +395,14 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
     node.userInputs = node.interactions ?? [];
     if (node.resources || node.type === 'agent')
       node.resourceSelection = selectionFor(items, node.resources?.mode ?? 'all', node.userInputs);
+  }
+  const usedTaskSources = new Set<string>();
+  for (const ref of taskReadySources) {
+    if (usedTaskSources.has(ref.sourceRouteId)) throw Error(`task-ready 来源 id 只能被一个执行节点引用：${ref.sourceRouteId}`);
+    usedTaskSources.add(ref.sourceRouteId);
+    const source = registrationSources.get(ref.sourceRouteId);
+    if (!source) throw Error(`task-ready 来源 id ${ref.sourceRouteId} 没有对应的 task.register 来源`);
+    if (source.targetNodeId !== ref.node.id) throw Error(`task-ready 来源 id ${ref.sourceRouteId} 指向 ${source.targetNodeId}，与当前执行节点 ${ref.node.id} 不匹配`);
   }
 }
 

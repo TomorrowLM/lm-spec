@@ -111,6 +111,7 @@ test('routing action 声明任务登记、派发策略和用户意图', () => {
         id: 'split', type: 'agent', dependsOn: [],
         lifecycle: {
           routing: [{
+            id: 'implementation-task-registration',
             trigger: '任务拆分确认后，将任务登记到实现节点。',
             then: { action: 'task.register', input: { targetNode: 'implement' } },
           }],
@@ -132,7 +133,7 @@ test('routing action 声明任务登记、派发策略和用户意图', () => {
               { id: 'taskBrief', type: 'textarea', label: '新增任务要求', when: { 'answers.changeKind': 'addition' } }],
           }],
           routing: [
-            { on: { event: 'task-ready' }, then: { action: 'task.dispatch', input: {
+            { on: { event: 'task-ready', id: 'implementation-task-registration' }, then: { action: 'task.dispatch', input: {
               selection: 'per-task', default: 'answers.defaultExecution', allowed: ['inline', 'subagent'],
             } } },
             { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'rework' },
@@ -151,6 +152,7 @@ test('routing action 声明任务登记、派发策略和用户意图', () => {
 
   compileProtocol(flow);
   assert.equal(flow.nodes[0].taskSplit, true);
+  assert.equal(flow.nodes[0].taskRegistrationRouteId, 'implementation-task-registration');
   assert.equal(flow.nodes[0].taskTarget, 'implement');
   assert.equal(flow.nodes[1].taskExecution, true);
   assert.deepEqual(flow.nodes[1].taskExecutionPolicy, {
@@ -158,6 +160,36 @@ test('routing action 声明任务登记、派发策略和用户意图', () => {
   });
   assert.equal(flow.nodes[1].lifecycle.userIntents[0].id, 'task-change');
   assert.deepEqual(flow.nodes[2].transitions, [{ when: { 'result.status': 'passed' }, action: 'complete' }]);
+});
+
+test('事件路由必须引用唯一且匹配的任务来源 ID', () => {
+  const makeFlow = (registrationId, taskReadyId) => ({
+    version: 2,
+    nodes: [
+      {
+        id: 'split', type: 'agent',
+        lifecycle: { routing: [{
+          id: registrationId,
+          trigger: '任务拆分方案确认后登记到实现节点。',
+          then: { action: 'task.register', input: { targetNode: 'implement' } },
+        }] },
+      },
+      {
+        id: 'implement', type: 'agent', dependsOn: ['split'],
+        lifecycle: { routing: [{
+          on: { event: 'task-ready', id: taskReadyId },
+          then: { action: 'task.dispatch' },
+        }] },
+      },
+    ],
+  });
+
+  const flow = makeFlow('implementation-tasks', 'implementation-tasks');
+  assert.doesNotThrow(() => compileProtocol(flow));
+  assert.equal(flow.nodes[1].taskSourceRouteId, 'implementation-tasks');
+  assert.throws(() => compileProtocol(makeFlow(undefined, 'implementation-tasks')), /task\.register.*id/);
+  assert.throws(() => compileProtocol(makeFlow('implementation-tasks', undefined)), /task-ready.*id/);
+  assert.throws(() => compileProtocol(makeFlow('different-source', 'implementation-tasks')), /来源.*implementation-tasks/);
 });
 
 test('lifecycle.userIntents 使用文字触发、结构化交互和固定 task routing 动作', () => {
@@ -175,7 +207,8 @@ test('lifecycle.userIntents 使用文字触发、结构化交互和固定 task r
         ],
       }],
       routing: [
-        { on: { event: 'task-ready' }, then: { action: 'task.dispatch' } },
+        { id: 'implementation-task-registration', trigger: '用户确认任务方案后登记任务。', then: { action: 'task.register' } },
+        { on: { event: 'task-ready', id: 'implementation-task-registration' }, then: { action: 'task.dispatch' } },
         { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'rework' }, then: { action: 'task.rework', input: { taskIds: 'answers.taskIds' } } },
         { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'addition' }, then: { action: 'task.create', input: { brief: 'answers.taskBrief' } } },
       ],
@@ -185,7 +218,7 @@ test('lifecycle.userIntents 使用文字触发、结构化交互和固定 task r
   assert.doesNotThrow(() => compileProtocol({ version: 2, nodes: [node] }));
   assert.equal(node.lifecycle.userIntents[0].trigger, '用户在编码节点执行期间提出新要求、返工要求或范围调整时触发。');
   assert.deepEqual(node.transitions, []);
-  assert.equal(node.lifecycle.routing[0].then.action, 'task.dispatch');
+  assert.equal(node.lifecycle.routing.find(route => route.on?.event === 'task-ready')?.then.action, 'task.dispatch');
   const routedNode = {
     id: 'verification', type: 'agent',
     lifecycle: { routing: [{ when: { 'result.status': 'passed' }, then: { action: 'node.complete' } }] },

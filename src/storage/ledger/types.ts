@@ -19,6 +19,10 @@ export interface FlowNode {
   history?: Partial<FlowNode>[];
   /** Planner node that can register implementation tasks; omitted when the task executes in the same node. */
   taskSplit?: boolean;
+  /** Public routing ID of the task.register declaration compiled from the flow. */
+  taskRegistrationRouteId?: string;
+  /** Public routing ID consumed by this node's task-ready declaration. */
+  taskSourceRouteId?: string;
   /** Implementation node that owns tasks registered by a taskSplit planner. */
   taskTarget?: string;
   /** Node whose status is derived from its implementation tasks. */
@@ -89,7 +93,7 @@ export interface TaskOrigin {
   reportedFrom: { kind: 'main' | 'subagent'; taskId?: string; runId?: string };
   designFile: string;
 }
-export interface TaskInput { id: string; nodeId: string; title: string; dependsOn: string[]; executor?: string; resultFile: string; task?: string; writeScope?: string[]; execution?: { mode: 'inline' | 'subagent'; agent: string; parallel?: boolean; source?: 'node-default' }; resources?: string[]; maxAttempts?: number; origin?: TaskOrigin; }
+export interface TaskInput { id: string; nodeId: string; title: string; dependsOn: string[]; executor?: string; resultFile: string; task?: string; sourceRouteId?: string; writeScope?: string[]; execution?: { mode: 'inline' | 'subagent'; agent: string; parallel?: boolean; source?: 'node-default' }; resources?: string[]; maxAttempts?: number; origin?: TaskOrigin; }
 export interface TaskExecutionHistory { changedAt: string; note: string; previousExecution: TaskInput['execution']; previousWriteScope?: string[]; }
 export interface Iteration { attempt: number; resultFile: string; verdict?: Verdict; reviewNote?: string; }
 export interface TaskResetRecord { from: TaskStatus; to: 'pending'; resetAt: string; note: string; previousRunId?: string; previousDiagnostic?: string; }

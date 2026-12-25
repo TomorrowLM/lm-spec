@@ -88,9 +88,10 @@ function actionInstructions(input: {
     : '';
   const lines: string[] = [];
   if (actions.has(ACTION_IDS.taskDispatch)) {
+    const sourceId = input.routes.find(route => isRecord(route.on) && route.on.event === 'task-ready')?.on?.id;
     lines.push(input.sourceTaskId
       ? '- task.dispatch 由主 Agent 处理；子代理不得派发其他任务。'
-      : '- task-ready → task.dispatch：对 CLI 调度器返回的每个就绪任务执行 `lm-spec task dispatch <taskId>`；先确认依赖已 review，不自行扩大并行范围。');
+      : `- task-ready（来源 ID：${String(sourceId ?? '缺失')}）→ task.dispatch：对 CLI 调度器返回的每个就绪任务执行 lm-spec task dispatch <taskId>；先确认依赖已 review，不自行扩大并行范围。`);
   }
   if (actions.has(ACTION_IDS.taskRework)) {
     lines.push(
@@ -164,7 +165,8 @@ export function renderTaskIntentPrompt(input: {
   }
 
   if (taskReadyRoutes.length && !input.sourceTaskId) {
-    lines.push('', '### task-ready → task.dispatch', '- 调度器报告有可执行 task 时，按此固定动作派发；依赖、执行方式和并行范围仍由任务账本决定。');
+    const sourceIds = taskReadyRoutes.map(route => isRecord(route.on) ? String(route.on.id ?? 'missing') : 'missing');
+    lines.push('', `### task-ready（来源 ID：${sourceIds.join(', ')}）→ task.dispatch`, '- 调度器报告有可执行 task 时，按此固定动作派发；依赖、执行方式和并行范围仍由任务账本决定。');
   }
   return lines;
 }

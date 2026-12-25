@@ -96,6 +96,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
   } else if (operation.type === 'addTask') {
     const task = operation.task;
     assertString(task.id, 'task.id'); assertString(task.nodeId, 'task.nodeId'); assertString(task.title, 'task.title');
+    if (task.sourceRouteId !== undefined && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(task.sourceRouteId)) throw new Error('task.sourceRouteId 无效');
     if (!task.execution) assertString(task.executor, 'task.executor'); assertString(task.resultFile, 'task.resultFile');
     if (!/^[A-Za-z0-9_-]+$/.test(task.id)) throw new Error('任务 ID 只能使用字母、数字、下划线和短横线');
     if (ledger.tasks.some(item => item.id === task.id)) throw new Error(`任务 ID 重复：${task.id}`);

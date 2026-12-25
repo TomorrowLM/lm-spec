@@ -10,7 +10,7 @@ import { runOperation } from '../runtime/client.js';
 import { nextTaskId } from './id.js';
 import { taskBrief } from '../prompts/task-brief.js';
 
-export interface PreparedTaskNode { node: PlainObject; planner: PlainObject; ledger: Ledger; ledgerPath: string }
+export interface PreparedTaskNode { node: PlainObject; planner: PlainObject; ledger: Ledger; ledgerPath: string; sourceRouteId?: string }
 export interface TaskCreationInput {
   nodeId: string; title: string; id?: string; dependsOn: string[]; resources: string[];
   writeScope: string[]; agent: string; manual: boolean; mode?: 'inline' | 'subagent'; parallel: boolean; bugIds?: string[];
@@ -31,11 +31,14 @@ export async function prepareTaskNode(root: string, context: DesignContext, node
   const nodeView = (await deriveProjectFlowView(root, context, ledger)).nodes.find(item => item.id === nodeId);
   if (!nodeView || !['ready', 'running'].includes(nodeView.status)) throw new Error(`节点 ${nodeId} 当前为 ${nodeView?.status ?? 'pending'}，前置未满足，不能建任务`);
   if (node.taskTarget) assertNodeInputsComplete(ledger,nodeId);
-  return { node: target, planner: node, ledger, ledgerPath: relative };
+  const sourceRouteId = typeof target.taskSourceRouteId === 'string'
+    ? target.taskSourceRouteId
+    : typeof node.taskRegistrationRouteId === 'string' ? node.taskRegistrationRouteId : undefined;
+  return { node: target, planner: node, ledger, ledgerPath: relative, sourceRouteId };
 }
 
 /** Create the editable task brief and register the task in the ledger. */
-export async function createTask(root: string, context: DesignContext, prepared: PreparedTaskNode, input: TaskCreationInput): Promise<{ message: string; taskFile: string; resultFile: string; ledgerRevision: number }> {
+export async function createTask(root: string, context: DesignContext, prepared: PreparedTaskNode, input: TaskCreationInput): Promise<{ message: string; taskFile: string; resultFile: string; ledgerRevision: number; sourceRouteId?: string }> {
   const bugIds = input.bugIds ?? [];
   if (new Set(bugIds).size !== bugIds.length) throw new Error('--bugs 中不能重复指定 Bug ID');
   for (const bugId of bugIds) {
@@ -76,6 +79,7 @@ export async function createTask(root: string, context: DesignContext, prepared:
       task: {
         id: taskId, nodeId: prepared.node.id, title: input.title, dependsOn: input.dependsOn,
         resultFile, resources: input.resources, writeScope: input.writeScope, task: taskFile,
+        ...(prepared.sourceRouteId ? { sourceRouteId: prepared.sourceRouteId } : {}),
         ...(input.origin ? { origin: input.origin } : {}),
         execution: {
           mode, agent, parallel: input.parallel,
@@ -88,5 +92,6 @@ export async function createTask(root: string, context: DesignContext, prepared:
     if (!latest?.tasks.some(item => item.id === taskId)) await rm(taskAbsolute, { force: true });
     throw error;
   }
-  return { message: `任务已登记：${taskId}`, taskFile, resultFile, ledgerRevision: created.revision };
+  return { message: `任务已登记：${taskId}`, taskFile, resultFile, ledgerRevision: created.revision,
+    ...(prepared.sourceRouteId ? { sourceRouteId: prepared.sourceRouteId } : {}) };
 }

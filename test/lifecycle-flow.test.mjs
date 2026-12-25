@@ -34,7 +34,8 @@ nodes:
     type: agent
     lifecycle:
       routing:
-        - trigger: 拆分方案确认后登记任务。
+        - id: implementation-task-registration
+          trigger: 拆分方案确认后登记任务。
           then: { action: task.register, input: { targetNode: implement } }
     instructions: 登记任务。
   - id: implement
@@ -52,7 +53,7 @@ nodes:
               - { value: inline, label: 当前主 Agent 执行 }
               - { value: subagent, label: 派给子代理执行 }
       routing:
-        - on: { event: task-ready }
+        - on: { event: task-ready, id: implementation-task-registration }
           then: { action: task.dispatch, input: { selection: per-task, default: answers.defaultExecution, allowed: [inline, subagent] } }
       completion:
         mode: all-tasks-reviewed
@@ -65,6 +66,7 @@ nodes:
     assert.equal(started.status, 0, started.text);
     const added = cli(root, 'task', 'add', 'split', '--title', '默认执行方式 task');
     assert.equal(added.status, 0, added.text);
+    assert.equal(added.json.sourceRouteId, 'implementation-task-registration');
     const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
     assert.equal(cli(root, 'node', 'complete', 'split').status, 0);
 
@@ -78,9 +80,12 @@ nodes:
     const dispatched = cli(root, 'task', 'dispatch', taskId);
     assert.equal(dispatched.status, 0, dispatched.text);
     assert.match(dispatched.text, /已标记为内联执行/);
+    assert.equal(dispatched.json.sourceRouteId, 'implementation-task-registration');
     const shown = cli(root, 'task', 'show', taskId);
     assert.equal(shown.status, 0, shown.text);
     assert.equal(shown.json.task.execution.mode, 'inline');
+    assert.equal(shown.json.task.sourceRouteId, 'implementation-task-registration');
+    assert.equal(cli(root, 'task', 'list').json[0].sourceRouteId, 'implementation-task-registration');
 
     await mkdir(path.dirname(path.join(root, shown.json.task.resultFile)), { recursive: true });
     await writeFile(path.join(root, shown.json.task.resultFile), '# 任务结果\n已完成。\n', 'utf8');
@@ -142,7 +147,8 @@ nodes:
     type: agent
     lifecycle:
       routing:
-        - trigger: 拆分方案确认后登记任务。
+        - id: implementation-task-registration
+          trigger: 拆分方案确认后登记任务。
           then: { action: task.register, input: { targetNode: implement } }
   - id: implement
     name: 执行任务
@@ -157,7 +163,7 @@ nodes:
             required: true
             options: [{ value: subagent, label: 子代理 }]
       routing:
-        - on: { event: task-ready }
+        - on: { event: task-ready, id: implementation-task-registration }
           then: { action: task.dispatch, input: { selection: per-task, default: answers.defaultExecution, allowed: [subagent] } }
       completion: { mode: all-tasks-reviewed }
 `, 'utf8');
