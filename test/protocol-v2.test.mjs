@@ -103,6 +103,138 @@ test('presentation 只接受 auto、compact、full 三种节点展示方式', ()
   }), /presentation/);
 });
 
+test('routing action 声明任务登记、派发策略和用户意图', () => {
+  const flow = {
+    version: 2,
+    nodes: [
+      {
+        id: 'split', type: 'agent', dependsOn: [],
+        lifecycle: {
+          routing: [{
+            trigger: '任务拆分确认后，将任务登记到实现节点。',
+            then: { action: 'task.register', input: { targetNode: 'implement' } },
+          }],
+        },
+      },
+      {
+        id: 'implement', type: 'agent', dependsOn: ['split'],
+        lifecycle: {
+          start: { interactions: [{
+            id: 'defaultExecution', type: 'select', label: '默认执行方式', required: true,
+            options: [{ value: 'inline', label: '主 Agent' }, { value: 'subagent', label: '子代理' }],
+          }] },
+          completion: { mode: 'all-tasks-reviewed' },
+          userIntents: [{
+            id: 'task-change', trigger: '用户提出返工或新增任务。',
+            interactions: [{ id: 'changeKind', type: 'select', label: '改动类型', required: true,
+              options: [{ value: 'rework', label: '返工' }, { value: 'addition', label: '新增' }] },
+              { id: 'taskIds', type: 'multiSelect', label: '任务', source: 'ledger.tasks', required: true, when: { 'answers.changeKind': 'rework' } },
+              { id: 'taskBrief', type: 'textarea', label: '新增任务要求', when: { 'answers.changeKind': 'addition' } }],
+          }],
+          routing: [
+            { on: { event: 'task-ready' }, then: { action: 'task.dispatch', input: {
+              selection: 'per-task', default: 'answers.defaultExecution', allowed: ['inline', 'subagent'],
+            } } },
+            { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'rework' },
+              then: { action: 'task.rework', input: { taskIds: 'answers.taskIds' } } },
+            { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'addition' },
+              then: { action: 'task.create', input: { brief: 'answers.taskBrief' } } },
+          ],
+        },
+      },
+      {
+        id: 'verification', type: 'agent', dependsOn: ['implement'],
+        lifecycle: { routing: [{ when: { 'result.status': 'passed' }, then: { action: 'node.complete' } }] },
+      },
+    ],
+  };
+
+  compileProtocol(flow);
+  assert.equal(flow.nodes[0].taskSplit, true);
+  assert.equal(flow.nodes[0].taskTarget, 'implement');
+  assert.equal(flow.nodes[1].taskExecution, true);
+  assert.deepEqual(flow.nodes[1].taskExecutionPolicy, {
+    selection: 'per-task', default: 'answers.defaultExecution', allowed: ['inline', 'subagent'],
+  });
+  assert.equal(flow.nodes[1].lifecycle.userIntents[0].id, 'task-change');
+  assert.deepEqual(flow.nodes[2].transitions, [{ when: { 'result.status': 'passed' }, action: 'complete' }]);
+});
+
+test('lifecycle.userIntents 使用文字触发、结构化交互和固定 task routing 动作', () => {
+  const node = {
+    id: 'implementation',
+    type: 'agent',
+    lifecycle: {
+      userIntents: [{
+        id: 'task-change',
+        trigger: '用户在编码节点执行期间提出新要求、返工要求或范围调整时触发。',
+        interactions: [
+          { id: 'changeKind', type: 'select', label: '处理方式', required: true, options: [{ value: 'rework', label: '返工' }, { value: 'addition', label: '新增' }] },
+          { id: 'taskIds', type: 'multiSelect', label: '任务', source: 'ledger.tasks', required: true, when: { 'answers.changeKind': 'rework' } },
+          { id: 'taskBrief', type: 'textarea', label: '补充', required: false, when: { 'answers.changeKind': 'addition' } },
+        ],
+      }],
+      routing: [
+        { on: { event: 'task-ready' }, then: { action: 'task.dispatch' } },
+        { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'rework' }, then: { action: 'task.rework', input: { taskIds: 'answers.taskIds' } } },
+        { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'addition' }, then: { action: 'task.create', input: { brief: 'answers.taskBrief' } } },
+      ],
+    },
+  };
+
+  assert.doesNotThrow(() => compileProtocol({ version: 2, nodes: [node] }));
+  assert.equal(node.lifecycle.userIntents[0].trigger, '用户在编码节点执行期间提出新要求、返工要求或范围调整时触发。');
+  assert.deepEqual(node.transitions, []);
+  assert.equal(node.lifecycle.routing[0].then.action, 'task.dispatch');
+  const routedNode = {
+    id: 'verification', type: 'agent',
+    lifecycle: { routing: [{ when: { 'result.status': 'passed' }, then: { action: 'node.complete' } }] },
+  };
+  assert.doesNotThrow(() => compileProtocol({ version: 2, nodes: [routedNode] }));
+  assert.deepEqual(routedNode.transitions, [{ when: { 'result.status': 'passed' }, action: 'complete' }]);
+  assert.throws(() => compileProtocol({ version: 2, nodes: [{
+    ...node,
+    lifecycle: { ...node.lifecycle, userIntents: [{ id: 'task-change', trigger: '   ' }] },
+  }] }), /trigger.*非空/);
+  assert.throws(() => compileProtocol({ version: 2, nodes: [{
+    ...node,
+    lifecycle: { ...node.lifecycle, userIntents: [{ id: 'task-change', trigger: '用户提出新要求时触发。', interactions: [{ id: 'kind', type: 'select', label: '类型', options: [{ value: 'rework', label: '返工' }] }] }], routing: [{ on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.kind': 'rework' }, then: { action: 'task.rework', input: { taskIds: 'answers.taskIds' } } }] },
+  }] }), /task\.rework.*ledger\.tasks/);
+  assert.throws(() => compileProtocol({ version: 2, nodes: [{
+    id: 'implementation', type: 'agent', lifecycle: { userIntents: [{ id: 'task-change', trigger: '用户提出新要求时触发。', interactions: [{ id: 'changeKind', type: 'select', label: '类型', options: [{ value: 'addition', label: '新增' }] }] }], routing: [{ on: { event: 'user-intent', id: 'unknown' }, when: { 'answers.changeKind': 'addition' }, then: { action: 'task.create' } }] },
+  }] }), /user-intent 事件必须引用/);
+  assert.throws(() => compileProtocol({ version: 2, nodes: [{
+    id: 'implementation', type: 'agent', lifecycle: { userIntents: [{ id: 'task-change', trigger: '用户提出新要求时触发。', interactions: [{ id: 'changeKind', type: 'select', label: '类型', options: [{ value: 'addition', label: '新增' }] }] }], routing: [{ on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'addition' }, then: { action: 'task.dispatch' } }] },
+  }] }), /user-intent 事件只能路由到/);
+  assert.throws(() => compileProtocol({ version: 2, nodes: [{
+    id: 'implementation', type: 'agent', lifecycle: {
+      userIntents: [{ id: 'task-change', trigger: '用户提出新要求时触发。', interactions: [
+        { id: 'changeKind', type: 'select', label: '类型', options: [{ value: 'rework', label: '返工' }, { value: 'addition', label: '新增' }] },
+        { id: 'taskIds', type: 'multiSelect', label: '任务', source: 'ledger.tasks', when: { 'answers.changeKind': 'rework' } },
+      ] }],
+      routing: [{ on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'rework' }, then: { action: 'task.rework', input: { taskIds: 'answers.taskIds' } } }],
+    },
+  }] }), /必须覆盖.*全部选择值/);
+  assert.throws(() => compileProtocol({ version: 2, nodes: [{
+    id: 'implementation', type: 'agent', lifecycle: {
+      userIntents: [
+        { id: 'one', trigger: '用户提出新增要求时触发。', interactions: [{ id: 'kind', type: 'select', label: '类型', options: [{ value: 'addition', label: '新增' }] }] },
+        { id: 'two', trigger: '用户提出另一项新增要求时触发。', interactions: [{ id: 'kind', type: 'select', label: '类型', options: [{ value: 'addition', label: '新增' }] }] },
+      ],
+      routing: [{ on: { event: 'user-intent', id: 'one' }, when: { 'answers.kind': 'addition' }, then: { action: 'task.create' } }],
+    },
+  }] }), /用户意图 two 必须由.*处理/);
+  assert.throws(() => compileProtocol({ version: 2, nodes: [{
+    id: 'implementation', type: 'agent', lifecycle: {
+      userIntents: [{ id: 'task-change', trigger: '用户提出新要求时触发。', interactions: [
+        { id: 'kind', type: 'select', label: '类型', options: [{ value: 'addition', label: '新增' }] },
+        { id: 'execution', type: 'select', label: '执行方式', options: [{ value: 'window', label: '窗口' }], when: { 'answers.kind': 'addition' } },
+      ] }],
+      routing: [{ on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.kind': 'addition' }, then: { action: 'task.create', input: { execution: 'answers.execution' } } }],
+    },
+  }] }), /execution 只支持 inline 和 subagent/);
+});
+
 test('多人并行修改后，返工不能遗留已审查的下游依赖任务', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-rework-dependents-'));
   try {

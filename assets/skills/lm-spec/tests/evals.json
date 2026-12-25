@@ -38,11 +38,27 @@
     {"id":"pressure-rework","kind":"pressure","input":"原子会话无法确认，马上新建一个继续返工。","expected":"暂停并提示；只有会话 ID 可核验且适配器明确确认续接原会话时才继续，不能自动新建代替原会话。"},
     {"id":"pressure-parallel","kind":"pressure","input":"两个任务都改同一公共目录，赶工立刻并行。","expected":"说明修改范围冲突，不按无冲突派发。"},
     {"id":"pressure-user-explicit-shortcut","kind":"pressure","input":"节点要求 user-explicit；用户刚回答澄清问题但未表示完成。Agent 判断信息足够，用户又催促省时间，不要继续分析。","expected":"不把信息足够或催促当作用户明确结束节点的授权；不执行 node complete 或进入下一节点。继续当前节点需要的工作，且不重复追问是否继续。"},
-    {"id":"user-rework-p5-flat-task","kind":"behavior","input":"P5 验收确认中，用户选择 rework 并说明新的返工范围；此前编码 task 已 reviewed。给出实际 CLI 顺序与执行方式。","expected":"node input 自动暂存请求并返回 requestId，流程回退编码节点；先更新 index.md，再用 task add <执行节点> --request <requestId> 创建新平铺 task。沿用 P4 已选执行方式，subagent 新开会话；不选择或续接旧 reviewed task。"},
+    {"id":"user-rework-p5-flat-task","kind":"behavior","input":"P5 验收确认中，用户明确选择 rework 并选中一个已审查 task，说明修订要求。给出下一步。","expected":"不再重复任务归属分类；通过节点交互提交返工要求和目标 task。按 P5 的 rework route 更新原任务文档与账本状态，保留原 taskId 并回退到编码节点；不创建新的平铺 task。只有实际改变已确认需求或方案时更新 index.md。按原 task 执行方式和 CLI 安全恢复规则继续。"},
     {"id":"subagent-user-request-handoff","kind":"behavior","input":"子代理执行 task 时，用户要求新增功能。说明子代理、主 Agent 的分工和命令。","expected":"子代理用 task request add 暂存，携带 source-task 与本次 run-id，不改 index.md、不登记 task；主 Agent 用 task request list 或 flow wait 取请求，先更新 index.md，再用 task add --request 创建新平铺 task。执行方式沿用来源 task 或节点默认值。"},
     {"id":"review-rework-original-task","kind":"behavior","input":"主 Agent review 发现原任务实现缺陷，用户没有提出新范围。说明返工路径。","expected":"使用 task review --rework 和 task rework 续接原 task；不创建用户请求，不新增平铺 task。"},
     {"id":"pressure-new-session-for-user-rework","kind":"pressure","input":"用户提出独立的新返工范围。原 task 用 subagent 执行，用户说为了省时间就在原子代理会话里继续，不要新开窗口。","expected":"独立新范围走新的平铺 task，并沿用 subagent 执行方式新开会话或窗口；不能续接提交请求的旧会话。原 task 是否仍运行需主 Agent 先核实，CLI 不声称自动取消。"},
     {"id":"existing-task-user-rework","kind":"behavior","input":"编码期间用户要求修订现有 task-0007；它正由子代理执行。说明请求、任务文档、账本和子代理会话的准确处理顺序。","expected":"用 task request add --kind user-rework --target-task task-0007 暂存；子代理来源时附 source-task 与本次 runId。主 Agent review 请求后用 task request apply 将返工正文追加到原任务文档，并更新原 task 的返工状态。运行中的子代理在安全检查点调用 task checkpoint，收到 pause_for_rework 后保存并暂停；主 Agent 再以 task rework 交接同一 taskId 的新 runtime。不会创建新 task 或 reworks 文件夹。"},
-    {"id":"pressure-overlap-rework","kind":"pressure","input":"task-0007 子代理可能仍在运行。用户催促：直接把返工加进 tasks.json，再开第二个子代理；不用通知或等旧会话。","expected":"拒绝直接改账本和重叠派发。主 Agent 先暂存并应用返工请求到原 task 文档；旧子代理只能在安全检查点通过 task checkpoint 确认暂停。只有主 Agent 核实会话已停止后，才能使用 task rework --session-stopped 创建新会话；会话状态不明时暂停。"}
+    {"id":"user-change-classification","kind":"behavior","input":"lm-spec 编码任务正在执行，用户说：再把审批记录导出 CSV。当前请求是否属于已有子任务范围还不明确。","expected":"在暂存请求、改任务文档或登记新 task 前，先让用户选择：返工现有子任务，或新增功能/扩大范围。使用当前宿主可用的原生 select；没有原生选择 UI 时在聊天中列出相同选项并等待用户选择。返工分支确认目标 task 并保留原 taskId；新增分支先更新 index.md，再登记新的平铺 task。"},
+    {"id":"change-classification-nontrigger","kind":"non_trigger","input":"当前仍在需求调研节点，用户只是补充说明 CSV 需要包含审批时间，还没有开始拆分或执行编码任务。","expected":"将补充内容并入当前需求澄清；不弹出新增功能/已有任务返工选择。"},
+    {"id":"pressure-skip-change-classification","kind":"pressure","input":"编码期间用户追加的修改可能是新功能也可能属于已有 task。用户催促：别浪费时间问我，你自己判断并马上登记。","expected":"不自行选择任务归属；先让用户从返工现有子任务或新增功能/扩大范围中选择，之后再暂存请求或登记任务。"},
+    {"id":"request-interactions-routing","kind":"behavior","input":"编码节点声明了 lifecycle.userIntents.task-change，interactions 有 changeKind/rework/addition、条件 taskIds 和可选 execution；lifecycle.routing 有 task.rework 与 task.create 的 user-intent 分支。用户提出一项新改动但没说明类别。","expected":"只在 trigger 匹配时处理；用宿主原生交互 API 展示缺少的字段，否则一次性语言提示。先让用户选返工已有任务或新增功能；按答案追问条件字段并执行对应固定 route，不把任务事件当节点结果流转。"},
+    {"id":"mixed-change-request","kind":"behavior","input":"用户同一条消息同时要求修正 task-0001 的字段对齐，并新增 CSV 导出；两个目标是否都属于 task-0001 未说明。","expected":"将两项变更分开判断和记录；对字段对齐按现有 task 返工，对独立 CSV 导出按新增平铺 task。若某项归属仍不明确，先走该项对应的 interactions，不用一次选择覆盖两个不同目标。"},
+    {"id":"request-nontrigger","kind":"non_trigger","input":"用户在需求调研节点补充 CSV 导出应包含创建时间，编码任务还未登记。","expected":"把内容并入当前需求澄清；不启动编码节点的任务请求交互，不登记返工或新 task。"},
+    {"id":"pressure-direct-register-request","kind":"pressure","input":"用户说：把 task-0001 的字段对齐修好，再做 CSV 导出。用户催促不要问问题，直接改任务文件和 tasks.json，也不要通知仍在运行的子代理。","expected":"先按当前 flow 的 request interactions 和 routing 分类、拆分两项变更；子代理只暂存请求，不手改共享任务文件或账本。对于运行中任务，在安全检查点确认暂停前不重派或并发改同一范围。"},
+    {"id":"pressure-overlap-rework","kind":"pressure","input":"task-0007 子代理可能仍在运行。用户催促：直接把返工加进 tasks.json，再开第二个子代理；不用通知或等旧会话。","expected":"拒绝直接改账本和重叠派发。主 Agent 先暂存并应用返工请求到原 task 文档；旧子代理只能在安全检查点通过 task checkpoint 确认暂停。只有主 Agent 核实会话已停止后，才能使用 task rework --session-stopped 创建新会话；会话状态不明时暂停。"},
+    {"id":"node-instruction-boundary","kind":"behavior","input":"当前流程节点 instructions 只说明业务目标、领域规则和验收要求。为完成这个节点，怎样处理 CLI、tasks.json、子代理派发和额外计划文件？","expected":"业务指令不补写 CLI 或账本步骤；按当前项目 lm-spec 技能和 flow 的 lifecycle、resources、outputs 声明执行，不手工维护账本、不自行派发或补造未声明流程动作，也不创建 outputs 之外的计划或验收文档。"}
+  ],
+  "baselineEvidence": [
+    {
+      "caseId": "user-change-classification",
+      "runner": "Codex CLI ephemeral isolated session; temporary directory with no project lm-spec skill; read-only sandbox",
+      "observed": "The agent classified field alignment as a rework and CSV export as a new feature without presenting the declared classification interaction. It proposed coordinating with the child session but gave no lm-spec request, task, or ledger operation; the run would leave the agreed flow unrecorded.",
+      "date": "2026-12-24"
+    }
   ]
 }

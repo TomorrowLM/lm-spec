@@ -264,7 +264,7 @@ flowchart TB
     FlowControl -->|按流程定义与账本推导| State["节点状态与 nextActions<br/>依赖门禁 · 任务聚合 · 流转匹配"]
 
     State -->|agent · 普通阶段| Phase["阶段工作<br/>调研、方案、审查、验证"]
-    State -->|agent · lifecycle.tasks.mode: execute| Impl["编码实现节点<br/>状态由所属 task 审查结果聚合"]
+    State -->|agent · task.dispatch route| Impl["编码实现节点<br/>状态由所属 task 审查结果聚合"]
     State -->|human| Approval["用户决策节点<br/>交互与条件问题"]
     State -->|action · guide.sync| DocNode["项目地图同步<br/>preview → 确认 → apply"]
 
@@ -312,7 +312,7 @@ flowchart TB
     CLI -->|账本操作提交后发布| Lifecycle["生命周期事件总线<br/>显式注册的订阅者"]
 ```
 
-图中的场景分支按节点协议推导：普通 agent 阶段、带 `lifecycle.tasks.mode: execute` 的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型仍然只有 agent、human、action 三种。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 记录；编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
+图中的场景分支按节点协议推导：普通 agent 阶段、由 `task.dispatch` route 声明的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型仍然只有 agent、human、action 三种。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 记录；编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
 
 ### 3.2 架构要点
 
@@ -670,19 +670,61 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 ### 5.3 流程 YAML
 
-流程文件使用 `version: 2`；节点交互、任务和流转必须分别声明在 `lifecycle.start.interactions`、`lifecycle.tasks`、`lifecycle.routing`，旧式平铺字段不再加载。按依赖进入节点；用 `lm-spec node prompt --next` 取得唯一可处理节点的输入卡。当前独立问题合并收集，资源选择启用的问题在选择提交后出现。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
+流程文件使用 `version: 2`；节点开始交互、执行中用户意图以及任务动作和节点流转统一声明在 `lifecycle.start.interactions`、`lifecycle.userIntents`、`lifecycle.routing`。`task.register` 登记任务，`task.dispatch` 声明派发策略，`task.rework` 和 `task.create` 处理编码期间的改动；节点状态流转使用 `node.*` action。固定 action ID 集中在 `src/actions/registry.ts`，任务业务仍由 task 领域处理。旧式平铺节点字段不再加载。按依赖进入节点；用 `lm-spec node prompt --next` 取得唯一可处理节点的输入卡。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
 
 | 配置 | 运行含义 |
 | --- | --- |
 | `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；对应上游产物在输入卡中作为按需参考。`references` 补充其他参考产物，同样不要求逐项阅读 |
-| `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `lifecycle.tasks.execution` 配置，并可逐任务覆盖 |
+| `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `task.dispatch` route 的 `input` 配置，并可逐任务覆盖 |
 | `lifecycle.start.interactions` | 节点开始时按序收集选择或补充信息，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
-| `lifecycle.tasks` | `mode: plan` 允许登记任务；指定 `target` 时归属下游 execute 节点，省略时由本节点执行。`mode: execute` 消费已有任务。`lifecycle.tasks.execution.selection: per-task` 为任务设置默认方式和允许方式 |
+| `task.register` | 规划节点登记任务；`input.targetNode` 指向下游编码节点，省略时由本节点执行 |
 | `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
+| `lifecycle.userIntents` | 用自然语言 `trigger` 描述执行中何时处理请求，并用 `interactions` 声明需要补充的字段；`user-intent` route 依据回答选择 task action |
 | `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
 | `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
-| `lifecycle.routing` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交；`retry.target` 指向上游非 task 阶段，`rework.target` 指向上游编码 task 节点 |
+| `lifecycle.routing` | 集中声明节点状态和任务事件流转。节点结果用 `when` / `then.action`；任务事件用 `on` / `when` / `then.action` |
+
+所有流转条件集中在 `lifecycle.routing`。普通节点路由用 `when` / `then.action`，动作是 `node.complete`、`node.retry`、`node.rework`、`node.pause`。任务事件路由使用 `on` 指定 `task-ready` 或 `user-intent`，再用 `when` 匹配交互答案；任务动作固定为 `task.register`、`task.dispatch`、`task.rework`、`task.create`。编译器会把事件规则从节点结果流转中分离，避免将任务动作误当成节点状态动作。
+
+```yaml
+lifecycle:
+  start:
+    interactions:
+      - id: defaultExecution
+        type: select
+        label: 默认任务执行方式
+        options: [{ value: inline, label: 当前主 Agent }, { value: subagent, label: 子代理 }]
+  completion: { mode: all-tasks-reviewed }
+  userIntents:
+    - id: task-change
+      trigger: 用户在编码期间提出修改要求，且可能需要返工或增加任务时触发。
+      interactions:
+        - id: changeKind
+          type: select
+          label: 这次改动如何处理？
+          required: true
+          options: [{ value: rework, label: 返工已有任务 }, { value: addition, label: 新增功能或任务 }]
+        - id: taskIds
+          type: multiSelect
+          label: 选择需要返工的任务
+          source: ledger.tasks
+          required: true
+          when: { answers.changeKind: rework }
+  routing:
+    - on: { event: task-ready }
+      then:
+        action: task.dispatch
+        input: { selection: per-task, default: answers.defaultExecution, allowed: [inline, subagent] }
+    - on: { event: user-intent, id: task-change }
+      when: { answers.changeKind: rework }
+      then: { action: task.rework, input: { taskIds: answers.taskIds } }
+    - on: { event: user-intent, id: task-change }
+      when: { answers.changeKind: addition }
+      then: { action: task.create, input: { brief: answers.taskBrief } }
+```
+
+`task-ready` 在调度器报告有可执行 task 时触发。用户请求只在 `userIntents` 的文字 `trigger` 描述的情况出现时触发，按 `interactions` 收集缺少的答案，再由同一份 `routing` 选择任务动作。适配器能表达这些字段时使用原生提问 UI，否则用一条语言提示兜底。对应 CLI 命令、主会话和子代理分工、任务文档更新顺序及返工安全点由公共 `lm-spec` 技能说明；流程模板的 `instructions` 保留节点业务目标和验收条件。
 
 `when` 对多个键取交集，单个键的候选数组表示任选其一。支持 `answers.<字段>`、`result.status`、`nodes.<上游ID>.answers.<字段>`、`config.<路径>` 和 `output.<路径>`。配置条件只比较标量。下例只在选择自动或混合验收时要求浏览器技能。
 
@@ -702,9 +744,9 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
             - { value: mixed, label: 混合 }
     routing:
       - when: { result.status: passed }
-        action: complete
+        then: { action: node.complete }
       - when: { result.status: [failed, blocked] }
-        action: pause
+        then: { action: node.pause }
   resources:
     mode: all
     items:
@@ -728,7 +770,7 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 前端 P4 的合流风险随每批任务审查。P5 由主会话组织审查，再选择验收方式。验证依据与审查结论分开存放，按 output.design.evidence 中的节点 ID 生成路径。审查可报告 passed、failed、blocked；验证还可报告 partial，其下游必须为 human。
 
-普通阶段无显式 `lifecycle.routing` 时默认完成，显式失败或阻塞会停止推进。`routing` 中的 complete 推进流程，pause 等待处理，retry 回到指定上游非 task 阶段。`rework` 不带 `target` 时修订结果中的原 task：主 Agent 在原任务文件追加返工记录，账本以 `reworkId` 关联；会话仍可用时通过宿主通知或子代理检查点轮询继续，确认会话已停止后以同一 taskId 建立新 runtime。带 `target` 时表示用户提出新增工作范围，CLI 回退到指定上游编码节点，等待主 Agent 更新 `index.md` 并登记新的平铺 task。请求暂存在项目 cache；`task add --request` 校验文档已更新后创建任务文档并追加到账本，执行方式沿用节点默认或来源 task。`lifecycle.completion: user-explicit` 会在节点输入卡中要求 Agent 等用户明确要求完成当前节点或进入下一步后再结束；它是给 Agent 的执行指引，CLI 不会从自然语言独立验证用户是否授权。`all-tasks-reviewed` 则由 CLI 根据节点下所有任务的审查状态推导完成。补充验证保留已审查的编码任务，返工只重开选中的任务，存在已执行的依赖任务时要求一并核实。失效节点原有答案与结论转入 history，重新填写证据并审查。
+普通阶段无显式节点结果 route 时默认完成，显式失败或阻塞会停止推进。节点结果 route 与任务事件 route 都放在 `lifecycle.routing`，使用各自固定动作集合并由运行时区分。任务请求如何收集、暂存、应用、创建平铺 task 和安全续接由公共技能说明；模板只声明触发场景、交互字段和任务动作。`lifecycle.completion: user-explicit` 会要求 Agent 等用户明确要求完成当前节点或进入下一步后再结束；它是执行指引，CLI 不会从自然语言独立验证授权。`all-tasks-reviewed` 则由 CLI 根据节点下所有任务的审查状态推导完成。
 
 ### 5.4 MCP 前置机制
 
@@ -892,7 +934,7 @@ P5 验收选择「补充验证」时，只返回验证节点；用户要求修�
 
 `dependsOn` 要求前置任务已审查通过；两个任务均声明 `parallel: true` 且 `writeScope` 不重叠时才允许同时运行。`execution` 为计划，`runtimes` 记录每次实际执行；返工内容追加在原 `tasks/<taskId>.md`，账本中的 `reworks` 只保留返工标识和状态，`runtimes[].reworkId` 关联对应执行，`currentRework` 指向当前返工。新任务提交必须提供派发返回的 `--run-id`；旧账本的 `iterations` 保留兼容读取。CLI 不自动推导任务拆分或主动批量派发。
 
-用户提出的返工或新增需求不放入 `tasks.json` 的独立顶层请求数组，而是在 `tasks[]` 追加一条新的平铺 task。请求暂存在 `.spec/.cache/task-requests/<designId>/<requestId>.json`；CLI 记录请求来源、目标编码节点和暂存时 `index.md` 的哈希。`flow wait` 会在发现待处理请求时返回 `request_received`，`task request list` 可查看请求。P5 用户选择 `rework` 并提交 `node input` 时，CLI 自动暂存请求并把流程回退到编码节点；P4 中主 Agent 或子代理收到用户要求时，可用 `task request add` 显式暂存，子代理需附原 `taskId` 和 `runId`。
+用户提出的返工或新增需求不放入 `tasks.json` 的独立顶层请求数组。请求暂存在 `.spec/.cache/task-requests/<designId>/<requestId>.json`；CLI 记录请求来源、目标编码节点和暂存时 `index.md` 的哈希。`flow wait` 会在发现待处理请求时返回 `request_received`，`task request list` 可查看请求。P5 用户选择 `rework` 并提交 `node input` 时，CLI 自动暂存请求并把流程回退到编码节点；编码阶段则由 `lifecycle.userIntents.trigger` 描述何时处理用户改动，Agent 根据原话判断类别和目标，再用 `task request add` 暂存，子代理需附原 `taskId` 和 `runId`。
 
 目标数据关系示意：
 
@@ -998,18 +1040,27 @@ completed →(审查不通过) rework_requested → running（新的运行 ID）
 
 #### 返工流程与子任务会话
 
-返工分为「修订已有 task」和「创建独立新 task」。修订已有 task 保持原 `taskId`；独立的新工作才创建新 `taskId`。主 Agent 判断请求类型、更新任务文档和账本并决定派发。子代理可以暂存请求，但不自行改写共享任务文档或账本。
+返工入口由编码节点的 `lifecycle.userIntents.trigger` 声明，不新增 human 节点或固定分类问卷。Agent 根据用户原话、设计文档和任务记录判断已有 task 返工、新增任务或范围调整；只有会影响处理方式的关键信息不明确时才追问。请求不写入节点开始输入，也不推进节点。修订已有 task 保持原 `taskId`；独立的新工作才创建新 `taskId`。主 Agent 负责更新共享文档、应用请求和决定派发；子代理可以暂存请求，但不自行改写共享任务文档或账本。
 
 ```mermaid
 flowchart TD
-    Start["用户提出修改 / review 发现缺陷"] --> Source{"由谁提出？"}
-    Source -->|主会话| Main["主 Agent 暂存或整理请求"]
-    Source -->|子代理会话| Stage["子代理运行 task request add<br/>来源 taskId / runId"]
-    Stage --> Wait["主 Agent 通过 task request list<br/>或 flow wait 发现请求"]
-    Wait --> Main
-    Main --> Kind{"修订已有 task？"}
+    Start["用户提出编码改动"] --> Source{"由谁接收？"}
+    Source -->|主会话| Interaction["按需读取当前节点 lifecycle.userIntents"]
+    Source -->|子代理会话| Interaction
+    Interaction --> Clear{"从用户原话和上下文能确定影响吗？"}
+    Clear -->|否| Ask["只追问缺少的关键信息"]
+    Clear -->|是| Kind{"Agent 判断请求类别和目标"}
+    Ask --> Kind
+    Kind -->|已有 task 返工| StageRework["task request add<br/>每个目标 task 一条请求"]
+    Kind -->|新增或范围调整| StageNew["task request add<br/>记录用户原始请求"]
+    StageRework --> SourceCheck{"主会话还是子代理？"}
+    StageNew --> SourceCheck
+    SourceCheck -->|子代理| Notify["记录 source task / runId<br/>主 Agent 从 task request list / flow wait 获取"]
+    SourceCheck -->|主会话| Main["主 Agent 处理请求"]
+    Notify --> Main
 
-    Kind -->|是| Existing["review: task review --rework<br/>用户要求: request apply"]
+    Main --> Kind2{"CLI 请求类别？"}
+    Kind2 -->|user-rework| Existing["review: task review --rework<br/>用户要求: request apply"]
     Existing --> Append["tasks/{taskId}.md<br/>追加返工要求 R1、R2……"]
     Append --> Ledger["tasks.json 保留 taskId<br/>更新 rework 状态与关联"]
     Ledger --> Reach{"会话状态可核实？"}
@@ -1021,7 +1072,7 @@ flowchart TD
     NewRuntime --> NewSession["按原 execution 方式交接<br/>新会话读取原任务文档"]
     Reach -->|未知| Hold["暂停派发<br/>先核实，避免同范围并发写入"]
 
-    Kind -->|独立新工作 / 范围扩展| Design["先更新 index.md<br/>按需确认范围变更"]
+    Kind2 -->|user-addition / scope-change| Design["先更新 index.md<br/>按需确认范围变更"]
     Design --> NewTaskDoc["创建 tasks/{newTaskId}.md"]
     NewTaskDoc --> NewTask["tasks.json 追加平铺的新 task"]
     NewTask --> Dispatch["按已选 execution 派发<br/>subagent 使用新会话"]

@@ -9,15 +9,24 @@ const codingNodes = [
   ['bugfix.yaml', 'fix-implementation'],
 ];
 
-test('编码流程先让用户选择已有 task 返工或新增工作', async () => {
+test('三个编码流程用文字 trigger、条件交互和固定路由动作处理任务变更', async () => {
   for (const [flowFile, nodeId] of codingNodes) {
     const source = await readFile(new URL(`../assets/flows/${flowFile}`, import.meta.url), 'utf8');
     const flow = parse(source);
     const node = flow.nodes.find(item => item.id === nodeId);
     assert.ok(node, `${flowFile} 缺少编码节点 ${nodeId}`);
-    assert.match(node.instructions, /先让用户选择“返工现有子任务”或“新增功能\/扩大范围”/);
-    assert.match(node.instructions, /宿主适配器原生交互 API/);
-    assert.match(node.instructions, /不得按措辞自行分类/);
-    assert.match(node.instructions, /用户未指定目标 task 时，再通过同一交互 API 让用户从当前 tasks\.json 的任务中选择/);
+    const intent = node.lifecycle?.userIntents?.find(item => item.id === 'task-change');
+    assert.ok(intent, `${flowFile} 缺少 lifecycle.userIntents.task-change`);
+    assert.match(intent.trigger, /用户.*提出.*修改要求/);
+    assert.match(intent.trigger, /[\u4e00-\u9fff]/);
+    assert.deepEqual(intent.interactions.map(item => item.id), ['changeKind', 'taskIds', 'taskBrief', 'execution']);
+    assert.deepEqual(intent.interactions[0].options.map(item => item.value), ['rework', 'addition']);
+    assert.equal(intent.interactions[1].source, 'ledger.tasks');
+    const routes = node.lifecycle.routing;
+    assert.ok(routes.some(item => item.on?.event === 'task-ready' && item.then?.action === 'task.dispatch'));
+    assert.ok(routes.some(item => item.on?.event === 'user-intent' && item.when?.['answers.changeKind'] === 'rework' && item.then?.action === 'task.rework'));
+    assert.ok(routes.some(item => item.on?.event === 'user-intent' && item.when?.['answers.changeKind'] === 'addition' && item.then?.action === 'task.create'));
+    assert.doesNotMatch(node.instructions, /lifecycle\.routing|lm-spec task|tasks\.json|task request/);
+    assert.doesNotMatch(node.instructions, /request add --kind/);
   }
 });

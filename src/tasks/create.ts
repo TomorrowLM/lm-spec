@@ -56,11 +56,10 @@ export async function createTask(root: string, context: DesignContext, prepared:
   const selectedDefault = typeof nodeAnswers.defaultExecution === 'string' && ['inline', 'subagent'].includes(nodeAnswers.defaultExecution)
     ? nodeAnswers.defaultExecution as 'inline' | 'subagent'
     : undefined;
-  const taskPolicy = (prepared.node.lifecycle as PlainObject | undefined)?.tasks as PlainObject | undefined;
-  const executionPolicy = taskPolicy?.execution as PlainObject | undefined;
+  const executionPolicy = prepared.node.taskExecutionPolicy as PlainObject | undefined;
   const hasDeferredNodeDefault = executionPolicy?.selection === 'per-task'
     && typeof executionPolicy.default === 'string'
-    && /^\{answers\.[A-Za-z][A-Za-z0-9_-]*\}$/.test(executionPolicy.default);
+    && /^answers\.[A-Za-z][A-Za-z0-9_-]*$/.test(executionPolicy.default);
   const latestExecution = [...prepared.ledger.tasks].reverse().find(item => item.nodeId === prepared.node.id && item.execution)?.execution;
   const inheritedMode = sourceTask?.execution?.mode ?? selectedDefault ?? latestExecution?.mode;
   if (prepared.planner.executionModeRequired === true && !input.mode && !input.manual && !inheritedMode) {

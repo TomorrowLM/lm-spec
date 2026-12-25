@@ -160,7 +160,7 @@ test('review --rework 将模板内容追加到任务文档并填入返工信息'
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
       'version: 2', 'name: standard', 'nodes:',
-      '  - id: discovery', '    name: 调研', '    type: agent', '    lifecycle: { tasks: { mode: plan } }',
+      '  - id: discovery', '    name: 调研', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }',
       '    outputs:', '      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }', '',
     ].join('\n'));
     assert.equal(cli(root, 'init', '--flows', 'standard', '--default-flow', 'standard', '--docs-root', 'docs').status, 0);

@@ -9,6 +9,7 @@ import type { TaskStatus, NodeStatus, FlowNode, Verdict, SessionRef, TaskInput, 
 import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../tasks/state.js';
 import { assertNodeInputsComplete, validateNodeAnswers } from '../nodes/shared/inputs.ts';
 import { appendTaskRework } from '../tasks/record-rework.js';
+import { ACTION_IDS } from '../actions/registry.js';
 export { currentRun, taskAttempt, taskReworkCount, taskSession } from '../tasks/state.js';
 
 /** 中控推导状态的推进顺序：同步只允许前进，不允许回退。 */
@@ -258,7 +259,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
     if (node.status !== 'ready') throw Error('地图同步节点尚未就绪');
-    if (node.type !== 'action' || node.action !== 'guide.sync') throw new Error(`节点 ${operation.nodeId} 不是 guide.sync action，不能用项目地图写入推进`);
+    if (node.type !== 'action' || node.action !== ACTION_IDS.guideSync) throw new Error(`节点 ${operation.nodeId} 不是 ${ACTION_IDS.guideSync} action，不能用项目地图写入推进`);
     if (!Array.isArray(operation.targets) || !operation.targets.length) throw new Error('项目地图写入记录为空，不能判定节点完成');
     // 只有真正落库的文件才作为完成依据；未确认写入不得推进。
     for (const target of operation.targets) assertInside(workspaceRoot, target);

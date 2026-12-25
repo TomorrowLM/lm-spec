@@ -63,7 +63,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
     if (legacyField) {
       const lifecyclePath = ({
         interactions: 'lifecycle.start.interactions',
-        tasks: 'lifecycle.tasks',
+        tasks: 'lifecycle.routing task actions',
         transitions: 'lifecycle.routing',
       } as Record<string, string>)[legacyField];
       throw new Error(`流程 ${name} 节点 ${node.id ?? '?'} 使用了不支持旧字段 ${legacyField}${lifecyclePath ? `；请迁移到 ${lifecyclePath}` : ''}`);
@@ -87,7 +87,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
       if (execution.parallel !== undefined && typeof execution.parallel !== 'boolean') throw new Error(`节点 ${node.id} 的 execution.parallel 必须是布尔值`);
       if (execution.group !== undefined && (typeof execution.group !== 'string' || !execution.group.trim())) throw new Error(`节点 ${node.id} 的 execution.group 必须是非空字符串`);
       if (node.type !== 'agent' && (execution.mode !== undefined || execution.parallel !== undefined || execution.group !== undefined)) throw new Error(`节点 ${node.id} 只有 agent 节点可以声明 execution`);
-      if (node.taskExecution === true && (execution.mode !== undefined || execution.parallel === true || execution.group !== undefined)) throw new Error(`节点 ${node.id} 是 taskExecution 节点，执行方式由各 task.execution 决定`);
+      if (node.taskExecution === true && (execution.mode !== undefined || execution.parallel === true || execution.group !== undefined)) throw new Error(`节点 ${node.id} 是 task.dispatch action 节点，执行方式由各 task.execution 决定`);
       if (execution.parallel === true && (execution.mode !== 'subagent' || !execution.group)) throw new Error(`节点 ${node.id} 设置 execution.parallel 时必须指定 mode: subagent 和 group`);
       if (execution.group !== undefined && execution.parallel !== true) throw new Error(`节点 ${node.id} 设置 execution.group 时必须设置 parallel: true`);
     }
@@ -181,7 +181,6 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
     if (node.taskExecution !== undefined && typeof node.taskExecution !== 'boolean') throw new Error(`节点 ${node.id} 的 taskExecution 必须是布尔值`);
     if ((node.taskSplit === true || node.taskExecution === true) && node.type !== 'agent') throw new Error(`节点 ${node.id} 只有 agent 节点可以声明 taskSplit/taskExecution`);
     if (node.taskTarget !== undefined && node.taskSplit !== true) throw new Error(`节点 ${node.id} 声明 taskTarget 时必须设置 taskSplit: true`);
-    if (node.taskExecution === true && node.taskSplit === true) throw new Error(`节点 ${node.id} 不能同时作为任务拆分节点和任务执行节点`);
     if (node.dependsOn !== undefined && (!Array.isArray(node.dependsOn) || node.dependsOn.some((id: any) => typeof id !== 'string'))) throw new Error(`节点 ${node.id} 依赖格式无效`);
     nodes.set(node.id, node);
   }
@@ -202,7 +201,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
     if (node.taskTarget !== undefined) {
       const target = nodes.get(node.taskTarget);
       if (!target) throw new Error(`节点 ${node.id} 的 taskTarget 不存在：${node.taskTarget}`);
-      if (target.type !== 'agent' || target.taskExecution !== true) throw new Error(`节点 ${node.id} 的 taskTarget ${node.taskTarget} 必须是 taskExecution: true 的 agent 节点`);
+      if (target.type !== 'agent' || target.taskExecution !== true) throw new Error(`节点 ${node.id} 的 task.register targetNode ${node.taskTarget} 必须是含 task.dispatch action 的 agent 节点`);
       const dependsOnPlanner = (id: string, seen = new Set<string>()): boolean => {
         if (id === node.id) return true;
         if (seen.has(id)) return false;

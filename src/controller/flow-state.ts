@@ -266,7 +266,7 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequ
       addAction({ kind: 'node-prompt', nodeId: node.id, designId: ledger.designId, mode: 'collect-inputs' });
       continue;
     }
-    if (definition.taskSplit === true) addAction({ kind: 'node-prompt', nodeId: node.id, designId: ledger.designId, mode: 'plan-tasks',
+    if (definition.taskSplit === true && (typeof definition.taskTarget === 'string' || !node.tasks.length)) addAction({ kind: 'node-prompt', nodeId: node.id, designId: ledger.designId, mode: 'plan-tasks',
       ...(typeof definition.taskTarget === 'string' ? { taskTarget: definition.taskTarget } : {}) });
     else if (definition.taskExecution === true && !node.tasks.length) addAction({ kind: 'wait-task-split', nodeId: node.id });
     else if (definition.taskExecution === true) {

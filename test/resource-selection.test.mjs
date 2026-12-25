@@ -4,7 +4,10 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { buildNodePrompt } from '../dist/prompts/node-input.js';
+import { renderTaskIntentPrompt } from '../dist/prompts/task-requests.js';
+import { buildSubagentTaskHandoffPrompt } from '../dist/prompts/task-execution.js';
 import { loadFlow } from '../dist/project/config/flow.js';
+import { orderFlowNodeFields } from '../dist/project/config/flow-resources.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
 
 function promptContext(node) {
@@ -102,6 +105,70 @@ test('v2 resources 先收资源选择，再显示该选择激活的条件问题'
   assert.ok(prompt.indexOf('yunxiao') < prompt.indexOf('gitnexus'));
 });
 
+test('任务请求按 trigger 触发交互，并按声明的 task routing 动作处理', () => {
+  const node = {
+    id: 'implementation', name: '编码实现', type: 'agent',
+    lifecycle: {
+      userIntents: [{
+        id: 'task-change', trigger: '用户在编码节点执行期间提出新要求或返工要求时触发。',
+        interactions: [
+          { id: 'changeKind', type: 'select', label: '处理方式', required: true, options: [{ value: 'rework', label: '返工已有任务' }, { value: 'addition', label: '新增功能或任务' }] },
+          { id: 'taskIds', type: 'multiSelect', label: '选择需要返工的任务', source: 'ledger.tasks', required: true, when: { 'answers.changeKind': 'rework' } },
+          { id: 'taskBrief', type: 'textarea', label: '补充任务', required: false, when: { 'answers.changeKind': 'addition' } },
+          { id: 'execution', type: 'select', label: '执行方式', required: false, options: [{ value: 'inline', label: '主 Agent' }, { value: 'subagent', label: '子代理' }], when: { 'answers.changeKind': 'addition' } },
+        ],
+      }],
+      routing: [
+        { on: { event: 'task-ready' }, then: { action: 'task.dispatch' } },
+        { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'rework' }, then: { action: 'task.rework', input: { taskIds: 'answers.taskIds' } } },
+        { on: { event: 'user-intent', id: 'task-change' }, when: { 'answers.changeKind': 'addition' }, then: { action: 'task.create', input: { brief: 'answers.taskBrief', execution: 'answers.execution' } } },
+      ],
+    },
+    instructions: '按 lifecycle.userIntents 和 lifecycle.routing 处理任务变更。',
+  };
+  const ledger = {
+    designId: 'demo-design', title: 'Demo 需求', nodes: [], tasks: [
+      { id: 'task-0001', nodeId: 'implementation', title: '登录表单', status: 'reviewed' },
+      { id: 'task-0002', nodeId: 'implementation', title: '尚未启动', status: 'pending' },
+      { id: 'task-0003', nodeId: 'other-node', title: '其他节点任务', status: 'reviewed' },
+    ],
+  };
+  const prompt = buildNodePrompt(promptContext(node), ledger, node, {
+    tool: 'ask_user_question', limits: ['unsupported-types-fallback'],
+    prepare: request => ({ tool: 'ask_user_question', arguments: { questions: request.questions }, answerFormat: 'answers by id' }),
+  });
+
+  assert.match(prompt, /## 任务事件与用户意图/);
+  assert.match(prompt, /用户在编码节点执行期间提出新要求或返工要求时触发/);
+  assert.match(prompt, /节点开始时不主动提出意图交互/);
+  assert.match(prompt, /ask_user_question/);
+  assert.match(prompt, /选择需要返工的任务/);
+  assert.match(prompt, /task-ready.*task\.dispatch/);
+  assert.match(prompt, /task\.rework/);
+  assert.match(prompt, /task\.create/);
+  assert.match(prompt, /task request add --kind user-rework/);
+  assert.match(prompt, /task add implementation --request/);
+  assert.doesNotMatch(prompt, /node input implementation.*changeKind/);
+
+  const noTasksPrompt = buildNodePrompt(promptContext(node), {
+    designId: 'demo-design', title: 'Demo 需求', nodes: [], tasks: [],
+  }, node);
+  assert.match(noTasksPrompt, /用户在编码节点执行期间提出新要求或返工要求时触发/);
+  assert.match(noTasksPrompt, /隐藏返工选项/);
+  assert.doesNotMatch(noTasksPrompt, /选择需要返工的任务/);
+
+  const childRequest = renderTaskIntentPrompt({
+    node, designId: 'demo-design', tasks: ledger.tasks,
+    sourceTaskId: 'task-0001', runId: 'run-123',
+  }).join('\n');
+  assert.match(childRequest, /--source-task task-0001 --run-id run-123/);
+  const handoff = buildSubagentTaskHandoffPrompt({
+    taskId: 'task-0001', root: 'C:/project', designId: 'demo-design', runId: 'run-123', taskRequestPrompt: childRequest,
+  });
+  assert.match(handoff, /## 任务事件与用户意图/);
+  assert.match(handoff, /--source-task task-0001 --run-id run-123/);
+});
+
 test('v2 resources mode all 保留全部声明资源的输入卡行为', () => {
   const node = { id: 'design', name: '技术方案', type: 'agent', resources: { mode: 'all', items: [{ type: 'skill', name: 'writing-doc' }, { type: 'mcp', name: 'lm-swagger' }] }, instructions: '完成技术方案。' };
   const prompt = buildNodePrompt(promptContext(node), { designId: 'demo-design', nodes: [], tasks: [] }, node);
@@ -161,4 +228,20 @@ test('流程节点 presentation 与 resources 经 loader 校验并保留', async
     await writeFile(path.join(flowDir, 'demo.yaml'), 'version: 2\nname: demo\nnodes:\n  - id: design\n    type: agent\n    presentation: hidden\n');
     await assert.rejects(() => loadFlow(root, 'demo'), /presentation/);
   } finally { await cleanupWorkspace(root); }
+});
+
+test('文字型用户意图和统一节点 routing 在缓存字段排序时保留', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lm-spec-routing-order-'));
+  try {
+    const flowDir = path.join(root, '.spec', 'flows');
+    await mkdir(flowDir, { recursive: true });
+    await writeFile(path.join(flowDir, 'demo.yaml'), `version: 2\nname: demo\nnodes:\n  - id: implementation\n    type: agent\n    lifecycle:\n      userIntents:\n        - id: task-change\n          trigger: 用户提出新要求时触发。\n          interactions:\n            - id: kind\n              type: select\n              label: 处理方式\n              options: [{ value: addition, label: 新增 }]\n      routing:\n        - on: { event: task-ready }\n          then: { action: task.dispatch }\n        - on: { event: user-intent, id: task-change }\n          when: { answers.kind: addition }\n          then: { action: task.create }\n  - id: verification\n    type: agent\n    dependsOn: [implementation]\n    lifecycle:\n      routing:\n        - when: { 'result.status': passed }\n          then: { action: node.complete }\n`);
+    const flow = await loadFlow(root, 'demo');
+    const ordered = orderFlowNodeFields(flow);
+    const routes = ordered.nodes[1].lifecycle.routing;
+    assert.deepEqual(routes, [{ when: { 'result.status': 'passed' }, then: { action: 'node.complete' } }]);
+    assert.equal(ordered.nodes[0].lifecycle.userIntents[0].trigger, '用户提出新要求时触发。');
+  } finally {
+    await cleanupWorkspace(root);
+  }
 });

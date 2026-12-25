@@ -33,9 +33,9 @@ nodes:
     name: 拆分任务
     type: agent
     lifecycle:
-      tasks:
-        mode: plan
-        target: implement
+      routing:
+        - trigger: 拆分方案确认后登记任务。
+          then: { action: task.register, input: { targetNode: implement } }
     instructions: 登记任务。
   - id: implement
     name: 执行任务
@@ -51,12 +51,9 @@ nodes:
             options:
               - { value: inline, label: 当前主 Agent 执行 }
               - { value: subagent, label: 派给子代理执行 }
-      tasks:
-        mode: execute
-        execution:
-          selection: per-task
-          default: "{answers.defaultExecution}"
-          allowed: [inline, subagent]
+      routing:
+        - on: { event: task-ready }
+          then: { action: task.dispatch, input: { selection: per-task, default: answers.defaultExecution, allowed: [inline, subagent] } }
       completion:
         mode: all-tasks-reviewed
     instructions: 执行已登记任务。
@@ -114,7 +111,7 @@ nodes:
         mode: user-explicit
       routing:
         - when: { result.status: passed }
-          action: pause
+          then: { action: node.pause }
     instructions: 讨论节点。
 `, 'utf8');
     const init = cli(root, 'init', '--flows', 'lifecycle-routing-smoke', '--default-flow', 'lifecycle-routing-smoke', '--docs-root', 'docs');
@@ -144,7 +141,9 @@ nodes:
     name: 拆分任务
     type: agent
     lifecycle:
-      tasks: { mode: plan, target: implement }
+      routing:
+        - trigger: 拆分方案确认后登记任务。
+          then: { action: task.register, input: { targetNode: implement } }
   - id: implement
     name: 执行任务
     type: agent
@@ -157,9 +156,9 @@ nodes:
             label: 默认执行方式
             required: true
             options: [{ value: subagent, label: 子代理 }]
-      tasks:
-        mode: execute
-        execution: { selection: per-task, default: "{answers.defaultExecution}", allowed: [subagent] }
+      routing:
+        - on: { event: task-ready }
+          then: { action: task.dispatch, input: { selection: per-task, default: answers.defaultExecution, allowed: [subagent] } }
       completion: { mode: all-tasks-reviewed }
 `, 'utf8');
     assert.equal(cli(root, 'init', '--flows', 'lifecycle-allowed-smoke', '--default-flow', 'lifecycle-allowed-smoke', '--docs-root', 'docs').status, 0);

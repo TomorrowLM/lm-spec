@@ -113,6 +113,7 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
       cli(root, 'init', '--flows', 'front-end', '--default-flow', 'front-end', '--docs-root', 'docs').status,
       0
     );
+    await writeOutput(root, '.spec/user.yaml', 'version: 2\nresources: {skills: [test-driven-development]}\n');
     assert.equal(cli(root, 'task', 'start', 'page', '--title', '订单页').status, 0);
     const id = (await readdir(path.join(root, 'docs', 'design')))[0];
     const ref = `docs/design/${id}`;
@@ -131,9 +132,11 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
     const input = (node, a) => run('node', 'input', node, '--answers-json', JSON.stringify(a));
     const finish = (node, r = { status: 'passed' }) =>
       run('node', 'complete', node, '--result-json', JSON.stringify(r));
+    input('p1-discovery', { resources: ['none'] });
     const discovery = cli(root, 'node', 'complete', 'p1-discovery');
     assert.equal(discovery.status, 0, discovery.text);
     assert.equal(cli(root, 'task', 'confirm', 'p1-approval', '--note', '范围确认').status, 0);
+    input('p2-summary', { resources: ['none'] });
     assert.equal(cli(root, 'node', 'complete', 'p2-summary').status, 0);
     assert.equal(cli(root, 'task', 'confirm', 'p2-approval', '--note', '技术要点确认').status, 0);
     await writeOutput(root, `${ref}/index.md`, '# 订单页技术方案\n方案已确认。\n');
@@ -142,7 +145,7 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
     assert.equal(added.status, 0, added.text);
     const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
     assert.equal(cli(root, 'node', 'complete', 'p3-split').status, 0);
-    input('p4-implement', { defaultExecution: 'subagent' });
+    input('p4-implement', { resources: ['skill:test-driven-development'], defaultExecution: 'subagent' });
     const dispatched = cli(root, 'task', 'dispatch', taskId);
     assert.equal(dispatched.status, 0, dispatched.text);
     const shown = cli(root, 'task', 'show', taskId);
@@ -214,7 +217,7 @@ test('bugfix 真实 CLI 单 Bug 文档、失败返工、阻塞恢复和部分验
     await writeOutput(
       root,
       '.spec/user.yaml',
-      'version: 2\nresources: {skills: [gitnexus], mcps: [yunxiao]}\nflowResources: {bugfix: {nodes: {bug-analysis: {skills: [gitnexus], mcp: [yunxiao]}}}}\n'
+      'version: 2\nresources: {skills: [gitnexus, test-driven-development], mcps: [yunxiao]}\nflowResources: {bugfix: {nodes: {bug-analysis: {skills: [gitnexus], mcp: [yunxiao]}, fix-implementation: {skills: [test-driven-development]}}}}\n'
     );
     answer('bug-analysis', { resources: ['all'] });
     assert.equal(cli(root, 'node', 'complete', 'bug-analysis').status, 1);
@@ -225,6 +228,7 @@ test('bugfix 真实 CLI 单 Bug 文档、失败返工、阻塞恢复和部分验
     answer('bug-approval', { confirmed: true });
     run('task', 'add', 'fix-split', '--title', '修复空状态', '--bugs', bug.id, '--mode', 'inline');
     run('node', 'complete', 'fix-split');
+    answer('fix-implementation', { resources: ['skill:test-driven-development'], defaultExecution: 'inline' });
     const id = 'task-0001';
     const task = run('task', 'show', id).task;
     const commit = (command, content) => {

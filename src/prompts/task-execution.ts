@@ -7,10 +7,14 @@ export function buildTaskDispatchPrompt(input: {
   runId?: string;
   includeResources?: boolean;
   resources?: unknown;
+  taskRequestPrompt?: string;
 }): string {
   const runFlag = input.runId ? ` --run-id ${input.runId}` : '';
   const prompt = `请执行 lm-spec 任务 ${input.taskId}，完整简报见 ${input.briefAbsolute}。开始工作和每个重要阶段完成后，执行 lm-spec --cwd "${input.root}" task progress ${input.taskId} --design ${input.designId}${runFlag} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。在开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId ?? 'RUN_ID'}；返回 pause_for_rework 时保存进度并停止修改，等待主 Agent 交接。完成后必须执行 lm-spec --cwd "${input.root}" task submit ${input.taskId} --design ${input.designId}${runFlag} 回写结构化结论，不要只在对话里说明结果。`;
-  return input.includeResources ? `${prompt}\n本次生效资源（按序执行）：${JSON.stringify(input.resources ?? [])}` : prompt;
+  return [prompt,
+    ...(input.includeResources ? [`本次生效资源（按序执行）：${JSON.stringify(input.resources ?? [])}`] : []),
+    ...(input.taskRequestPrompt ? [input.taskRequestPrompt] : []),
+  ].join('\n');
 }
 
 /** Short prompt accompanying a host-native child-agent handoff. */
@@ -19,8 +23,10 @@ export function buildSubagentTaskHandoffPrompt(input: {
   root: string;
   designId: string;
   runId: string;
+  taskRequestPrompt?: string;
 }): string {
-  return `请执行 lm-spec 任务 ${input.taskId}，按交接提供的任务简报执行并遵守其中的目标、范围、验收、资源和回写要求。开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId}；返回 pause_for_rework 时保存进度并停止修改，等待主 Agent 交接。`;
+  const prompt = `请执行 lm-spec 任务 ${input.taskId}，按交接提供的任务简报执行并遵守其中的目标、范围、验收、资源和回写要求。开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId}；返回 pause_for_rework 时保存进度并停止修改，等待主 Agent 交接。`;
+  return input.taskRequestPrompt ? `${prompt}\n${input.taskRequestPrompt}` : prompt;
 }
 
 /** Prompt for a new host session after the previous task session was confirmed stopped. */

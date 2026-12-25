@@ -33,7 +33,7 @@ import { createTextIO } from '../wizard/text.js';
 import { createTuiIO } from '../wizard/tui.js';
 import { applyClean, previewClean, type CleanPreview } from '../../project/clean/index.js';
 import { recordHumanDecisions } from '../../nodes/human.js';
-import { advanceGuideSyncActions } from '../../nodes/actions/guide-sync.js';
+import { advanceGuideSyncActions } from '../../actions/guide/sync.js';
 import { assertNodeInputsComplete, nodeInputContext } from '../../nodes/shared/inputs.js';
 import { selectDispatchAgent, startAgentTask } from '../../nodes/agent.js';
 import { checkDeclaredOutputs } from '../../nodes/shared/validation.js';
@@ -44,11 +44,13 @@ import { taskWorkspaceRoot } from '../../tasks/workspace.js';
 import { taskStatusView } from '../../tasks/status.js';
 import { buildSubagentHandoffRequest } from '../../tasks/handoff.js';
 import { buildNewSessionReworkPrompt, buildResumeReworkPrompt, buildSubagentTaskHandoffPrompt, buildTaskDispatchPrompt } from '../../prompts/task-execution.js';
+import { renderTaskIntentPrompt } from '../../prompts/task-requests.js';
 import { assertDesignDocumentUpdated, consumeTaskRequest, readStagedTaskRequest } from '../../tasks/requests.js';
 import { deriveProjectFlowView } from '../../orchestration/flow-sync.js';
 
 import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition, nextTaskId, currentLedger, taskBrief } from '../shared.js';
 import { mcpDeclarations } from '../../mcp/config/declarations.js';
+import { ACTION_IDS } from '../../actions/registry.js';
 export async function commandStart(root: string, parsed: ParsedArgs): Promise<void> {
   const slug = parsed.positional[0];
   if (!slug) throw new Error('start 需要 <slug>');
@@ -355,10 +357,10 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   if (!node) throw new Error(`任务 ${taskId} 关联的流程节点不存在：${pendingTask.nodeId}`);
   try { requireResources(node as FlowNode); assertNodeInputsComplete(current, pendingTask.nodeId); }
   catch (error: any) { throw new Error(`${error.message}；先运行 lm-spec node prompt ${node.id} --design ${context.designId}，收集并保存答案后再派发`); }
-  const taskPolicy = (original.lifecycle as PlainObject | undefined)?.tasks?.execution as PlainObject | undefined;
+  const taskPolicy = original.taskExecutionPolicy as PlainObject | undefined;
   let executionMode = pendingTask.execution?.mode;
   if (pendingTask.execution?.source === 'node-default') {
-    const answerRef = typeof taskPolicy?.default === 'string' ? /^\{answers\.([A-Za-z][A-Za-z0-9_-]*)\}$/.exec(taskPolicy.default) : null;
+    const answerRef = typeof taskPolicy?.default === 'string' ? /^answers\.([A-Za-z][A-Za-z0-9_-]*)$/.exec(taskPolicy.default) : null;
     const selected = answerRef ? node.inputAnswers?.[answerRef[1]] : undefined;
     const allowed = Array.isArray(taskPolicy?.allowed) ? taskPolicy.allowed : [];
     if (typeof selected !== 'string' || !allowed.includes(selected)) throw new Error(`节点 ${node.id} 尚未提供有效的默认任务执行方式；运行 lm-spec node prompt ${node.id} 后提交对应输入`);
@@ -382,6 +384,12 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const ledger = await runOperation(root, relative, { type: 'dispatchIntent', taskId, ...(executionMode ? { executionMode } : {}) });
   const task = ledger.tasks.find(item => item.id === taskId)!;
   const runId = currentRun(task)?.id;
+  const taskRequestPrompt = renderTaskIntentPrompt({
+    node: original as unknown as PlainObject,
+    designId: context.designId,
+    tasks: ledger.tasks as unknown as PlainObject[],
+    ...(!inline && runId ? { sourceTaskId: task.id, runId } : {}),
+  }).join('\n');
   const briefRelative = task.task ?? path.posix.join(context.designRef, 'briefs', `${taskId}.md`);
   const briefAbsolute = await projectPath(root, briefRelative);
   await mkdir(path.dirname(briefAbsolute), { recursive: true });
@@ -390,7 +398,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const filePaths = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) || path.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
   const files = filePaths.map(item => path.isAbsolute(item) ? item : path.resolve(root, item));
   const prompt = buildTaskDispatchPrompt({ taskId, briefAbsolute, root, designId: context.designId, runId,
-    includeResources: task.execution?.mode !== 'subagent', resources: node.resources?.items ?? [] });
+    includeResources: task.execution?.mode !== 'subagent', resources: node.resources?.items ?? [], taskRequestPrompt });
   if (inline) {
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
     output({ message: `已标记为内联执行：${taskId}`, runId, briefFile: briefRelative, resources:node.resources?.items, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
@@ -399,7 +407,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   requireDispatchAgent(kind);
   if (!runId) throw new Error(`任务 ${taskId} 缺少本次运行 ID，无法构造 Agent 交接`);
   const selectedAdapter = createAdapter(kind, adapterOptions(context, kind));
-  const handoffPrompt = buildSubagentTaskHandoffPrompt({ taskId, root, designId: context.designId, runId });
+  const handoffPrompt = buildSubagentTaskHandoffPrompt({ taskId, root, designId: context.designId, runId, taskRequestPrompt });
   const handoffRequest = task.execution?.mode === 'subagent'
     ? await buildSubagentHandoffRequest({ root, context, task: task as unknown as PlainObject,
       node: node as unknown as PlainObject, taskId, runId, prompt: handoffPrompt, label: task.title, briefFile: briefRelative })
@@ -685,7 +693,7 @@ export async function commandGuide(root: string, parsed: ParsedArgs): Promise<vo
   if (selected) {
     const context = selected;
     const {ledger} = await currentLedger(root,context);
-    const guide=ledger.nodes.find(n=>n.action==='guide.sync');
+    const guide=ledger.nodes.find(n=>n.action===ACTION_IDS.guideSync);
     if (guide) {
       if (guide.status!=='ready') throw Error('项目地图尚未确认或节点未就绪');
       assertNodeInputsComplete(ledger,guide.id);

@@ -3,7 +3,7 @@ import type { FlowDefinition, PlainObject } from './types.ts';
 import { resourceInputs } from './resource-inputs.js';
 
 const NODE_FIELD_ORDER = [
-  'id', 'name', 'type', 'presentation', 'dependsOn', 'references', 'execution', 'action', 'lifecycle', 'tasks', 'interactions', 'resources',
+  'id', 'name', 'type', 'presentation', 'dependsOn', 'references', 'execution', 'action', 'lifecycle', 'interactions', 'resources',
   'bugApproval', 'commands', 'forbidParallel', 'mergeChecks', 'sources', 'source', 'confirmRequired',
   'instructions', 'prompt', 'outputs', 'transitions',
 ];
@@ -17,8 +17,9 @@ export function orderFlowNodeFields(flow: FlowDefinition): FlowDefinition {
       if (lifecycle.start && typeof lifecycle.start === 'object' && !Array.isArray(lifecycle.start)) {
         lifecycle.start = { ...(lifecycle.start as PlainObject), interactions: node.interactions ?? [] };
       }
-      if (node.tasks !== undefined) lifecycle.tasks = node.tasks;
-      if (Object.hasOwn(lifecycle, 'routing') || (node.transitions?.length ?? 0) > 0) lifecycle.routing = node.transitions ?? [];
+      // compileProtocol keeps the public nested when/then routing declaration and
+      // exposes its normalized form as node.transitions for the controller.
+      if (!Object.hasOwn(lifecycle, 'routing') && (node.transitions?.length ?? 0) > 0) lifecycle.routing = node.transitions;
       source.lifecycle = lifecycle;
       delete source.tasks;
       delete source.interactions;
@@ -26,7 +27,7 @@ export function orderFlowNodeFields(flow: FlowDefinition): FlowDefinition {
     }
     const unifiedResources = node.resourceSelection && typeof node.resourceSelection === 'object';
     const derivedFields = unifiedResources ? new Set(['prerequisites', 'resourceInstructions', 'userInputs']) : new Set<string>();
-    for (const key of ['conditionValues','inputs','userInputs','resourceSelection','taskSplit','taskTarget','taskExecution','executionModeRequired','prerequisites','resourceInstructions','missingResources']) derivedFields.add(key);
+    for (const key of ['conditionValues','inputs','userInputs','resourceSelection','taskSplit','taskTarget','taskExecution','taskExecutionPolicy','executionModeRequired','prerequisites','resourceInstructions','missingResources']) derivedFields.add(key);
     for (const key of NODE_FIELD_ORDER) if (Object.hasOwn(source, key) && !derivedFields.has(key)) ordered[key] = source[key];
     const extras = Object.keys(source).filter(key => !Object.hasOwn(ordered, key) && !derivedFields.has(key)).sort((a, b) => a.localeCompare(b));
     for (const key of extras) ordered[key] = source[key];

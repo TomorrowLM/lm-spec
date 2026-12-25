@@ -77,20 +77,61 @@ lm-spec init
 
 ## 流程节点与资源
 
-流程文件只接受 `version: 2`，节点类型为 `agent`、`human`、`action`；旧协议和旧式平铺节点字段不会加载。节点交互、任务和流转分别写在 `lifecycle.start.interactions`、`lifecycle.tasks`、`lifecycle.routing`。按依赖进入节点；用 `lm-spec node prompt --next` 获取唯一可处理节点的完整执行上下文，有多个节点可处理时再指定节点 ID。`presentation` 决定 Agent 在聊天窗展示多少节点内容，不裁剪 CLI 返回的执行上下文。节点输入会先合并为一份带问题说明、字段类型和选项值的结构化请求；适配器按宿主能力准备原生提问工具参数，能完整表达时由主 Agent 调用工具展示，不能表达或工具不可用时才一次性语言兜底。用户回答仍由 `lm-spec node input` 校验并保存。资源选择后才生效的问题会等选择提交后再出现。`dependsOn` 控制流程先后，不代表其中列出的产物必须逐项阅读；上游产物和 `references` 都是按需查阅的上下文引用。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
+流程文件只接受 `version: 2`，节点类型为 `agent`、`human`、`action`；旧协议和旧式平铺节点字段不会加载。节点开始交互、任务意图、任务动作和节点流转分别写在 `lifecycle.start.interactions`、`lifecycle.userIntents` 与 `lifecycle.routing`。`task.register` 登记任务，`task.dispatch` 声明任务派发策略，`task.rework` 与 `task.create` 处理执行中的返工或新增任务；节点结论使用 `node.complete`、`node.retry`、`node.rework`、`node.pause`。按依赖进入节点；用 `lm-spec node prompt --next` 获取唯一可处理节点的完整执行上下文，有多个节点可处理时再指定节点 ID。`presentation` 决定 Agent 在聊天窗展示多少节点内容，不裁剪 CLI 返回的执行上下文。节点输入会先合并为一份带问题说明、字段类型和选项值的结构化请求；适配器按宿主能力准备原生提问工具参数，能完整表达时由主 Agent 调用工具展示，不能表达或工具不可用时才一次性语言兜底。用户回答仍由 `lm-spec node input` 校验并保存。资源选择后才生效的问题会等选择提交后再出现。`dependsOn` 控制流程先后，不代表其中列出的产物必须逐项阅读；上游产物和 `references` 都是按需查阅的上下文引用。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
 
 | 配置 | 运行含义 |
 | --- | --- |
 | `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
 | `presentation` | 可选的聊天展示策略：`auto`（默认，按节点类型处理）、`compact`（简要说明但保留必需交互）、`full`（首次进入时展示完整执行卡）。不改变 Agent 获取的完整执行上下文、产物或账本 |
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；输入卡列出对应上游产物供按需查阅。`references` 补充其他参考产物，也不要求逐项读取 |
-| `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `lifecycle.tasks.execution` 配置，并可逐任务覆盖 |
+| `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `task.dispatch` route 配置，并可逐任务覆盖 |
 | `lifecycle.start.interactions` | 节点开始时按序收集选择或补充信息，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
-| `lifecycle.tasks` | `mode: plan` 允许登记任务；指定 `target` 时归属下游 execute 节点，省略时由本节点执行。`mode: execute` 消费已有任务。`lifecycle.tasks.execution.selection: per-task` 为任务设置默认方式和允许方式 |
+| `task.register` route | 规划节点登记任务；`input.targetNode` 指向下游编码节点，省略时由本节点执行 |
 | `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
 | `resources` | `choose` 选择、`all` 按条件使用、`none` 禁用。按 `items` 顺序混排 skill、mcp、tool。必需项缺失时需调整选择或补齐资源 |
 | `instructions`、`outputs` | 执行边界与产物。`template` 使用完整模板 ID，`file` 由配置和运行时标识共同解析 |
-| `lifecycle.routing` | 根据答案或业务结果决定下一步。显式规则必须唯一命中，未匹配或多重匹配时拒绝提交 |
+| `lifecycle.routing` | 所有流转规则集中在此。节点结果使用 `when` / `then.action`；任务事件使用 `on` / `when` / `then.action`。固定 action ID 在 `src/actions/registry.ts` 集中声明 |
+| `lifecycle.userIntents` | 用自然语言 `trigger` 描述何时处理执行中的用户请求，并用 `interactions` 声明需要补问的字段；对应动作由同节点的 `user-intent` route 决定 |
+
+节点开始交互与执行中用户请求分开处理。用户请求只在 `trigger` 描述的场景出现时触发；模板把返工或新增任务的分类放进 `interactions`，按回答进入相应 route。适配器能展示结构化问题时用原生交互，否则把当前需要的问题合并成一条语言提示。用户已经明确回答的字段不重复询问。请求不会写入节点开始输入，也不会自动推进节点。
+
+```yaml
+lifecycle:
+  userIntents:
+    - id: task-change
+      trigger: |
+        用户在编码节点执行期间提出修改要求，且该要求可能需要返工已有任务或增加任务时触发。
+      interactions:
+        - id: changeKind
+          type: select
+          label: 这次改动如何处理？
+          required: true
+          options: [{ value: rework, label: 返工已有任务 }, { value: addition, label: 新增功能或任务 }]
+        - id: taskIds
+          type: multiSelect
+          label: 选择需要返工的任务
+          source: ledger.tasks
+          required: true
+          when: { answers.changeKind: rework }
+        - id: taskBrief
+          type: textarea
+          label: 补充新增任务的范围或验收要求
+          required: false
+          when: { answers.changeKind: addition }
+  routing:
+    - on: { event: task-ready }
+      then: { action: task.dispatch }
+    - on: { event: user-intent, id: task-change }
+      when: { answers.changeKind: rework }
+      then: { action: task.rework, input: { taskIds: answers.taskIds } }
+    - on: { event: user-intent, id: task-change }
+      when: { answers.changeKind: addition }
+      then: { action: task.create, input: { brief: answers.taskBrief } }
+```
+
+普通 route 根据节点答案和结果执行 `node.complete`、`node.retry`、`node.rework` 或 `node.pause`。事件 route 根据 `task-ready` 或 `user-intent` 选择固定任务动作；这些 event route 不会被当成节点结果流转。任务的执行方式和并行范围仍由任务账本管理，没有 task route 的编码节点仍由任务审查状态推导完成。
+
+对应 CLI 命令、主会话和子代理分工、安全检查点及文档更新顺序由公共 `lm-spec` 技能说明。流程模板只保留节点目标、业务要求、资源声明和需要收集的交互，不重复维护命令操作手册。
 
 `user-explicit` 会把“等待用户明确要求完成或进入下一步”写进节点执行提示；CLI 不会独立判断自然语言是否构成授权。`all-tasks-reviewed` 则由 CLI 根据账本中的任务审查状态推导。
 
@@ -112,9 +153,9 @@ lm-spec init
             - { value: mixed, label: 混合 }
     routing:
       - when: { result.status: passed }
-        action: complete
+        then: { action: node.complete }
       - when: { result.status: [failed, blocked] }
-        action: pause
+        then: { action: node.pause }
   resources:
     mode: all
     items:
@@ -217,7 +258,7 @@ lm-spec task confirm discovery-approval --note "需求范围已确认"
 lm-spec node complete design-and-plan
 lm-spec task confirm plan-approval --note "方案和计划已确认"
 
-# 在 lifecycle.tasks.mode 为 plan 的规划节点登记编码 task；可用 --mode 明确记录执行方式
+# 在 task.register route 声明的规划节点登记编码 task；可用 --mode 明确记录执行方式
 lm-spec task add implementation --title "实现登录功能" --id task-0001 --mode inline --write-scope src/pages/login
 
 # 按任务说明交给当前会话内联执行
@@ -275,7 +316,7 @@ lm-spec task confirm discovery-approval --note "需求范围已确认"
 
 任务目录默认由 `output.design.tasksDir: tasks` 配置。返工要求追加在原 `tasks/<taskId>.md`，不创建 `reworks/` 文件；结果仍写入该 task 的结果路径。账本记录返工 ID、状态与 runtime 关联，每次运行使用独立 ID，提交时检查是否为当前运行。新 runtime 读取原任务文档中的最新返工记录。
 
-任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent）。流程节点可在 `lifecycle.start.interactions` 中先收集默认方式，并用 `lifecycle.tasks.execution` 声明 `selection: per-task`、`default: "{answers.<字段>}"` 和 `allowed`；`task add --mode inline|subagent` 可为单项任务覆盖默认值。未指定覆盖时，派发按节点选择写入任务账本的模式执行。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
+任务的 `execution.mode` 使用 `inline`（当前会话执行）或 `subagent`（通过适配器派发给子 Agent）。流程节点在 `lifecycle.start.interactions` 中收集默认方式，并由 `task.dispatch` route 的 `input` 声明 `selection: per-task`、`default: answers.<字段>` 和 `allowed`；`task add --mode inline|subagent` 可为单项任务覆盖默认值。未指定覆盖时，派发按节点选择写入任务账本的模式执行。需要并行时，创建每个任务指定 `--parallel --write-scope src/具体目录`（多个路径用逗号分隔）；只有相互允许并行、范围不重叠且依赖已经审查通过的任务才能同时派发。修改范围需要执行者遵守，并不是文件系统权限隔离。未声明范围默认不得并行；子 Agent 能力以宿主适配器实际情况为准。
 
 `tasks.json` 中的 `nodes` 表示阶段与门禁，`tasks` 仅表示编码任务。普通阶段用 `node complete` 登记产出，任务执行节点由所属 task 的审查结果推进。
 
@@ -309,7 +350,7 @@ lm-spec task rework task-0001
 
 已有 task 的返工（例如编码期间用户要求修改 task-0001，或主 Agent review 不通过）：
 
-编码期间用户提出新增或修改实现要求、但尚未说明要返工已有 task 还是建立独立任务时，先由用户选择“返工现有子任务”或“新增功能/扩大范围”。优先调用节点输入卡提供的宿主适配器原生交互 API，把问题说明和选项合并在同一请求中；API 不可用或不能完整表达字段时，再用一条语言提示展示相同问题。返工时保留原 task ID；用户未指定目标 task 时，再用同一 API 从当前账本任务中选择，不能用时才语言兜底。新增功能先更新 `index.md`，再登记平铺 task。不要由 Agent 按措辞猜测。若用户已明确类别和目标，不重复询问；P5 验收节点已有单独的 `accept / supplement / rework` 交互。
+编码期间的用户改动按当前节点文字 `trigger` 处理。Agent 根据上下文判断已有任务返工、新增任务或范围调整；只有关键信息不明确时才追问。P5 的 `accept / supplement / rework` 仍由节点验收交互处理，两者用途不同。
 
 ```powershell
 # 子代理提交已有任务返工请求；主会话提出时可省略来源参数

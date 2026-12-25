@@ -7,6 +7,7 @@ import { nodeInputContext } from '../nodes/shared/inputs.js';
 import type { UserInteractionCapability, UserInteractionQuestion, UserInteractionRequest } from '../adapters/contract.js';
 import { resolvePromptText } from './variables.ts';
 import { renderUserInteractionLimits } from './agent-interaction.ts';
+import { renderTaskIntentPrompt } from './task-requests.ts';
 
 function resolvedText(context: DesignContext, node: PlainObject, value: unknown): string {
   const source = typeof value === 'string' ? value.trim() : '';
@@ -218,6 +219,12 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     '', '## 临时用户交互',
     '当前适配器没有接通原生提问 API。节点中临时出现需要用户确认、选择或补充信息的情况时，将相关问题和选项合并成一条语言提示；收到答案后再继续。',
   ];
+  const taskRequestLines = renderTaskIntentPrompt({
+    node,
+    designId: context.designId,
+    tasks: ledger.tasks as unknown as PlainObject[],
+    capability: interactionCapability,
+  });
   const presentationLines = node.presentation === 'compact'
     ? [
         '',
@@ -241,6 +248,7 @@ export function buildNodePrompt(context: DesignContext, ledger: Ledger, node: Pl
     ...(execution.parallel === true && group ? [`- 并行组：${group}${peers.length ? `；同时执行：${peers.join('、')}` : ''}`] : []),
     ...presentationLines,
     ...interactionApiLines,
+    ...taskRequestLines,
     '',
     ...(instructionLines.length ? ['', '## 节点指令', ...instructionLines] : []),
     ...(typeof node.prompt === 'string' && !needsInteraction ? ['', '## 确认问题', resolvedText(context, node, node.prompt)] : []),

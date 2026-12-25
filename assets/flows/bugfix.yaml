@@ -1,4 +1,4 @@
-# 节点按依赖推进。只在 lifecycle.tasks.mode 为 plan 的阶段登记编码任务。
+# 节点按依赖推进。任务登记、派发和节点流转由 lifecycle.routing 声明。
 version: 2
 name: bugfix
 title: Bug 修复
@@ -24,14 +24,11 @@ nodes:
         - { type: mcp, name: yunxiao, tools: [get_work_item, get_workitem_file], required: true, instructions: 从云效读取用户指定的 Bug 工作项及其附件。 }
         - { type: skill, name: gitnexus, instructions: 使用 GitNexus 追踪相关代码和影响范围，辅助定位根因。, required: true }
     instructions: |
-      支持一次处理多个 Bug。使用已保存的 answers.workItemIds，按逗号分隔后逐条获取完整内容、验收描述和附件；不要凭标题猜测或重复询问。
-      获取 Bug 需要云效 MCP，分析代码需要 GitNexus；资源选择时使用「全部」或同时选中这两项，缺少任一项就暂停并说明缺失，不能凭记忆补造。
+      支持一次处理多个 Bug。逐条获取用户指定工作项的完整内容、验收描述和附件；不要凭标题猜测或重复询问。
       对每条候选 Bug 使用 GitNexus 分析相关符号、调用链和影响面，并回到源码核实。
       判断是否为可复现的产品缺陷，排除重复项、误用、环境问题或需求变更；尚不能确认的事实标明待核实。
-      对判定为真实缺陷的条目执行 `lm-spec bug add --source-id <云效ID> --title "<标题>" [--url "<工作项地址>"]`，
-      然后把完整需求、复现信息、源码依据和分析结论写入各自的 `{designDir}/bugfix/<bugId>.md`。
-      每个 Bug 单独一份文档；不要另建汇总报告、分析报告或任务计划文档。暂不能判定为 Bug 的条目说明原因，不登记修复任务。
-      本节点只分析和登记待确认 Bug，不修改代码、不创建 task。整理完后执行 lm-spec node complete bug-analysis。
+      每个确认的 Bug 分别记录需求、复现信息、源码依据和分析结论；不要另建重复的汇总或分析报告。
+      暂不能判定为 Bug 的条目说明原因；只把确认需要修复的缺陷交给下一阶段。
 
   - id: bug-approval
     name: 确认 Bug 判断
@@ -50,20 +47,18 @@ nodes:
     dependsOn:
       - bug-approval
     lifecycle:
-      tasks:
-        mode: plan
-        target: fix-implementation
-        executionModeRequired: true
+      routing:
+        - trigger: 修复任务拆分方案确认后，将每项任务登记到修复实现节点。
+          then:
+            action: task.register
+            input: { targetNode: fix-implementation }
     instructions: |
-      只为已确认的 Bug 登记最少量的可执行修复 task。task 描述保持简短，写明目标、范围和验收条件；
-      详细根因、TDD、验证证据与 review 均写回对应 Bug 文档，不复制到 task 或另建计划文档。
-      一个 task 可以通过 `--bugs bug-0001,bug-0002` 关联多个 Bug；一个 Bug 也可关联多个 task。ID 使用 bug add 返回的实际值。
+      为已确认的 Bug 规划最少量、可独立验收的修复单元。每项写明目标、范围和验收条件；
+      沿用上游已确认的根因和复现依据，不在任务拆分中重新分析或重复撰写。
+      一个修复单元可以覆盖多个相关 Bug，一个 Bug 也可包含多个需要独立执行的修复单元。
       拆分时核对各修复的根因、修改路径和业务依赖。涉及同一文件、共享状态或同一接口契约的关联修复安排串行执行。
-      仅为相互独立且修改范围明确、不重叠的修复任务设置 --parallel。无法确认时串行执行。
-      每个 task 选择执行方式并登记到本节点，归属 fix-implementation：
-      `lm-spec task add fix-split --title "简短修复目标" --bugs BUG-001 --mode inline`
-      或 `--mode subagent`；按实际依赖、资源、修改范围和无冲突情况填写 `--depends-on`、`--resource`、`--write-scope`、`--parallel`。
-      不为每个 Bug 机械创建一个 task；只有修改边界或验收目标需要独立执行时才拆开。完成登记后在聊天窗汇报 Bug 与 task 关联，再执行 lm-spec node complete fix-split。
+      只有相互独立、修改范围明确且没有共享依赖的修复才规划并行；无法确认时串行。
+      不按 Bug 数量机械拆分；只有修改边界或验收目标需要独立执行时才拆开。
 
   - id: fix-implementation
     name: 修复实现
@@ -73,23 +68,69 @@ nodes:
     references:
       - bug-approval
     lifecycle:
-      tasks:
-        mode: execute
+      start:
+        interactions:
+          - id: defaultExecution
+            type: select
+            label: 未单独指定执行方式的任务，默认如何执行？
+            required: true
+            options:
+              - { value: inline, label: 当前主 Agent 执行 }
+              - { value: subagent, label: 派给子代理执行 }
       completion:
         mode: all-tasks-reviewed
+      userIntents:
+        - id: task-change
+          trigger: 用户在修复节点执行期间提出修改要求，且该要求可能需要返工已有修复任务或增加修复任务时触发。
+          interactions:
+            - id: changeKind
+              type: select
+              label: 这次改动如何处理？
+              required: true
+              options:
+                - { value: rework, label: 返工已有任务 }
+                - { value: addition, label: 新增修复任务或调整范围 }
+            - id: taskIds
+              type: multiSelect
+              label: 选择需要返工的任务
+              source: ledger.tasks
+              required: true
+              when: { answers.changeKind: rework }
+            - id: taskBrief
+              type: textarea
+              label: 补充新增修复任务的范围或验收要求（原请求已说明时可跳过）
+              required: false
+              when: { answers.changeKind: addition }
+            - id: execution
+              type: select
+              label: 覆盖节点默认的任务执行方式（留空则沿用默认值）
+              required: false
+              options:
+                - { value: inline, label: 当前主 Agent 执行 }
+                - { value: subagent, label: 子代理执行 }
+              when: { answers.changeKind: addition }
+      routing:
+        - on: { event: task-ready }
+          then:
+            action: task.dispatch
+            input: { selection: per-task, default: answers.defaultExecution, allowed: [inline, subagent] }
+        - on: { event: user-intent, id: task-change }
+          when: { answers.changeKind: rework }
+          then:
+            action: task.rework
+            input: { taskIds: answers.taskIds }
+        - on: { event: user-intent, id: task-change }
+          when: { answers.changeKind: addition }
+          then:
+            action: task.create
+            input: { brief: answers.taskBrief, execution: answers.execution }
     resources:
       mode: choose
       items:
-        - { type: skill, name: test-driven-development, instructions: 对修复行为先建立失败证据，再做最小修复并复测。 }
+        - { type: skill, name: test-driven-development, required: true, instructions: 对修复行为先建立失败证据，再做最小修复并复测。 }
     instructions: |
-      只执行 fix-split 已登记并归属本节点的 task，遵守任务范围、依赖和并行声明。
-      编码期间用户提出新的代码修改要求、但没有明确归属时，先让用户选择“返工现有子任务”或“新增功能/扩大范围”；优先调用节点输入卡提供的宿主适配器原生交互 API，并把问题说明和选项合并在同一请求中。API 不可用或不能完整表达字段时，才用一条语言提示展示相同问题。不得按措辞自行分类。返工选项保留原 taskId；用户未指定目标 task 时，再通过同一交互 API 让用户从当前 tasks.json 的任务中选择，API 不可用时用语言提示兜底。新增选项更新 index.md 后登记平铺 task。明确指定类别和目标的请求不重复询问；fix-approval 已负责区分验收、补充验证与代码返工。
-      若用户要求修订已有 task，先用 lm-spec task request add --kind user-rework --target-task <taskId> 暂存；子代理须附 --source-task 和 --run-id。主 Agent 用 task request apply 将返工追加到原任务文档，不新建 task。运行中的子代理在安全检查点执行 task checkpoint；返回 pause_for_rework 后保存并暂停，再由主 Agent 执行 task rework。仅在主 Agent 核实旧会话已停止后才使用 --session-stopped 新开会话；状态不明时不重派。
-      若是独立新功能或范围扩展，暂存 user-addition 或 scope-change 请求；主 Agent 更新 index.md 后使用 lm-spec task add fix-split --request <requestId> 创建平铺新 task。它会生成任务文档、追加 tasks.json，并沿用既有任务的执行方式。subagent 方式必须启动新的子代理会话，不续接提交请求的旧会话。
-      对每个关联 Bug 按 TDD 修复：先在 Bug 文档记录能复现问题的测试或检查及失败结果，再实现最小修改并记录通过结果。
-      将具体改动、测试命令和红绿证据写到对应 `{designDir}/bugfix/<bugId>.md` 的实现与 TDD 章节。
-      task 结果文件只写简短完成摘要和关联 Bug 文档路径，不重复详细证据。完成后按任务简报提交 task；主 Agent 负责 review。
-      本节点状态由所属 task 的 review 结果推导，不执行 node complete。
+      按已确认的 Bug 范围修复缺陷，保持改动与原问题的复现条件和根因对应。
+      对每个关联 Bug 按 TDD 修复：先建立能复现问题的失败检查，再做最小修改并确认通过；报告实际测试、结果和未覆盖部分。
 
   - id: fix-review
     name: 代码审查
@@ -105,13 +146,15 @@ nodes:
       items:
         - { type: skill, name: requesting-code-review, instructions: 组织独立审查，核实问题与影响。 }
     instructions: |
-      按已确认范围核对任务结果、实际差异、依赖和集成风险。逐条把结论写回原 Bug 文档。
-      执行 lm-spec node complete fix-review --result-json，提交 passed、failed 或 blocked。代码问题须列出 tasks 和 reason。
+      按已确认范围核对各 Bug 的修复差异、依赖和集成风险。逐条说明审查结论及证据。
     lifecycle:
       routing:
-        - { when: { result.status: passed }, action: complete }
-        - { when: { result.status: failed }, action: rework }
-        - { when: { result.status: blocked }, action: pause }
+        - when: { result.status: passed }
+          then: { action: node.complete }
+        - when: { result.status: failed }
+          then: { action: node.rework }
+        - when: { result.status: blocked }
+          then: { action: node.pause }
 
   - id: fix-validation
     name: 验证与验收
@@ -128,9 +171,12 @@ nodes:
         interactions:
           - { id: validationMode, type: select, label: 请选择验收方式, required: true, options: [ { value: automatic, label: 自动验收 }, { value: manual, label: 人工验收 }, { value: mixed, label: 自动与人工结合 } ] }
       routing:
-        - { when: { result.status: [passed, partial] }, action: complete }
-        - { when: { result.status: failed }, action: rework }
-        - { when: { result.status: blocked }, action: pause }
+        - when: { result.status: [passed, partial] }
+          then: { action: node.complete }
+        - when: { result.status: failed }
+          then: { action: node.rework }
+        - when: { result.status: blocked }
+          then: { action: node.pause }
 
     resources:
       mode: all
@@ -138,9 +184,8 @@ nodes:
         - { type: skill, name: verification-before-completion, instructions: 逐项核对验收证据。 }
         - { type: skill, name: browser-verification, required: true, when: { answers.validationMode: [automatic, mixed] }, instructions: 使用已有服务验证页面交互与状态。 }
     instructions: |
-      遵循 verification-before-completion 技能，仅核对本次改动文件；对适用文件按具体路径执行检查，记录文件、命令、结果和未覆盖项。
-      按验收标准核对实际行为。人工或混合验收需等待用户提供人工结果。未获授权不得启动服务，记录命令、证据、结论和未覆盖项。重新执行原始复现步骤，每条证据写回对应 Bug 文档，不另建报告。
-      执行 lm-spec node complete fix-validation --result-json。passed 表示通过，partial 列明限制交用户确认，failed 写明 tasks 和 reason，blocked 说明阻塞原因。
+      按每条 Bug 的验收标准核对实际行为，并重新执行原始复现步骤。逐项说明通过、失败或未覆盖及原因，提供可复核证据。
+      人工或混合验收需等待用户提供人工结果；未获授权不得启动服务。
   - id: fix-approval
     name: 验收确认
     type: human
@@ -155,17 +200,26 @@ nodes:
           - { id: reason, type: textarea, label: 说明补充验证原因或任务返工要求, required: true, when: { answers.decision: [supplement, rework] } }
           - { id: tasks, type: multiSelect, label: 选择需要返工的已审查任务, source: ledger.tasks, required: true, when: { answers.decision: rework } }
       routing:
-        - { when: { answers.decision: accept }, action: complete }
-        - { when: { answers.decision: supplement }, action: retry, target: fix-validation }
-        - { when: { answers.decision: rework }, action: rework, target: fix-implementation }
+        - when: { answers.decision: accept }
+          then: { action: node.complete }
+        - when: { answers.decision: supplement }
+          then: { action: node.retry, target: fix-validation }
+        - when: { answers.decision: rework }
+          then: { action: node.rework, target: fix-implementation }
 
-    instructions: 展示审查和验证结论、证据及未覆盖项，再收集用户决定。部分通过须说明风险。选择 rework 时选中需返工的已审查 task，CLI 保留 taskId 并把返工要求追加到原任务文档；独立新增功能不通过此分支创建 task。
+    instructions: 展示审查和验证结论、证据及未覆盖项，再收集用户决定。部分通过须说明风险，并区分补充验证与修改实现的影响。
   - id: fix-delivery
     name: 交付确认
     type: human
     dependsOn:
       - fix-approval
+    references:
+      - bug-approval
+      - fix-implementation
+      - fix-review
+      - fix-validation
     lifecycle:
       start:
         interactions:
-          - { id: confirmed, type: confirm, label: 核对交付摘要、证据和限制后，是否确认交付？, required: true }
+          - { id: confirmed, type: confirm, label: 核对 Bug 修复摘要、验证结果和限制后，是否确认交付？提交、推送、PR、合并或发布需另行明确授权。, required: true }
+    instructions: 按 Bug 展示实际修复结果、审查与验证证据、未解决限制，再收集交付确认。本节点只确认交付，不执行提交、推送、PR、合并或发布。

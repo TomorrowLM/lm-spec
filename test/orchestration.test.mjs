@@ -32,7 +32,7 @@ test('flow wait ignores progress heartbeats and returns when a task reaches a te
   await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\n');
   await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
     'version: 2', 'name: standard', 'nodes:',
-    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { tasks: { mode: execute } }', '',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { routing: [{ on: { event: task-ready }, then: { action: task.dispatch } }] }', '',
   ].join('\n'));
   const ledgerFile = path.join(root, 'docs', 'design', 'demo', 'tasks.json');
   const ledger = {
@@ -99,7 +99,7 @@ test('flow wait 黑盒：状态变化时省略未变化的 nextActions，--full 
   await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\n');
   await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
     'version: 2', 'name: standard', 'nodes:',
-    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { tasks: { mode: execute } }', '',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { routing: [{ on: { event: task-ready }, then: { action: task.dispatch } }] }', '',
   ].join('\n'));
   const ledgerFile = path.join(root, 'docs', 'design', 'demo', 'tasks.json');
   const ledger = {
@@ -168,7 +168,7 @@ test('waitForFlowChange without a timeout keeps polling until a decision-relevan
     }],
   };
   await writeLedger(ledgerFile, ledger);
-  const flow = { version: 2, name: 'standard', nodes: [{ id: 'implementation', name: '实现任务', type: 'agent', dependsOn: [], tasks: { mode: 'execute' }, taskExecution: true }] };
+  const flow = { version: 2, name: 'standard', nodes: [{ id: 'implementation', name: '实现任务', type: 'agent', dependsOn: [], taskExecution: true }] };
   const completion = new Promise(resolve => setTimeout(async () => {
     ledger.revision++;
     ledger.tasks[0].status = 'completed';

@@ -43,12 +43,12 @@ async function workspace() {
   await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
   await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
     'version: 2', 'name: standard', 'nodes:',
-    '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    lifecycle: { tasks: { mode: plan } }',
+    '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }',
     '    outputs:', '      - { template: standard/requirements, file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.entry}" }',
     '  - id: discovery-approval', '    name: 需求确认', '    type: human', '    dependsOn: [discovery]', '    lifecycle: { start: { interactions: [{ id: confirmed, type: confirm, label: 需求确认, required: true }] } }',
-    '  - id: design-and-plan', '    name: 技术方案与实施计划', '    type: agent', '    lifecycle: { tasks: { mode: plan } }', '    dependsOn: [discovery-approval]',
+    '  - id: design-and-plan', '    name: 技术方案与实施计划', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: [discovery-approval]',
     '  - id: plan-approval', '    name: 方案确认', '    type: human', '    dependsOn: [design-and-plan]', '    lifecycle: { start: { interactions: [{ id: confirmed, type: confirm, label: 方案确认, required: true }] } }',
-    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { tasks: { mode: plan } }', '    dependsOn: [plan-approval]', '',
+    '  - id: implementation', '    name: 实现任务', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: [plan-approval]', '',
   ].join('\n'));
   return root;
 }
@@ -208,7 +208,7 @@ test('sources 声明的必填记录字段缺失时 L12 报告，补齐后不再�
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
     await writeFile(path.join(root, '.spec', 'flows', 'standard.yaml'), [
       'version: 2', 'name: standard', 'nodes:',
-      '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    lifecycle: { tasks: { mode: plan } }', '    dependsOn: []',
+      '  - id: discovery', '    name: 需求与现状调研', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    dependsOn: []',
       '    sources:', '      - { kind: api, required: true, record: [tool, source, result] }',
       '  - id: discovery-approval', '    name: 需求确认', '    type: human', '    dependsOn: [discovery]', '    lifecycle: { start: { interactions: [{ id: confirmed, type: confirm, label: 需求确认, required: true }] } }', '',
     ].join('\n'));
@@ -359,8 +359,8 @@ test('用户返工请求不能挂到目标 task 所属节点之外', async () =>
     const flowFile = path.join(root, '.spec', 'flows', 'standard.yaml');
     await writeFile(flowFile, [
       'version: 2', 'name: standard', 'nodes:',
-      '  - id: discovery', '    type: agent', '    lifecycle: { tasks: { mode: plan } }',
-      '  - id: implementation', '    type: agent', '    lifecycle: { tasks: { mode: plan } }', '',
+      '  - id: discovery', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }',
+      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '',
     ].join('\n'));
     cli(root, 'task', 'start', 'wrong-rework-node', '--title', '返工节点校验');
     const id = await changeId(root);
@@ -397,7 +397,7 @@ test('外部返工达到 maxAttempts 时先阻止，不会启动 DSH 进程', as
   try {
     const flowFile = path.join(root, '.spec', 'flows', 'standard.yaml');
     const flowText = await readFile(flowFile, 'utf8');
-    await writeFile(flowFile, flowText.replace('    type: agent\n    lifecycle: { tasks: { mode: plan } }', '    type: agent\n    lifecycle: { tasks: { mode: plan } }\n    maxAttempts: 1'));
+    await writeFile(flowFile, flowText.replace('    type: agent\n    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    type: agent\n    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }\n    maxAttempts: 1'));
     cli(root, 'task', 'start', 'rework-cap', '--title', '返工上限');
     const id = await changeId(root);
     cli(root, 'task', 'add', 'discovery', '--title', '调研', '--change', id);
@@ -887,7 +887,7 @@ test('DSH 环境输出简报与技能路径，不重复嵌入技能正文', asyn
     await writeFile(path.join(root, '.agents', 'skills', 'test-skill', 'SKILL.md'), '# Skill injection evidence\n');
     await writeFile(path.join(root, '.spec', 'flows', 'handoff.yaml'), [
       'version: 2', 'name: handoff', 'title: Native handoff test', 'nodes:',
-      '  - id: implementation', '    type: agent', '    lifecycle: { tasks: { mode: plan } }', '    resources: { mode: all, items: [{ type: skill, name: test-skill }] }',
+      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }', '    resources: { mode: all, items: [{ type: skill, name: test-skill }] }',
       '    instructions: Implement the task.', '',
     ].join('\n'));
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
@@ -939,7 +939,7 @@ test('Codex 子代理派发传递技能文件路径，保留 starting 直到宿�
     await writeFile(path.join(root, '.agents', 'skills', 'test-skill', 'SKILL.md'), '# TDD injection evidence\n');
     await writeFile(path.join(root, '.spec', 'flows', 'handoff.yaml'), [
       'version: 2', 'name: handoff', 'title: Codex handoff test', 'nodes:',
-      '  - id: implementation', '    type: agent', '    lifecycle: { tasks: { mode: plan } }',
+      '  - id: implementation', '    type: agent', '    lifecycle: { routing: [{ trigger: 任务方案确认后登记, then: { action: task.register } }] }',
       '    resources: { mode: all, items: [{ type: skill, name: test-skill }, { type: mcp, name: yunxiao, tools: [get_work_item], required: true, instructions: 查询云效任务 }] }',
       '    instructions: Implement the task.', '',
     ].join('\n'));
@@ -992,21 +992,34 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
   const root = await workspace();
   try {
     await writeFile(path.join(root, '.spec', 'config.yaml'), [
-      'version: 1', 'flows:', '  enabled: [standard, front-end]', '  default: standard',
+      'version: 2', 'flows:', '  enabled: [standard, front-end]', '  default: standard',
       'output:', '  root: docs', '  features:', '    dir: features', '  changes:', '    dir: design',
+      'resources:', '  skills: [brainstorming, api-contract, gitnexus, test-driven-development]', '  mcps: [yunxiao, figma]',
       'agents:', '  default: copilot', '',
     ].join('\n'));
-    await writeFile(path.join(root, '.spec', 'user.yaml'), 'features:\n  mode: module\ninitialization:\n  skills: [brainstorming, api-contract, gitnexus]\n  mcps: [yunxiao, figma]\n');
+    await writeFile(path.join(root, '.spec', 'user.yaml'), 'version: 2\nfeatures:\n  mode: module\nresources:\n  skills: [brainstorming, api-contract, gitnexus, test-driven-development]\ninitialization:\n  skills: [brainstorming, api-contract, gitnexus]\n  mcps: [yunxiao, figma]\n');
+    await mkdir(path.join(root, '.agents', 'skills', 'test-driven-development'), { recursive: true });
+    await writeFile(path.join(root, '.agents', 'skills', 'test-driven-development', 'SKILL.md'), '# TDD fixture\n');
+    await mkdir(path.join(root, '.agents', 'skills', 'brainstorming'), { recursive: true });
+    await writeFile(path.join(root, '.agents', 'skills', 'brainstorming', 'SKILL.md'), '# Brainstorming fixture\n');
+    await mkdir(path.join(root, '.agents', 'skills', 'api-contract'), { recursive: true });
+    await writeFile(path.join(root, '.agents', 'skills', 'api-contract', 'SKILL.md'), '# API contract fixture\n');
+    await mkdir(path.join(root, '.agents', 'skills', 'gitnexus'), { recursive: true });
+    await writeFile(path.join(root, '.agents', 'skills', 'gitnexus', 'SKILL.md'), '# GitNexus fixture\n');
+    const setup = cli(root, 'setup');
+    assert.equal(setup.status, 0, setup.text);
+    assert.equal(setup.json.resources.skills.find(item => item.name === 'test-driven-development')?.missing, false, setup.text);
     const pageStart = cli(root, 'task', 'start', 'page', '--title', '订单页', '--flow', 'front-end');
     assert.ok(pageStart.json.next.some(action => action.includes('node prompt p1-discovery')));
     const id = await changeId(root);
-    assert.equal(cli(root,'node','input','p1-discovery','--answers-json','{"resources":["none"]}').status,0);
+    const discoveryInput = cli(root,'node','input','p1-discovery','--answers-json','{"resources":["none"]}');
+    assert.equal(discoveryInput.status, 0, discoveryInput.text);
     assert.equal(cli(root, 'node', 'complete', 'p1-discovery', '--change', id).status, 0);
     assert.equal(cli(root, 'task', 'confirm', 'p1-approval', '--note', '需求范围已确认', '--change', id).status, 0);
     const summaryPrompt = cli(root, 'node', 'prompt', 'p2-summary', '--change', id);
     assert.equal(summaryPrompt.status, 0, summaryPrompt.text);
     assert.match(summaryPrompt.text, /api-contract/);
-    assert.doesNotMatch(summaryPrompt.text, /lm-swagger/);
+    assert.match(summaryPrompt.text, /lm-swagger/);
     assert.equal(cli(root,'node','input','p2-summary','--answers-json','{"resources":["none"]}').status,0);
     assert.equal(cli(root, 'node', 'complete', 'p2-summary', '--change', id).status, 0);
     const pendingPrompt = cli(root, 'node', 'prompt', 'p3-split', '--change', id);
@@ -1018,7 +1031,7 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     assert.equal(cli(root, 'task', 'confirm', 'p2-approval', '--note', '技术要点确认', '--change', id).status, 0);
     const documentPrompt = cli(root, 'node', 'prompt', 'p2-document', '--change', id);
     assert.equal(documentPrompt.status, 0, documentPrompt.text);
-    assert.match(documentPrompt.text, /完整前端技术文档骨架/);
+    assert.match(documentPrompt.text, /完整填写技术文档/);
     assert.match(documentPrompt.text, /可用资源（按声明顺序）\n- 无声明/);
     assert.match(documentPrompt.text, /p2-summary \(conversation\).*聊天窗/);
     assert.match(documentPrompt.text, /p2-approval \(decision\).*技术要点确认/);
@@ -1032,13 +1045,13 @@ test('front-end 流程可解析节点声明的技能与 MCP，并生成同名产
     assert.equal(added.status, 0, added.text);
     const taskId = added.json.message.match(/任务已登记：([^\s]+)/)[1];
     assert.equal(cli(root, 'node', 'complete', 'p3-split', '--change', id).status, 0);
-    assert.equal(cli(root,'node','input','p4-implement','--answers-json','{"resources":["skill:gitnexus"],"defaultExecution":"subagent"}').status,0);
+    const implementationInput = cli(root,'node','input','p4-implement','--answers-json','{"resources":["skill:test-driven-development","skill:gitnexus"],"defaultExecution":"subagent"}','--change',id);
+    assert.equal(implementationInput.status,0,implementationInput.text);
     const dispatched = cli(root, 'task', 'dispatch', taskId, '--manual', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
     const brief = await readFile(path.join(root, 'docs', 'design', id, 'tasks', `${taskId}.md`), 'utf8');
     assert.ok(!/\{[a-zA-Z_][\w.]*\}/.test(brief), `页面简报残留占位符:\n${brief}`);
-    assert.doesNotMatch(brief, /test-driven-development/);
-    assert.deepEqual(dispatched.json.resources.map(i=>i.name), ['gitnexus']);
+    assert.deepEqual(dispatched.json.resources.map(i=>i.name), ['test-driven-development', 'gitnexus']);
     assert.match(brief, new RegExp(`docs/design/${id}/results/${taskId}\\.md`));
   } finally { await rmAll(root); }
 });
