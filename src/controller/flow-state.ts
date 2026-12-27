@@ -1,6 +1,7 @@
 import { activeNode } from '../nodes/shared/conditions.js';
+import { codeCheckCompletionHint, codeCheckCompletionPolicy } from '../nodes/code-check.js';
 import type { FlowDefinition, PlainObject } from '../project/config/index.js';
-import type { FlowNode, Ledger, NodeStatus, Task } from '../storage/ledger/types.js';
+import type { FlowNode, Ledger, NodeStatus, NodeReport, Task } from '../storage/ledger/types.js';
 import { missingNodeInputs } from '../nodes/shared/inputs.js';
 import { renderFlowAction, type FlowActionPrompt } from '../prompts/flow-actions.ts';
 
@@ -11,7 +12,9 @@ export interface NodeView {
   executionMode?: 'inline' | 'subagent';
   parallel?: boolean;
   executionGroup?: string;
+  runId?: string;
   status: NodeStatus;
+  report?: NodeReport;
   dependsOn: string[];
   tasks: Task[];
   waitingOn: string;
@@ -20,7 +23,7 @@ export interface NodeView {
 
 export interface FlowView {
   nodes: NodeView[];
-  flowStatus: 'running' | 'waiting_confirmation' | 'blocked' | 'failed' | 'completed';
+  flowStatus: 'running' | 'waiting_confirmation' | 'blocked' | 'failed' | 'rejected' | 'completed';
   nextActions: string[];
   /** 轻量路径合并为一组的确认点；组内一次 confirm 全部通过。非合并时为空。 */
   mergedGroup: string[];
@@ -99,7 +102,9 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequ
       executionMode: (definition.execution as PlainObject | undefined)?.mode as 'inline' | 'subagent' | undefined,
       parallel: (definition.execution as PlainObject | undefined)?.parallel === true,
       executionGroup: (definition.execution as PlainObject | undefined)?.group as string | undefined,
+      runId: node.runId as string | undefined,
       status: (node.status ?? 'pending') as NodeStatus,
+      report: node.report as NodeReport | undefined,
       dependsOn: definition.dependsOn ?? node.dependsOn ?? [],
       tasks,
       waitingOn: '',
@@ -143,6 +148,14 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequ
       view.hint = `阶段已完成${recordedNode.completedOutputs?.length ? `；输出 ${recordedNode.completedOutputs.join('、')}` : ''}`;
       continue;
     }
+    if (view.type === 'code-check' && recordedNode?.status === 'running') {
+      view.status = 'running';
+      view.report = recordedNode.report;
+      view.hint = recordedNode.report
+        ? '子代理审查报告已写入账本，等待主 Agent 核对并完成节点'
+        : '子代理只读审查执行中，等待宿主通知或账本报告';
+      continue;
+    }
     const aggregate = taskAggregate(view.tasks);
     if (view.tasks.length && aggregate !== 'pending') view.status = aggregate;
     else if (!dependenciesSatisfied(view)) { view.status = 'pending'; view.waitingOn = gatingDeps(view).filter(dep => !dependencyComplete(dep)).map(dep => views.get(dep)?.name ?? dep).join('、'); view.hint = `依赖 ${view.waitingOn}`; }
@@ -150,14 +163,19 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequ
       view.status = 'ready';
       if (view.type === 'action') view.hint = '整理项目指南变更，经 lm-spec guide preview / apply 确认后落库';
       else if (definition.taskExecution === true && view.tasks.length === 0) view.hint = '等待任务拆分节点登记归属此节点的编码 task';
-      else if (view.type === 'agent' && !isTaskExecutor(definition)) {
+      else if (['agent', 'code-check'].includes(view.type) && !isTaskExecutor(definition)) {
         const execution = (definition.execution ?? {}) as PlainObject;
         const parallelGroup = execution.parallel === true ? execution.group : undefined;
         const parallelPeers = parallelGroup
           ? [...definitions.values()].filter(item => (item.execution as PlainObject | undefined)?.group === parallelGroup && item.id !== view.id).map(item => item.name ?? item.id)
           : [];
-        const modeLabel = execution.mode === 'subagent' ? '子代理阶段' : '执行阶段';
-        view.hint = `${modeLabel}并写入 outputs，完成后运行 lm-spec node complete ${view.id}${parallelPeers.length ? `；并行组 ${parallelGroup}（同时执行：${parallelPeers.join('、')}）` : ''}`;
+        const modeLabel = view.type === 'code-check'
+          ? `代码检查节点${execution.mode === 'subagent' ? '（子代理）' : ''}`
+          : execution.mode === 'subagent' ? '子代理阶段' : '执行阶段';
+        const completionHint = view.type === 'code-check'
+          ? codeCheckCompletionHint(view.id, codeCheckCompletionPolicy(definition))
+          : `写入 outputs 后运行 lm-spec node complete ${view.id}`;
+        view.hint = `${modeLabel}；${completionHint}${parallelPeers.length ? `；并行组 ${parallelGroup}（同时执行：${parallelPeers.join('、')}）` : ''}`;
       }
       else if (group.length && window.has(view.id) && view.dependsOn.some(isGroupApproval)) view.hint = '轻量路径：可与合并确认点一起评审';
     }
@@ -234,6 +252,19 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequ
   const active = ordered.filter(node => ['ready', 'running'].includes(node.status));
   const finished = ordered.filter(node => dependencyComplete(node.id) || node.status === 'waiting');
 
+  // A human rejection is terminal for this design: keep its ledger evidence,
+  // but do not expose downstream work as actionable or leave the flow running.
+  const rejected = ordered.some(node => node.type === 'human' && node.status === 'rejected');
+  if (rejected) {
+    for (const node of ordered) {
+      if (node.status === 'ready' || node.status === 'waiting') {
+        node.status = 'pending';
+        node.hint = '当前需求已被用户拒绝，流程已终止';
+      }
+    }
+    return { nodes: ordered, flowStatus: 'rejected', nextActions: [], mergedGroup: group.filter(id => views.get(id)?.status === 'waiting') };
+  }
+
   let flowStatus: FlowView['flowStatus'] = 'running';
   if (waiting.length) flowStatus = 'waiting_confirmation';
   if (blocked.length) flowStatus = blocked.some(node => node.status === 'failed') ? 'failed' : 'blocked';
@@ -259,7 +290,7 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequ
   for (const node of blocked) addAction(!node.tasks.length
     ? { kind: 'resume-node-input', nodeId: node.id, hint: node.hint }
     : { kind: 'blocked-tasks', nodeName: node.name });
-  for (const node of active.filter(item => item.status === 'ready' && item.type === 'agent')) {
+  for (const node of active.filter(item => item.status === 'ready' && ['agent', 'code-check'].includes(item.type))) {
     const definition = definitions.get(node.id) ?? {};
     const effective=activeNode({ ...ledger.nodes.find(n=>n.id===node.id), ...definition } as FlowNode,ledger);
     if (missingNodeInputs(effective).length || effective.missingResources?.length) {
@@ -275,6 +306,10 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequ
       if (missing.length) addAction({ kind: 'node-prompt', nodeId: node.id, designId: ledger.designId, mode: 'collect-and-dispatch', missingInputs: missing });
       else for (const task of node.tasks.filter(item => item.status === 'pending')) addAction({ kind: 'dispatch-task', taskId: task.id });
     }
+    else if (node.type === 'code-check') {
+      const policy = codeCheckCompletionPolicy(definition);
+      addAction({ kind: 'node-prompt', nodeId: node.id, designId: ledger.designId, mode: policy.requiresResult ? 'complete-code-check-with-result' : 'complete-code-check', executionMode: policy.executionMode });
+    }
     else if (definition.transitions?.some((t:PlainObject)=>Object.hasOwn(t.when,'result.status'))) {
       addAction({ kind: 'node-prompt', nodeId: node.id, mode: 'complete-with-result' });
     }
@@ -283,6 +318,8 @@ export function deriveFlowView(ledger: Ledger, flow: FlowDefinition, pendingRequ
   for (const node of active.filter(item => item.status === 'ready' && item.type === 'action')) addAction({ kind: 'node-prompt', nodeId: node.id, designId: ledger.designId, mode: 'guide-sync' });
   for (const task of ledger.tasks.filter(item => item.status === 'rework_requested' && item.dependsOn.every(id=>ledger.tasks.some(t=>t.id===id && t.status==='reviewed')))) addAction({ kind: 'rework-task', taskId: task.id });
   for (const task of ledger.tasks.filter(item => item.status === 'completed')) addAction({ kind: 'review-task', taskId: task.id });
+  for (const node of active.filter(item => item.type === 'code-check' && item.status === 'running' && item.report))
+    addAction({ kind: 'review-code-check-report', nodeId: node.id });
   for (const request of pendingRequests) addAction({ kind: 'apply-request', requestId: request.id, nodeId: request.nodeId });
   return { nodes: ordered, flowStatus, nextActions, mergedGroup: pendingGroup };
 }

@@ -60,7 +60,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = codexOptions()
       const prompt = appendAgentResourceContext(request.prompt, request.resourceContext);
       return {
         status: 'handoff', adapter: kind, tool: 'codex-native-subagent',
-        arguments: { prompt, label: request.label, taskId: request.taskId, designId: request.designId, runId: request.runId, workspaceRoot: request.workspaceRoot, files: request.files ?? [] },
+        arguments: { prompt, label: request.label, ...(request.nodeId ? { nodeId: request.nodeId } : { taskId: request.taskId }), designId: request.designId, runId: request.runId, workspaceRoot: request.workspaceRoot, files: request.files ?? [] },
         instructions: renderCodexSubagentInstructions({ ...request, missingSkills: request.resourceContext.missingSkills }),
         metadata: {
           skills: request.resourceContext.skills.map(item => ({ name: item.name, path: item.path })),

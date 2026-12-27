@@ -40,6 +40,8 @@ function reopen(node: FlowNode, reason: string) {
       'decidedBy',
       'decidedAt',
       'retryReason',
+      'report',
+      'runId',
     ] as const) {
       if (node[key] !== undefined) Object.assign(snapshot, { [key]: node[key] });
       delete node[key];

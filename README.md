@@ -77,14 +77,14 @@ lm-spec init
 
 ## 流程节点与资源
 
-流程文件只接受 `version: 2`，节点类型为 `agent`、`human`、`action`；旧协议和旧式平铺节点字段不会加载。节点开始交互、任务意图、任务动作和节点流转分别写在 `lifecycle.start.interactions`、`lifecycle.userIntents` 与 `lifecycle.routing`。`task.register` 登记任务，`task.dispatch` 声明任务派发策略，`task.rework` 与 `task.create` 处理执行中的返工或新增任务；节点结论使用 `node.complete`、`node.retry`、`node.rework`、`node.pause`。按依赖进入节点；用 `lm-spec node prompt --next` 获取唯一可处理节点的完整执行上下文，有多个节点可处理时再指定节点 ID。`presentation` 决定 Agent 在聊天窗展示多少节点内容，不裁剪 CLI 返回的执行上下文。节点输入会先合并为一份带问题说明、字段类型和选项值的结构化请求；适配器按宿主能力准备原生提问工具参数，能完整表达时由主 Agent 调用工具展示，不能表达或工具不可用时才一次性语言兜底。用户回答仍由 `lm-spec node input` 校验并保存。资源选择后才生效的问题会等选择提交后再出现。`dependsOn` 控制流程先后，不代表其中列出的产物必须逐项阅读；上游产物和 `references` 都是按需查阅的上下文引用。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
+流程文件只接受 `version: 2`，节点类型为 `agent`、`code-check`、`human`、`action`；旧协议和旧式平铺节点字段不会加载。节点开始交互、任务意图、任务动作和节点流转分别写在 `lifecycle.start.interactions`、`lifecycle.userIntents` 与 `lifecycle.routing`。`task.register` 登记任务，`task.dispatch` 声明任务派发策略，`task.rework` 与 `task.create` 处理执行中的返工或新增任务；节点结论使用 `node.complete`、`node.retry`、`node.rework`、`node.pause`。按依赖进入节点；用 `lm-spec node prompt --next` 获取唯一可处理节点的完整执行上下文，有多个节点可处理时再指定节点 ID。`presentation` 决定 Agent 在聊天窗展示多少节点内容，不裁剪 CLI 返回的执行上下文。节点输入会先合并为一份带问题说明、字段类型和选项值的结构化请求；适配器按宿主能力准备原生提问工具参数，能完整表达时由主 Agent 调用工具展示，不能表达或工具不可用时才一次性语言兜底。用户回答仍由 `lm-spec node input` 校验并保存。资源选择后才生效的问题会等选择提交后再出现。`dependsOn` 控制流程先后，不代表其中列出的产物必须逐项阅读；上游产物和 `references` 都是按需查阅的上下文引用。编辑项目源模板后运行 `lm-spec setup` 重建缓存。升级内置模板前请先备份团队定制，检查 `lm-spec upgrade --preview`。已有需求应沿用创建时的节点图，切换结构之前先完成或另行迁移在途需求。
 
 | 配置 | 运行含义 |
 | --- | --- |
-| `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
+| `type` | `agent` 执行阶段工作；`code-check` 独立审查代码，不要求文件产出；宿主支持通知时回传主会话，否则写入账本并由 `flow wait` 观察；主会话核对后完成节点；`human` 收集用户决策；`action` 执行注册操作。目前注册 `guide.sync` |
 | `presentation` | 可选的聊天展示策略：`auto`（默认，按节点类型处理）、`compact`（简要说明但保留必需交互）、`full`（首次进入时展示完整执行卡）。不改变 Agent 获取的完整执行上下文、产物或账本 |
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；输入卡列出对应上游产物供按需查阅。`references` 补充其他参考产物，也不要求逐项读取 |
-| `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `task.dispatch` route 配置，并可逐任务覆盖 |
+| `execution` | `agent` 与 `code-check` 节点使用 `inline` 或 `subagent`；编码任务的执行方式由 `task.dispatch` route 配置，并可逐任务覆盖 |
 | `lifecycle.start.interactions` | 节点开始时按序收集选择或补充信息，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
 | `task.register` route | 规划节点登记任务，必须有可追踪的 `id`；`input.targetNode` 指向下游编码节点，省略时由本节点执行 |
 | `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
@@ -272,16 +272,16 @@ lm-spec task dispatch task-0001 --manual
 
 自动派发的子 Agent 要在开始和重要阶段后运行 `lm-spec task progress <任务ID> --run-id <运行ID> --message "当前进展"`。开始长时间工具调用前增加 `--tool "工具名称"`，工具返回后再回报结果；CLI 不会因工具等待时间长而将其判为未知。普通进度回报超过 2 分钟后显示“状态未知”，避免把账本中的 `running` 误当作宿主仍在运行的证据。
 
-DSH 原生子代理启动后返回 `childId`。将 `taskId` 或 `nodeId` 与输入卡一起传给 `lm_spec_start_subagent`，子代理完成或失败后，DSH 插件会通过 `SessionController` 向发起它的主会话排队通知。主会话收到通知后调用 `lm_spec_subagent_status({ childId })` 读取终态：
+`lm-spec node start <code-check-node>` 会把节点标为运行中并返回本次 `runId`；当当前宿主适配器支持原生交接时，同时返回 `tool` 和 `arguments`，主 Agent 按原样调用。DSH 交接使用已有 `lm_spec_start_subagent`，携带 `nodeId`、`designId` 和同一个 `runId`。子代理完成或失败后，DSH 插件通过 `SessionController` 向发起它的主会话排队通知；主会话收到通知后调用 `lm_spec_subagent_status({ childId })` 读取终态：
 
 ```powershell
 lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD_ID --host-status running --message "DSH 子代理仍在运行"
 lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD_ID --host-status completed --message "DSH 子代理已完成"
 ```
 
-`--host-status` 支持 `running`、`completed`、`failed` 和 `unknown`。它只更新 Agent 状态观察，不代替子代理执行 `task submit`；账本任务状态仍由 `submit`、`review` 等 CLI 命令管理。节点子代理的通知也不代表节点已完成，主 Agent 检查输出后再运行 `lm-spec node complete`。
+`--host-status` 支持 `running`、`completed`、`failed` 和 `unknown`。它只更新 Agent 状态观察，不代替子代理执行 `task submit`；账本任务状态仍由 `submit`、`review` 等 CLI 命令管理。节点子代理通知也不代表节点已完成：普通 agent 节点由主 Agent 检查 outputs 后运行 `node complete`；code-check 节点由主 Agent核对审查结论后运行带本次 `runId` 的 `node complete`。
 
-没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。默认返回等待期间变化的节点和任务；下一步动作只有在发生变化时才返回，`--full` 返回完整快照。普通进度心跳不会唤醒它。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。可显式使用 `--timeout-ms <毫秒>` 设置单次等待上限（`0` 表示立即返回），或按 Ctrl+C 中断。Copilot 等没有宿主查询接口的环境仍以任务提交、节点完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
+没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。普通进度心跳不会唤醒它。若 `node start` 没有返回原生 `tool`/`arguments`，主 Agent 将返回的 `childPrompt`、`nodeId` 和 `runId` 交给子代理；子代理用 `lm-spec node report <node> --run-id <runId> --result-json <JSON>` 写入待核对结论，`flow wait` 返回报告后由主会话核对，再运行 `node complete <node> --run-id <runId>`。报告只更新账本，不执行 routing。宿主通知路径则由主会话收到子代理状态后直接核对并 `node complete`。默认返回等待期间变化的节点和任务；下一步动作只有在发生变化时才返回，`--full` 返回完整快照。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。可显式使用 `--timeout-ms <毫秒>` 设置单次等待上限（`0` 表示立即返回），或按 Ctrl+C 中断。Copilot 等没有宿主查询接口的环境仍以任务提交、节点报告/完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
 
 Copilot 用户级 hook 安装在 `%USERPROFILE%\.copilot\hooks`（或 `COPILOT_HOME/hooks`），也可运行 `lm-spec hooks install [--preview]` 单独管理。hook 配置与脚本使用独立的 lm-spec 文件，不覆盖其他 hook。Copilot hook 受宿主策略和运行环境控制；Copilot hooks 文档为 CLI 记录了连续阻止 8 次的保护上限，VS Code 的具体行为以当前宿主版本为准。hook 用于阻止常规提前结束，不能替代主 Agent 持续处理并审查；只有所有相关任务均为 `reviewed` 时才允许正常结束。
 
@@ -384,9 +384,19 @@ lm-spec task request add --kind user-addition --content "增加登录历史查�
 
 `task add --request` 会生成新的任务文档、追加一条带 `origin` 的平铺 task，并沿用该节点已选或来源 task 的执行方式。若为 `subagent`，主 Agent 派发到新会话；不续接提交请求的旧会话。原 task 仍运行时，CLI 不会自动取消它。已有 task 的 `user-rework` 使用 `task request apply`，不会创建新 task。
 
-审查或验证发现代码问题时，用 `--result-json '{"status":"failed","tasks":["task-0001"],"reason":"保存后列表未刷新"}'` 提交。CLI 将返工要求追加到被选 task 的原任务文档，重置相关下游阶段并保留历史。运行中的原会话在安全检查点暂停后续接；确认停止后显式用 `--session-stopped` 建立新 runtime。修订后重新提交并审查任务，再更新证据和重新验收。缺少环境时提交 `blocked` 及原因，处理后用 `lm-spec node input <节点> --answers-json '{}'` 恢复，再查询状态。
+`code-check` 不生成审查文件。子代理模式先运行 `node start` 并保存 `runId`。有宿主通知 API 时，主会话收到子代理状态后核对，再运行 `node complete`；没有通知 API 时，子代理运行 `node report` 把结论写到账本，主会话用 `flow wait` 等待报告、核对后运行 `node complete`。`node report` 只更新账本，不触发 routing；只有主会话 `node complete` 才提交节点结论。审查或验证发现代码问题时，用 `--result-json '{"status":"failed","tasks":["task-0001"],"reason":"保存后列表未刷新"}'` 提交。CLI 将返工要求追加到被选 task 的原任务文档，重置相关下游阶段并保留历史。运行中的原会话在安全检查点暂停后续接；确认停止后显式用 `--session-stopped` 建立新 runtime。修订后重新提交并审查任务，再更新证据和重新验收。缺少环境时提交 `blocked` 及原因，处理后用 `lm-spec node input <节点> --answers-json '{}'` 恢复，再查询状态。
 
 项目地图先运行 `guide preview`。得到用户许可后使用 `task confirm guide-approval --note "同意更新"`，再运行 `guide apply --design <需求标识>`。最后写入 README，并完成交付摘要和交付确认。前端流程使用 `p6-guide-approval` 和 `p6-delivery`。
+
+### code-check 资源与中断恢复
+
+node start 会先准备输入和资源交接，再把节点标为 running。准备失败时节点保持 ready。交接携带节点声明的技能文件路径和 MCP 服务、工具说明；技能正文由子代理按路径读取，MCP 是否可调用仍由宿主配置决定。
+
+子代理模式必须先 node start 并保存 runId，不能从 ready 直接 complete。有通知 API 时主会话核对通知结果后 complete；没有通知 API 时子代理 report，主会话通过 flow wait 观察账本，再核对并 complete。flow wait 的快照会显示运行中节点的 runId。
+
+如果子代理会话中断，只有确认宿主会话已停止后才运行 node abort <node> --run-id <id> --reason "..." --session-stopped。节点会被标为 blocked；接着运行 node input <node> --answers-json '{}' 使其回到 ready，然后重新 start。不能确认会话已停止时不要 abort 或重派；已有报告时应核对并 complete，不要丢弃报告。
+
+人工确认被拒绝后，需求流程结束，状态为 rejected，不解锁下游，也不返回 nextActions。这个账本状态不会替宿主停止已经运行的独立子会话；如需停止，主 Agent 需按宿主能力处理。要继续时由用户另行发起需求或明确修改流程。
 
 ## MCP 接入
 
@@ -439,6 +449,9 @@ lm-spec serve mcp         # 启动 MCP 聚合网关（stdio）
 | `lm-spec task request add|list|reject` | 暂存、查看或拒绝用户返工/新增/范围调整请求；子代理请求附来源 task 和 runId |
 | `lm-spec node prompt <node>` / `lm-spec node prompt --next` | 输出指定节点，或唯一可处理节点的完整输入卡 |
 | `lm-spec node input <node> --answers-json <JSON> [--prompt] [--full]` | 保存当前轮次回答；`--prompt` 附带更新后的节点卡，`--full` 回显完整答案和下一步 |
+| `lm-spec node start <code-check-node>` | 准备资源交接并启动子代理检查节点，返回本次 runId |
+| `lm-spec node report <code-check-node> --run-id <id> --result-json <JSON>` | 写入待主会话核对的子代理报告 |
+| `lm-spec node abort <code-check-node> --run-id <id> --reason <text> --session-stopped` | 确认子代理停止后解除运行状态，供恢复重试 |
 | `lm-spec node complete <node> [--result-json <JSON>]` | 校验产物并处理业务结论 |
 | `lm-spec task list [--full]` | 查看子任务列表；`--full` 附加运行状态和会话详情 |
 | `lm-spec task show` | 查看单个任务和执行说明 |

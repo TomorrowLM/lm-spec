@@ -128,7 +128,7 @@ flowchart TB
 
 ### 节点执行与回退（流程模板 v2）
 
-流程文件只接受 `version: 2`，节点类型固定为 `agent`、`human`、`action`；旧协议流程不加载，也不自动转换。流程模板声明业务规则，CLI 在派发和提交前校验规则。可选的 `presentation` 字段控制聊天展示：`auto` 按节点类型采用默认方式，`compact` 简要说明，`full` 展示完整执行卡；三种方式都保留必需问题、确认和 Agent 的完整执行上下文，不改变产物或账本。主 Agent 展示提问、收集回答并执行工作。运行进程串行提交账本变更，等待器只观察状态。节点类型与是否提问相互独立。
+流程文件只接受 `version: 2`，节点类型固定为 `agent`、`code-check`、`human`、`action`；旧协议流程不加载，也不自动转换。流程模板声明业务规则，CLI 在派发和提交前校验规则。可选的 `presentation` 字段控制聊天展示：`auto` 按节点类型采用默认方式，`compact` 简要说明，`full` 展示完整执行卡；三种方式都保留必需问题、确认和 Agent 的完整执行上下文，不改变产物或账本。主 Agent 展示提问、收集回答并执行工作。运行进程串行提交账本变更，等待器只观察状态。节点类型与是否提问相互独立。
 
 ```mermaid
 flowchart TB
@@ -141,7 +141,7 @@ flowchart TB
     Ask -->|有| Wait["返回待答问题，保存回答后重新判断"]
     Wait --> Control
     Ask -->|无| Type{"节点类型"}
-    Type -->|agent| Res["按条件和本机可用性选择资源"]
+    Type -->|agent / code-check| Res["按条件和本机可用性选择资源"]
     Res -->|必要资源缺失| Pause["暂停并提示"]
     Res -->|可执行| Run["阶段执行或编码任务派发与审查"]
     Type -->|human| Decision["用户决定"]
@@ -183,7 +183,7 @@ flowchart TB
 
 下面按实际执行顺序自上而下展示。主 Agent 位于最上方，中控位于主 Agent 与具体节点执行之间；中控读取流程定义和任务账本来计算状态及下一步动作。运行进程单独作为账本写入服务，不承担自动调度职责。
 
-源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 包含 Agent 启动、确认、文档推进及产物检查，`prompts/` 从有效上下文生成节点输入卡、任务简报、任务交接、资源说明、用户交互回答格式和下一步动作文本。控制层只选择动作，不拼装给 Agent 的自然语言；适配器将 prompts 生成的内容映射到宿主调用参数并负责投递。`prompts/` 不读取完整聊天历史，也不决定节点状态、任务状态或宿主 API；流程指令仍由 `assets/flows/` 定制，结构化交互则由 `adapters/<agent>/` 映射到宿主 API。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。DSH 的 `SessionController` 通知仍由 DSH 插件宿主执行，lm-spec 只构造交接协议。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
+源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 按节点类型封装运行策略：`agent.ts` 启动任务执行者，`human.ts` 保存人工确认，`code-check.ts` 汇总只读审查节点的执行方式和完成策略；共享条件、输入和产物路径处理放在 `nodes/shared/`。`prompts/` 从有效上下文生成节点输入卡、任务简报、任务交接、资源说明、用户交互回答格式和下一步动作文本。控制层只选择动作，不拼装给 Agent 的自然语言；适配器将 prompts 生成的内容映射到宿主调用参数并负责投递。`prompts/` 不读取完整聊天历史，也不决定节点状态、任务状态或宿主 API；流程指令仍由 `assets/flows/` 定制，结构化交互则由 `adapters/<agent>/` 映射到宿主 API。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。DSH 的 `SessionController` 通知仍由 DSH 插件宿主执行，lm-spec 只构造交接协议。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
 
 当前源码目录如下。npm 命令只从 `bin/lm-spec.js` 进入，再调用 `src/cli/index.ts` 的构建产物；模块搬迁后不保留旧路径的转发文件。构建先清理 `dist/`，避免旧编译入口混入安装包。
 
@@ -228,7 +228,11 @@ src/
 │   ├── credentials/          # 凭据管理
 │   ├── gateway/              # 聚合网关
 │   └── servers/lm-swagger/   # 内置 Swagger MCP
-├── nodes/                    # 流程节点操作、输入校验与产物检查
+├── nodes/                    # 节点类型策略与共享条件、输入、产物处理
+│   ├── agent.ts              # Agent 任务执行启动
+│   ├── code-check.ts         # 只读审查节点执行方式与完成策略
+│   ├── human.ts              # 人工确认记录
+│   └── shared/               # 条件判断、输入校验与产物路径
 ├── prompts/                  # 面向 Agent 的上下文筛选和文本组装
 │   ├── agent-context.ts      # 通用资源上下文和运行 ID 提醒
 │   ├── agent-handoff.ts      # DSH/Codex 子代理交接指令
@@ -263,7 +267,8 @@ flowchart TB
     CLI <-->|流程定义、账本快照 / 状态、nextActions| FlowControl["流程中控<br/>CLI 命令 + controller/orchestration"]
     FlowControl -->|按流程定义与账本推导| State["节点状态与 nextActions<br/>依赖门禁 · 任务聚合 · 流转匹配"]
 
-    State -->|agent · 普通阶段| Phase["阶段工作<br/>调研、方案、审查、验证"]
+    State -->|agent · 普通阶段| Phase["阶段工作<br/>调研、方案、验证"]
+    State -->|code-check| CodeCheck["独立代码审查节点<br/>宿主通知或账本报告"]
     State -->|agent · task.dispatch route| Impl["编码实现节点<br/>状态由所属 task 审查结果聚合"]
     State -->|human| Approval["用户决策节点<br/>交互与条件问题"]
     State -->|action · guide.sync| DocNode["项目地图同步<br/>preview → 确认 → apply"]
@@ -273,6 +278,12 @@ flowchart TB
     PhaseMode -->|subagent| PhaseChild["子代理执行<br/>主 Agent 核实产物"]
     PhaseInline --> Complete["node complete<br/>校验 outputs 后经 CLI 记录"]
     PhaseChild --> Complete
+    CodeCheck --> CheckMode{"execution.mode"}
+    CheckMode -->|inline| CheckInline["主 Agent 只读审查"]
+    CheckMode -->|subagent| CheckChild["子代理只读审查<br/>通知主会话"]
+    CheckInline --> CheckResult
+    CheckChild --> CheckResult
+    CheckResult["主 Agent 核对结论<br/>node complete --result-json"]
 
     Impl --> ImplMode{"task execution.mode"}
     ImplMode -->|inline| Inline["当前主 Agent 执行 task"]
@@ -292,6 +303,7 @@ flowchart TB
 
     Approval -->|用户回答| Rules{"流转规则匹配"}
     Complete -->|执行结论| Rules
+    CheckResult -->|审查结论| Rules
     DocNode -->|确认并写入| Rules
     Rules -->|complete| Done["节点完成，解锁下游"]
     Rules -->|retry| Retry["重开指定上游阶段及其下游"]
@@ -312,7 +324,7 @@ flowchart TB
     CLI -->|账本操作提交后发布| Lifecycle["生命周期事件总线<br/>显式注册的订阅者"]
 ```
 
-图中的场景分支按节点协议推导：普通 agent 阶段、由 `task.dispatch` route 声明的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型仍然只有 agent、human、action 三种。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 记录；编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进主会话。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
+图中的场景分支按节点协议推导：普通 agent 阶段、只读 code-check 代码审查节点、由 `task.dispatch` route 声明的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型包括 agent、code-check、human、action。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 校验声明的 outputs（如有）后记录；code-check 子代理先由主 Agent 运行 `node start` 并保存 runId。宿主有通知 API 时，通知排回主会话，主 Agent 核对后运行 `node complete`；没有通知 API 时，子代理运行 `node report` 仅写待核对报告，主 Agent 通过 `flow wait` 观察账本变化，核对后再 `node complete`。因此，子代理报告不会直接触发 routing。编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进流程。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
 
 ### 3.2 架构要点
 
@@ -674,9 +686,9 @@ YAML 自带锚点和别名，可复用同一 YAML 文件内的内容；这里的
 
 | 配置 | 运行含义 |
 | --- | --- |
-| `type` | `agent` 执行阶段工作，`human` 收集用户决策，`action` 执行注册操作。目前注册 `guide.sync` |
+| `type` | `agent` 执行阶段工作；`code-check` 独立审查代码并把结论交回主会话，修复回到对应编码节点，不要求文件产出；`human` 收集用户决策，拒绝后结束当前需求流程；`action` 执行注册操作。目前注册 `guide.sync` |
 | `dependsOn`、`references` | `dependsOn` 控制节点先后；对应上游产物在输入卡中作为按需参考。`references` 补充其他参考产物，同样不要求逐项阅读 |
-| `execution` | 普通阶段使用 `inline` 或 `subagent`。编码任务的执行方式由 `task.dispatch` route 的 `input` 配置，并可逐任务覆盖 |
+| `execution` | `agent` 与 `code-check` 节点使用 `inline` 或 `subagent`。编码任务的执行方式由 `task.dispatch` route 的 `input` 配置，并可逐任务覆盖 |
 | `lifecycle.start.interactions` | 节点开始时按序收集选择或补充信息，支持 select、multiSelect、confirm、text、textarea、number、file。file 的值为路径文本，动态任务列表用 `source: ledger.tasks` |
 | `task.register` | 规划节点登记任务，必须声明可追踪的 route `id`；`input.targetNode` 指向下游编码节点，省略时由本节点执行 |
 | `lifecycle.completion` | `user-explicit` 要求 Agent 等用户明确要求完成或进入下一步后再结束节点；`all-tasks-reviewed` 由所有归属任务的审查状态推导完成 |
@@ -1111,7 +1123,7 @@ flowchart TD
 
 已有 task 的每轮提交仍由主 Agent 审查。审查通过后 task 才能标记 `reviewed`；仍不通过则在同一任务文件追加下一条返工记录并重复此流程。因返工发生变化的测试、验收和审查证据必须重新执行或核实，旧证据不能自动代表当前版本通过。
 
-检查失败或代码审查发现实现缺陷时，不等待后续人工验收节点，先记录证据并由主 Agent 判断受影响的原 task，再走本节的 task 返工路径；修复后重新执行受影响的检查和审查。如果判断中发现用户要求已超出原确认范围，则另建变更请求并按“先更新 `index.md`，再建任务文档和新 task”的路径处理。`onReject` 只表达确认节点拒绝时的回退意图，回退与旧结论失效的具体调度协议仍待设计。
+检查失败或代码审查发现实现缺陷时，不等待后续人工验收节点，先记录证据并由主 Agent 判断受影响的原 task，再走本节的 task 返工路径；修复后重新执行受影响的检查和审查。如果判断中发现用户要求已超出原确认范围，则另建变更请求并按“先更新 `index.md`，再建任务文档和新 task”的路径处理。人工确认拒绝时，账本保留该节点和决策说明，流程状态为 `rejected`，不产生下游 `nextActions`；这个状态不负责停止已经运行的独立宿主会话。如需继续，由用户另行发起需求或明确修订流程。
 
 ### 7.3 节点与流程状态
 
@@ -1227,10 +1239,12 @@ lm-spec task status [--full]                                 # 默认精简节�
 lm-spec task next [--limit <n>]                              # 当前 ready / waiting 节点
 lm-spec node prompt <node> [--design <slug>]                 # 输出指定节点完整输入卡
 lm-spec node prompt --next [--design <slug>]                 # 仅在唯一节点可处理时自动取卡
+lm-spec node start <code-check-node> [--design <slug>]       # 标记 code-check 运行；返回 runId 和可用的原生 handoff
+lm-spec node report <code-check-node> --run-id <id> --result-json <JSON> # 写入待主会话核对的报告，不触发 routing
 lm-spec flow wait [--design <slug>] [--interval-ms 1000] [--timeout-ms <毫秒>] [--full] # 变化项；动作变化时才返回 nextActions
 lm-spec flow active-tasks                                     # 列出所有账本中尚未 reviewed 的任务
 lm-spec node input <node> --answers-json <JSON> [--prompt] [--full] # 保存回答；可附带更新后的节点卡
-lm-spec node complete <node> [--result-json <JSON>]          # 校验阶段产物并判断结论
+lm-spec node complete <node> [--run-id <id>] [--result-json <JSON>] # 校验产物并提交阶段结论
 lm-spec task confirm <node>[,<node>...] --note "..."         # 合并确认点可一次传多个
 lm-spec task reject <node> --reason "..."                    # 回退意图取节点 onReject
 lm-spec task check [--report md|json]                        # 门禁报告，error 时退出码非 0
@@ -1342,12 +1356,14 @@ dsh --profile headless --json --session-id <id> -   # 续接已记录的 headles
 
 - 通过进程退出码与 `--json` 事件流判断执行结果，并把结果写入 `resultFile` 后 `submit`；`finished` 把退出码、stdout、stderr 透出给上层。
 - CLI 的 headless 适配器仍负责独立 DSH 进程启动、结果读取与受限的会话恢复；它与 DSH 桌面插件中的原生子代理不是同一执行通道。
-- DSH 插件的 `lm_spec_start_subagent` 支持关联一个 `taskId` 或 `nodeId`。activation 结束后，插件把终态消息通过 `SessionController.prompt({ sessionId, mode: 'queue' })` 排入发起它的主会话；主 Agent 再查询 `lm_spec_subagent_status` 并执行账本提交、输出检查和审查。插件通知不会直接改写 lm-spec 账本，也不会自动把 task 标记为 `reviewed`。
-- 其他宿主若没有等效的会话通知 API，由主 Agent 调用 `lm-spec flow wait` 轮询账本；CLI 只观察账本并返回下一步动作，不控制模型思考或对话生命周期。
+- DSH 插件的 `lm_spec_start_subagent` 支持关联一个 `taskId` 或 `nodeId`。activation 结束后，插件把终态消息通过 `SessionController.prompt({ sessionId, mode: 'queue' })` 排入发起它的主会话；主 Agent 再查询 `lm_spec_subagent_status` 并执行账本提交、输出检查和审查。插件通知不会直接改写 lm-spec 账本，也不会自动把 task 标记为 `reviewed`。对子代理 code-check，主会话运行 `node start`；适配器返回的 DSH handoff 将 `nodeId`、`designId` 和本次 `runId` 原样传给插件。通知返回后主会话查询子代理结果、核对审查结论，再用同一 runId `node complete`。
+- 其他宿主若没有等效的会话通知 API，code-check 子代理使用 `node report <node> --run-id <id> --result-json <JSON>` 把待核对结论写入账本；主 Agent 调用 `lm-spec flow wait` 观察变化，核对后用同一 runId `node complete`。`node report` 不触发节点 routing，CLI 只观察账本并返回下一步动作，不控制模型思考或对话生命周期。
 - 续接条件按序校验：`sessionRef.kind === 'dsh-headless'` → 存在会话 ID 和原工作区 → JSONL `session` 事件回报的会话 ID 与工作区均匹配（Windows 下忽略大小写），任一不满足即终止未确认进程并阻塞。原生 DSH 子代理（`dsh-subagent`）不能由 headless 接管，直接 `blocked`。
 - 本机 `dsh 0.2.2-rc.3` 的 headless JSONL 协议会在任务开始前输出 `{ type: 'session', sessionId, cwd }`，`--session-id` 对未知会话报错；适配器据此完成恢复握手。聚焦测试覆盖事件解析、错误 ID、错误工作区和账本 `runId` 对齐；尚未执行真实 DSH 模型任务端到端验证。
 
 DSH 原生子代理交接由 `adapters/dsh/hooks/subagent-handoff.ts` 生成，与 headless 进程启动分开。交接提示携带技能和任务资料路径、MCP 服务名/工具名/节点说明及任务运行 ID，不复制技能正文；子代理需要确认能读取这些路径，无法读取时按阻塞结果报告。MCP 工具实际是否继承给子代理由 DSH 宿主决定，lm-spec 不会假定已经注入。
+
+code-check 的 node start 先解析当前生效节点的技能和 MCP 声明，再构造宿主交接；准备失败时不写入 running。子代理节点必须先 start 才能 complete，CLI 和账本操作层都校验状态与 runId。若子代理会话确认已停止且没有报告，主 Agent 用 node abort 记录中断原因并解除 in-flight 状态；节点进入 blocked，随后 node input 空对象将其恢复为 ready。node abort 需要明确的 session-stopped 确认，且已有报告时拒绝中止，避免丢弃可审查结论。flow wait 快照显示运行中的 node runId，便于恢复会话后继续操作。
 
 ### 9.3 Codex CLI 适配器
 

@@ -34,7 +34,7 @@ import { output, readJsonFile, syncNodeStatuses, resolveDesign, requirePosition,
 import { commandInit, commandSkillInstall, commandSkillList, commandCatalog, commandMcpConfig, commandMcpServe, commandCredentials, promptSecret, commandSetup, commandAgents, mcpDeclarations, commandConfig, requireVersionedUserLayer, commandDoctor, createAdapterSafe } from './commands/project.js';
 import { commandStart, padDisplay, renderStatus, commandNext, commandApproval, commandTaskAdd, commandTaskList, commandTaskShow, commandTaskProgress, commandTaskCheckpoint, commandTaskReset, commandTaskConfigure, commandBugAdd, adapterOptions, commandDispatch, commandSubmit, commandReview, commandRework, commandResume, commandGuide, commandCheck, describeCleanPreview, commandClean, commandArchive, commandTemplate } from './commands/task.js';
 import { commandTaskRequest } from './commands/task-requests.js';
-import { commandNodeComplete, commandNodeInput, commandNodePrompt } from './commands/node.js';
+import { commandNodeAbort, commandNodeComplete, commandNodeInput, commandNodePrompt, commandNodeReport, commandNodeStart } from './commands/node.js';
 import { commandUpgrade } from './commands/user.js';
 import { commandFlowActiveTasks, commandFlowWait } from './commands/flow.js';
 import { commandChangeGlobal, commandChangeUser } from './commands/change.js';
@@ -199,7 +199,7 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'lm-spec task list [--status <state>] [--full]',
     'lm-spec task show <taskId>',
     '',
-    'tasks.mode=plan 按 target 登记到 execute 节点；普通 agent 阶段用 node complete 登记 outputs；execution.mode 选择 agent 节点执行方式，execution.parallel/group 标记同依赖的子代理并行组。',
+    'tasks.mode=plan 按 target 登记到 execute 节点；agent 阶段用 node complete 登记 outputs；code-check 子代理必须先 node start，再由主会话核对并 complete；中断时 node abort 后可恢复重试。',
   ],
   bug: [
     'lm-spec bug add --source-id <云效工作项ID> --title "..." [--url <工作项地址>] [--design <slug>]',
@@ -210,7 +210,10 @@ const COMMAND_USAGE: Record<string, string[]> = {
     'lm-spec node prompt <node> [--design <slug>]   输出指定节点执行卡',
     'lm-spec node prompt --next [--design <slug>]   唯一节点就绪时一步获取当前执行卡',
     'lm-spec node input <node> --answers-json <JSON> [--prompt] [--full] [--design <slug>]   保存当前轮答案；--prompt 附带更新后的节点卡',
-    'lm-spec node complete <node> [--result-json <JSON>] [--design <slug>]   校验已声明的 outputs 并登记阶段完成',
+    'lm-spec node start <code-check-node> [--design <slug>]   标记 code-check 运行；返回 runId 和可用的原生 handoff',
+    'lm-spec node report <code-check-node> --run-id <id> --result-json <JSON> [--design <slug>]   写入待主会话核对的报告，不触发 routing',
+    'lm-spec node abort <code-check-node> --run-id <id> --reason <text> --session-stopped [--design <slug>]   确认子代理会话停止后解除运行状态',
+    'lm-spec node complete <node> [--run-id <id>] [--result-json <JSON>] [--design <slug>]   核验当前 code-check runId、输出并登记阶段结果',
   ],
   guide: [
     'lm-spec guide preview --target <相对 guide 目录路径> --content "..." | --file <f>',
@@ -296,8 +299,11 @@ export async function main(argv: string[]): Promise<void> {
     const sub = parsed.positional.shift();
     if (sub === 'prompt') await commandNodePrompt(root, parsed);
     else if (sub === 'input') await commandNodeInput(root, parsed);
+    else if (sub === 'start') await commandNodeStart(root, parsed);
+    else if (sub === 'report') await commandNodeReport(root, parsed);
+    else if (sub === 'abort') await commandNodeAbort(root, parsed);
     else if (sub === 'complete') await commandNodeComplete(root, parsed);
-    else throw new Error('node 需要 prompt|input|complete');
+    else throw new Error('node 需要 prompt|input|start|report|abort|complete');
     return;
   }
   if (name === 'flow') {

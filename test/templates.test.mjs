@@ -31,10 +31,12 @@ test('init 按流程命名空间复制模板，项目覆盖只影响对应流程
     assert.equal(projectSettings.output.root, 'docs');
     assert.deepEqual(projectSettings.variables, {});
     await assert.rejects(() => readFile(path.join(root, '.spec', 'variables.yaml'), 'utf8'), { code: 'ENOENT' });
-    for (const name of ['feature-design', 'task-result', 'rework', 'review', 'verification']) {
+    for (const name of ['feature-design', 'task-result', 'rework', 'verification']) {
       assert.ok(init.json.created.includes(`.spec/templates/front-end/${name}.md`), `未复制模板 front-end/${name}`);
       assert.match(await readFile(path.join(root, '.spec', 'templates', 'front-end', `${name}.md`), 'utf8'), /#\s/);
     }
+    assert.ok(!init.json.created.includes('.spec/templates/front-end/review.md'), 'code-check 不再复制 review 文件模板');
+    assert.equal(cli(root, 'template', 'front-end/review', '--json').status, 1, '已移除的 review 文件模板不应再可用');
     for (const name of ['README', 'glossary', 'capability', 'scenario']) {
       assert.ok(init.json.created.includes(`.spec/templates/guide/${name}.md`), `未复制模板 guide/${name}`);
       assert.match(await readFile(path.join(root, '.spec', 'templates', 'guide', `${name}.md`), 'utf8'), /#\s/);

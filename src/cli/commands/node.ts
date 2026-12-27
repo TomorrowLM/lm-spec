@@ -1,12 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import type { FlowNode, Ledger, NodeResult } from '../../storage/ledger/types.js';
 import { activeNode } from '../../nodes/shared/conditions.js';
+import { resolveSubagentResources } from '../../resources/handoff.ts';
 import type { DesignContext } from '../../documents/design/context.js';
 import { nodeOutputPaths } from '../../nodes/shared/outputs.js';
 import { buildNodePrompt } from '../../prompts/node-input.js';
 import { runOperation } from '../../runtime/client.js';
 import { currentLedger, output, requirePosition, resolveDesign, syncNodeStatuses } from '../shared.js';
 import { deriveProjectFlowView } from '../../orchestration/flow-sync.js';
-import { hasFlag, type ParsedArgs } from '../args.js';
+import { flagValue, hasFlag, type ParsedArgs } from '../args.js';
 import { createAdapter, detectHost } from '../../adapters/index.js';
 
 function submission(context: DesignContext, ledger: Ledger) {
@@ -110,13 +112,121 @@ export async function commandNodeInput(root: string, parsed: ParsedArgs): Promis
   });
 }
 
-/** Mark a non-task phase node complete after verifying every declared output. */
+function parseNodeResult(parsed: ParsedArgs, command: 'node report' | 'node complete'): NodeResult {
+  const raw = parsed.flags['result-json'];
+  if (typeof raw !== 'string') throw new Error(`${command} 需要 --result-json <JSON 对象>`);
+  let result: unknown;
+  try { result = JSON.parse(raw); }
+  catch { throw new Error('--result-json 不是有效 JSON'); }
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('--result-json 需要 JSON 对象');
+  return result as NodeResult;
+}
+
+/** Mark a subagent code-check as in flight so a parent can wait for its report. */
+export async function commandNodeStart(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'node start');
+  const nodeId = requirePosition(parsed, 0, 'node start', '<code-check-node> [--design <slug>]');
+  const definition = context.flow.nodes.find(node => node.id === nodeId);
+  if (!definition || definition.type !== 'code-check' || (definition.execution as Record<string, unknown> | undefined)?.mode !== 'subagent')
+    throw new Error(`节点 ${nodeId} 不是 execution.mode=subagent 的 code-check 节点`);
+  const { relative, ledger } = await currentLedger(root, context);
+  const view = (await deriveProjectFlowView(root, context, ledger)).nodes.find(node => node.id === nodeId);
+  if (view?.status !== 'ready') throw new Error(`节点 ${nodeId} 当前为 ${view?.status ?? 'pending'}，只有 ready 节点可以 start`);
+  const runId = randomUUID();
+  const recorded = ledger.nodes.find(node => node.id === nodeId);
+  const effective = activeNode({ ...recorded, ...definition }, ledger);
+  const prompt = buildNodePrompt(context, ledger, effective);
+  const resolvedResources = await resolveSubagentResources({
+    root,
+    config: context.config as unknown as Record<string, unknown>,
+    node: effective,
+  });
+  const detected = detectHost();
+  const adapterKind = detected.host === 'vscode-agent' ? 'copilot' : detected.host === 'unknown' ? undefined : detected.host;
+  const configuredAgent = adapterKind ? (context.config.agents as Record<string, unknown> | undefined)?.[adapterKind] : undefined;
+  const adapterOptions = configuredAgent && typeof configuredAgent === 'object' && !Array.isArray(configuredAgent)
+    ? configuredAgent as Record<string, unknown> : {};
+  const adapter = adapterKind ? createAdapter(adapterKind, adapterOptions) : undefined;
+  const handoff = adapter?.prepareSubagentHandoff
+    ? await adapter.prepareSubagentHandoff({
+      workspaceRoot: root,
+      prompt,
+      nodeId,
+      designId: context.designId,
+      runId,
+      label: String(definition.name ?? nodeId),
+      brief: prompt,
+      files: resolvedResources.files,
+      resourceContext: resolvedResources.resourceContext,
+    })
+    : null;
+  // Prepare the host packet before the ledger marks the node as running.
+  const updated = await runOperation(root, relative, { type: 'startNode', nodeId, runId });
+  output({
+    message: `子代理检查节点已启动：${nodeId}`, nodeId, runId,
+    status: updated.nodes.find(node => node.id === nodeId)?.status,
+    ...(handoff ? {
+      executor: `${adapterKind}-native-subagent`,
+      tool: handoff.tool,
+      arguments: handoff.arguments,
+      ...handoff.metadata,
+      instructions: handoff.instructions,
+    } : {
+      handoff: null,
+      childPrompt: prompt,
+      instructions: `将 nodeId=${nodeId} 和 runId=${runId} 交给子代理执行。子代理完成后，主会话核对结论再运行 lm-spec node complete ${nodeId} --run-id ${runId}；宿主没有通知 API 时，子代理先运行 lm-spec node report ${nodeId} --run-id ${runId} --result-json <JSON>，主会话运行 lm-spec flow wait 后核对报告。`,
+    }),
+  });
+}
+
+/** Close a code-check run after the host confirms that its subagent session stopped. */
+export async function commandNodeAbort(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'node abort');
+  const nodeId = requirePosition(parsed, 0, 'node abort', '<code-check-node> --run-id <id> --reason <text> --session-stopped [--design <slug>]');
+  const definition = context.flow.nodes.find(node => node.id === nodeId);
+  if (!definition || definition.type !== 'code-check' || (definition.execution as Record<string, unknown> | undefined)?.mode !== 'subagent')
+    throw new Error('节点 ' + nodeId + ' 不是 execution.mode=subagent 的 code-check 节点');
+  const runId = flagValue(parsed.flags, 'run-id');
+  const reason = flagValue(parsed.flags, 'reason');
+  if (!runId) throw new Error('node abort 需要 --run-id <node start 返回的 ID>');
+  if (!reason?.trim()) throw new Error('node abort 需要 --reason <中断原因>');
+  if (!hasFlag(parsed.flags, 'session-stopped')) throw new Error('node abort 需要 --session-stopped，确认宿主子代理会话已经停止');
+  const { relative } = await currentLedger(root, context);
+  const updated = await runOperation(root, relative, { type: 'abortNode', nodeId, runId, reason, sessionStopped: true });
+  const view = await deriveProjectFlowView(root, context, updated);
+  output({
+    message: '子代理检查节点已中止并设为 blocked：' + nodeId,
+    nodeId,
+    status: updated.nodes.find(node => node.id === nodeId)?.status,
+    reason: reason.trim(),
+    flowStatus: view.flowStatus,
+    next: view.nextActions,
+  });
+}
+
+/** Persist a code-check subagent result without applying its routing; the main agent reviews it. */
+export async function commandNodeReport(root: string, parsed: ParsedArgs): Promise<void> {
+  const context = await resolveDesign(root, parsed, 'node report');
+  const nodeId = requirePosition(parsed, 0, 'node report', '<code-check-node> --result-json <JSON> [--design <slug>]');
+  const definition = context.flow.nodes.find(node => node.id === nodeId);
+  if (!definition || definition.type !== 'code-check') throw new Error(`节点 ${nodeId} 不是 code-check 节点`);
+  const result = parseNodeResult(parsed, 'node report');
+  const runId = flagValue(parsed.flags, 'run-id');
+  if (!runId) throw new Error('node report 需要 --run-id <node start 返回的 ID>');
+  const { relative, ledger } = await currentLedger(root, context);
+  const updated = await runOperation(root, relative, { type: 'reportNode', nodeId, runId, result });
+  const view = await deriveProjectFlowView(root, context, updated);
+  output({ message: `子代理审查报告已写入账本，等待主会话核对：${nodeId}`, nodeId, status: updated.nodes.find(node => node.id === nodeId)?.status,
+    report: updated.nodes.find(node => node.id === nodeId)?.report, flowStatus: view.flowStatus, next: view.nextActions });
+}
+
+/** Complete a non-task phase node after verifying any declared outputs and routing its result. */
 export async function commandNodeComplete(root: string, parsed: ParsedArgs): Promise<void> {
   const context: DesignContext = await resolveDesign(root, parsed, 'node complete');
   const nodeId = requirePosition(parsed, 0, 'node complete', '<node> [--design <slug>]');
   const definition = context.flow.nodes.find((node) => node.id === nodeId);
   if (!definition) throw new Error(`流程 ${context.flowName} 中不存在节点 ${nodeId}`);
-  if (definition.type !== 'agent')
+  if (!['agent', 'code-check'].includes(definition.type))
     throw new Error(`节点 ${nodeId} 类型为 ${definition.type}，不能使用 node complete`);
   if (definition.taskExecution === true || (definition.taskSplit === true && definition.taskTarget === undefined))
     throw new Error(`节点 ${nodeId} 是编码 task 节点；完成状态由所属 task 的 review 推导`);
@@ -124,23 +234,19 @@ export async function commandNodeComplete(root: string, parsed: ParsedArgs): Pro
 
   const { ledger, relative } = await currentLedger(root, context);
   const nodeView = (await deriveProjectFlowView(root, context, ledger)).nodes.find((node) => node.id === nodeId);
-  if (nodeView?.status !== 'ready')
-    throw new Error(`节点 ${nodeId} 当前为 ${nodeView?.status ?? 'pending'}，只有 ready 阶段可以 complete`);
-  let result: NodeResult | undefined;
-  const raw = parsed.flags['result-json'];
-  if (raw !== undefined) {
-    if (typeof raw !== 'string') throw Error('--result-json 需要 JSON 对象');
-    try {
-      result = JSON.parse(raw);
-    } catch {
-      throw Error('--result-json 不是有效 JSON');
-    }
-    if (!result || typeof result !== 'object' || Array.isArray(result))
-      throw Error('--result-json 需要 JSON 对象');
-  }
+  if (!['ready', 'running'].includes(nodeView?.status ?? 'pending'))
+    throw new Error(`节点 ${nodeId} 当前为 ${nodeView?.status ?? 'pending'}，只有 ready 或 running 阶段可以 complete`);
+  if (definition.type === 'code-check' && (definition.execution as Record<string, unknown> | undefined)?.mode === 'subagent' && nodeView?.status !== 'running')
+    throw new Error('子代理 code-check 节点 ' + nodeId + ' 必须先运行 node start，再由主会话 complete');
+  const result = parsed.flags['result-json'] === undefined
+    ? ledger.nodes.find(node => node.id === nodeId)?.report?.result
+    : parseNodeResult(parsed, 'node complete');
+  const runId = flagValue(parsed.flags, 'run-id');
+  if (nodeView?.status === 'running' && !runId) throw new Error('running code-check 节点 complete 需要 --run-id <node start 返回的 ID>');
   const updated = await runOperation(root, relative, {
     type: 'completeNode',
     nodeId,
+    ...(runId ? { runId } : {}),
     outputs,
     result,
     submission: submission(context, ledger),

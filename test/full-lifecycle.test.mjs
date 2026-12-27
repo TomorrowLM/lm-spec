@@ -66,8 +66,9 @@ test('standard 全流程可走到 completed，check 通过', async () => {
     assert.equal(cli(root, 'task', 'submit', taskId, '--status', 'succeeded', '--summary', '实现完成').status, 0);
     assert.equal(cli(root, 'task', 'review', taskId, '--pass', '--note', '通过').status, 0);
 
-    await writeOutput(root, `${ref}/evidence/review.md`, '# 审查证据\n通过。\n');
-    assert.equal(cli(root, 'node', 'complete', 'review', '--result-json', '{"status":"passed"}').status, 0);
+    const reviewRun = cli(root, 'node', 'start', 'review');
+    assert.equal(reviewRun.status, 0, reviewRun.text);
+    assert.equal(cli(root, 'node', 'complete', 'review', '--run-id', reviewRun.json.runId, '--result-json', '{"status":"passed"}').status, 0);
     await writeOutput(root, `${ref}/evidence/verification.md`, '# 验收证据\n检查通过。\n');
     assert.equal(
       cli(root, 'node', 'input', 'verification', '--answers-json', '{"validationMode":"manual"}').status,
@@ -130,8 +131,13 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
       return out.json;
     };
     const input = (node, a) => run('node', 'input', node, '--answers-json', JSON.stringify(a));
-    const finish = (node, r = { status: 'passed' }) =>
-      run('node', 'complete', node, '--result-json', JSON.stringify(r));
+    const finish = (node, r = { status: 'passed' }) => {
+      if (node === 'p5-review') {
+        const started = run('node', 'start', node);
+        return run('node', 'complete', node, '--run-id', started.runId, '--result-json', JSON.stringify(r));
+      }
+      return run('node', 'complete', node, '--result-json', JSON.stringify(r));
+    };
     input('p1-discovery', { resources: ['none'] });
     const discovery = cli(root, 'node', 'complete', 'p1-discovery');
     assert.equal(discovery.status, 0, discovery.text);
@@ -153,8 +159,7 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
     assert.equal(cli(root, 'task', 'submit', taskId, '--status', 'succeeded', '--summary', '实现完成').status, 0);
     assert.equal(cli(root, 'task', 'review', taskId, '--pass', '--note', '通过').status, 0);
 
-    const review = async (round) => {
-      await writeOutput(root, ref + '/evidence/p5-review.md', '# Review ' + round);
+    const review = async () => {
       finish('p5-review');
     };
     const verify = async (round) => {
@@ -162,8 +167,7 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
       await writeOutput(root, ref + '/evidence/p5-verify.md', '# Verify ' + round);
       finish('p5-verify');
     };
-    assert.equal(cli(root, 'node', 'complete', 'p5-review', '--result-json', '{"status":"passed"}').status, 1);
-    await review(1);
+    await review();
     input('p5-verify', { validationMode: 'automatic', visualVerification: false });
     await writeOutput(root, ref + '/evidence/p5-verify.md');
     const unavailable = cli(root, 'node', 'complete', 'p5-verify', '--result-json', '{"status":"passed"}');
@@ -187,7 +191,7 @@ test('front-end 条件资源、补充验证、指定任务返工与重新交付'
     await writeOutput(root, shown.json.task.resultFile, '# 已修复空状态');
     run('task', 'submit', taskId, '--run-id', rework.runId, '--status', 'succeeded', '--summary', '已修复');
     run('task', 'review', taskId, '--pass', '--note', '已通过');
-    await review(2);
+    await review();
     await verify(3);
     input('p5-approval', { decision: 'accept' });
     run('guide', 'preview', '--target', 'README.md', '--content', '# 订单页面');
@@ -208,7 +212,13 @@ test('bugfix 真实 CLI 单 Bug 文档、失败返工、阻塞恢复和部分验
     return out.json;
   };
   const answer = (id, a) => run('node', 'input', id, '--answers-json', JSON.stringify(a));
-  const complete = (id, result) => run('node', 'complete', id, '--result-json', JSON.stringify(result));
+  const complete = (id, result) => {
+    if (id === 'fix-review') {
+      const started = run('node', 'start', id);
+      return run('node', 'complete', id, '--run-id', started.runId, '--result-json', JSON.stringify(result));
+    }
+    return run('node', 'complete', id, '--result-json', JSON.stringify(result));
+  };
   try {
     run('init', '--flows', 'bugfix', '--default-flow', 'bugfix', '--docs-root', 'docs');
     run('task', 'start', 'demo', '--title', '空状态错误');
@@ -246,6 +256,8 @@ test('bugfix 真实 CLI 单 Bug 文档、失败返工、阻塞恢复和部分验
     );
     complete('fix-review', { status: 'failed', tasks: [id], reason: '空数组未覆盖' });
     await commit('rework', '覆盖空数组');
+    assert.equal(complete('fix-review', { status: 'blocked', reason: '等待补齐复现环境' }).status, 'blocked');
+    answer('fix-review', {});
     complete('fix-review', { status: 'passed' });
     answer('fix-validation', { validationMode: 'manual' });
     assert.equal(complete('fix-validation', { status: 'blocked', reason: '等待人工验证' }).status, 'blocked');

@@ -1,12 +1,13 @@
 export type TaskStatus = 'pending' | 'running' | 'blocked' | 'completed' | 'failed' | 'rework_requested' | 'reviewed';
 export type NodeStatus = 'pending' | 'ready' | 'running' | 'waiting' | 'completed' | 'reviewed' | 'confirmed' | 'rejected' | 'blocked' | 'failed';
-export type FlowNodeType = 'agent' | 'human' | 'action';
+export type FlowNodeType = 'agent' | 'code-check' | 'human' | 'action';
 export type BugStatus = 'pending_confirmation' | 'confirmed' | 'rejected';
 export interface BugRecord { id: string; source: 'yunxiao'; sourceId: string; title: string; sourceUrl?: string; status: BugStatus; file: string; taskIds: string[]; createdAt: string; }
 export interface BugInput { id: string; source: 'yunxiao'; sourceId: string; title: string; sourceUrl?: string; file: string; }
 export interface FlowNode {
   id: string;
   type: FlowNodeType;
+  execution?: { mode?: 'inline' | 'subagent'; parallel?: boolean; group?: string };
   presentation?: 'auto' | 'compact' | 'full';
   action?: string;
   resources?: {mode: string; items: ResourceItem[]};
@@ -14,6 +15,10 @@ export interface FlowNode {
   conditionValues?: Record<string, unknown>;
   transitions?: Transition[];
   result?: NodeResult;
+  /** 子代理 code-check 的待核对报告；不触发 routing，须由主 Agent complete 后消费。 */
+  report?: NodeReport;
+  /** 当前 code-check 子代理执行 ID，用于拒绝旧会话的迟到报告。 */
+  runId?: string;
   evidenceHashes?: Record<string,string>;
   retryReason?: string;
   history?: Partial<FlowNode>[];
@@ -62,6 +67,7 @@ export type Condition = Record<string,unknown>;
 export interface ResourceItem { type:string; name:string; instructions?:string; when?:Condition; required?:boolean; tools?:string[]; }
 export interface Transition { when:Condition; action:'complete'|'pause'|'rework'|'retry'; target?:string; }
 export interface NodeResult { status:'passed'|'partial'|'blocked'|'failed'; reason?:string; tasks?:string[]; }
+export interface NodeReport { runId: string; result: NodeResult; reportedAt: string; }
 export interface FlowSubmission { revision:number; files:Record<string,string>; }
 export interface UserInputOption { value: string; label: string; description?: string; }
 export interface UserInputDefinition {
@@ -133,7 +139,10 @@ export type Operation =
   | { type: 'rework'; taskId: string; runId?: string; maxAttempts?: number; resumeConfirmed: boolean; resultFile?: string }
   | { type: 'block'; taskId: string; reason: string }
   | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }
-  | { type: 'completeNode'; result?: NodeResult; submission?:FlowSubmission; nodeId: string; outputs: string[] }
+  | { type: 'startNode'; nodeId: string; runId: string }
+  | { type: 'reportNode'; nodeId: string; runId: string; result: NodeResult }
+  | { type: 'abortNode'; nodeId: string; runId: string; reason: string; sessionStopped: boolean }
+  | { type: 'completeNode'; result?: NodeResult; submission?:FlowSubmission; nodeId: string; runId?: string; outputs: string[] }
   | { type: 'setNodeInputs'; submission?: FlowSubmission; nodeId: string; answers: Record<string, unknown> }
   | { type: 'docApplied'; nodeId: string; targets: string[] }
   | { type: 'syncNodes'; bindings?: Partial<FlowNode>[]; revision?: number; statuses: Record<string, NodeStatus> };

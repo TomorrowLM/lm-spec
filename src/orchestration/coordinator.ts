@@ -27,7 +27,7 @@ export function flowStateSignature(ledger: Ledger, flow: FlowDefinition, pending
   const snapshot = createFlowSnapshot(ledger, flow, pendingRequests);
   return JSON.stringify({
     flowStatus: snapshot.flowStatus,
-    nodes: snapshot.nodes.map(node => [node.id, node.status]),
+    nodes: snapshot.nodes.map(node => [node.id, node.status, node.report ?? null]),
     tasks: snapshot.tasks.map(task => [task.id, task.nodeId, task.status, task.agentStatus, task.runId]),
     nextActions: snapshot.nextActions,
   });
@@ -41,5 +41,6 @@ export function hasActionableWork(ledger: Ledger, flow: FlowDefinition): boolean
 
 /** A running task or an unconfirmed dispatch must finish before the parent waits or stops. */
 export function hasInFlightTasks(ledger: Ledger): boolean {
-  return ledger.tasks.some(task => task.status === 'running' || task.dispatch === 'intent');
+  return ledger.tasks.some(task => task.status === 'running' || task.dispatch === 'intent')
+    || ledger.nodes.some(node => node.type === 'code-check' && node.status === 'running' && !node.report);
 }

@@ -245,7 +245,7 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
     const fail = (why: string): never => {
       throw Error('节点 ' + node.id + ' ' + why);
     };
-    if (!['human', 'agent', 'action'].includes(node.type)) fail('类型无效');
+    if (!['human', 'agent', 'code-check', 'action'].includes(node.type)) fail('类型无效');
     if (node.lifecycle !== undefined) {
       if (!node.lifecycle || typeof node.lifecycle !== 'object' || Array.isArray(node.lifecycle)) fail('lifecycle 必须是对象');
       const lifecycle = node.lifecycle as PlainObject;
@@ -283,7 +283,7 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
       const completion = lifecycle.completion;
       if (completion !== undefined) {
         if (!completion || typeof completion !== 'object' || Array.isArray(completion) || !['user-explicit', 'all-tasks-reviewed'].includes(completion.mode)) fail('lifecycle.completion.mode 无效');
-        if (completion.mode === 'user-explicit' && node.type !== 'agent') fail('user-explicit 只适用于 agent 节点');
+        if (completion.mode === 'user-explicit' && !['agent', 'code-check'].includes(node.type)) fail('user-explicit 只适用于 agent 或 code-check 节点');
         if (completion.mode === 'all-tasks-reviewed' && node.taskExecution !== true) fail('all-tasks-reviewed 只适用于包含 task.dispatch action 的节点');
       }
     }
@@ -341,8 +341,8 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
     for (const t of node.transitions ?? []) {
       if (!['complete', 'pause', 'retry', 'rework'].includes(t.action) || !t.when) fail('流转规则无效');
       if (t.action === 'retry') {
-        if (!ancestors.has(t.target) || nodes.get(t.target)?.type !== 'agent' || nodes.get(t.target)?.taskSplit || nodes.get(t.target)?.taskExecution)
-          fail('retry 只支持上游非 task 阶段节点');
+        if (!ancestors.has(t.target) || !['agent', 'code-check'].includes(nodes.get(t.target)?.type) || nodes.get(t.target)?.taskSplit || nodes.get(t.target)?.taskExecution)
+          fail('retry 只支持上游非 task 的 agent 或 code-check 阶段节点');
       } else if (t.action === 'rework' && t.target !== undefined) {
         const target = nodes.get(t.target);
         const isTaskExecution = target?.taskExecution === true;
@@ -379,7 +379,7 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
           !['answers', 'result', 'nodes', 'config', 'output'].includes(scope) ||
           (scope === 'answers' && field !== 'resources' && !ids.has(field)) ||
           (scope === 'nodes' && (!ancestors.has(field) || sub !== 'answers' || !name)) ||
-          (scope === 'result' && (node.type !== 'agent' || !entry.action)) ||
+          (scope === 'result' && (!['agent', 'code-check'].includes(node.type) || !entry.action)) ||
           ![value].flat().length ||
           [value].flat().some((v) => !['string', 'boolean', 'number'].includes(typeof v))
         )
@@ -393,7 +393,7 @@ export function compileProtocol(flow: FlowDefinition, config?: PlainObject) {
       }
     }
     node.userInputs = node.interactions ?? [];
-    if (node.resources || node.type === 'agent')
+    if (node.resources || node.type === 'agent' || node.type === 'code-check')
       node.resourceSelection = selectionFor(items, node.resources?.mode ?? 'all', node.userInputs);
   }
   const usedTaskSources = new Set<string>();

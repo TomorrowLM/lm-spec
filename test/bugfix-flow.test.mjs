@@ -73,6 +73,10 @@ test('bugfix 流程分离审查与验收，单 Bug 文档贯穿分析、任务�
   assert.equal(implementation.outputs, undefined)
 
   assert.equal(validation.resources.mode, 'all')
+  assert.equal(review.type, 'code-check')
+  assert.equal(review.execution.mode, 'subagent')
+  assert.equal(review.outputs, undefined)
+  assert.ok(review.lifecycle.routing.some(item => item.when?.['result.status'] === 'failed' && item.then?.target === 'fix-implementation'))
   assert.equal(validation.resourceSelection.inputs[0].id, 'validationMode')
   assert.deepEqual(validation.prerequisites.skills, ['verification-before-completion','browser-verification'])
   assert.deepEqual(validation.dependsOn, [review.id])

@@ -67,9 +67,11 @@ test('front-end Phase 2 分摘要、确认、文档；Phase 5 先审查再验收
   assert.equal(implement.outputs[0].template, 'front-end/task-result')
 
   assert.equal(verify.type, 'agent')
-  assert.equal(review.type, 'agent')
+  assert.equal(review.type, 'code-check')
   assert.deepEqual(verify.execution, { mode: 'inline' })
-  assert.deepEqual(review.execution, { mode: 'inline' })
+  assert.deepEqual(review.execution, { mode: 'subagent' })
+  assert.equal(review.outputs, undefined)
+  assert.ok(review.lifecycle.routing.some(item => item.when?.['result.status'] === 'failed' && item.then?.target === 'p4-implement'))
   assert.deepEqual(verify.dependsOn, ['p5-review'])
   assert.deepEqual(review.dependsOn, ['p4-implement'])
   assert.deepEqual(flow.nodes.find(node => node.id === 'p5-approval').dependsOn, ['p5-verify'])

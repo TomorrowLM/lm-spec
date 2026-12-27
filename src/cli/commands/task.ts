@@ -58,7 +58,9 @@ export async function commandStart(root: string, parsed: ParsedArgs): Promise<vo
   const base = await loadProjectContext(root);
   const flow = flagValue(parsed.flags, 'flow') ?? base.config.flows.default;
   const context = await createDesignContext(root, slug, flow, flagValue(parsed.flags, 'date'));
-  const nodes: FlowNode[] = context.flow.nodes.map(node => ({ id: node.id, type: node.type, taskSplit: node.taskSplit === true,
+  const nodes: FlowNode[] = context.flow.nodes.map(node => ({ id: node.id, type: node.type,
+    ...(node.execution ? { execution: node.execution } : {}),
+    taskSplit: node.taskSplit === true,
     ...(typeof node.taskTarget === 'string' ? { taskTarget: node.taskTarget } : {}), taskExecution: node.taskExecution === true,
     action: node.action, userInputs: node.userInputs, resources: node.resources,
     missingResources: node.missingResources, transitions: node.transitions, conditionValues: node.conditionValues,

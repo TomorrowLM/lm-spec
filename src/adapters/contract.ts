@@ -137,15 +137,22 @@ export interface FailedOutcome {
 
 export type AdapterOutcome = StartOutcome | BlockedOutcome | FailedOutcome;
 
-/** 所有原生子代理适配器共用的输入；宿主私有格式由各自适配器构造。 */
-export interface SubagentHandoffRequest extends DispatchRequest {
-  taskId: string;
+/** 原生子代理 handoff 的公共上下文；宿主私有格式由各自适配器构造。 */
+export interface SubagentHandoffContext extends DispatchRequest {
+  taskId?: string;
+  nodeId?: string;
   designId: string;
   runId: string;
   label: string;
   brief: string;
   resourceContext: AgentResourceContext;
 }
+
+/** 一次 handoff 只关联一个 task 或一个流程节点。 */
+export type SubagentHandoffRequest = SubagentHandoffContext & (
+  | { taskId: string; nodeId?: never }
+  | { nodeId: string; taskId?: never }
+);
 
 export interface SubagentHandoffResult {
   status: 'handoff';

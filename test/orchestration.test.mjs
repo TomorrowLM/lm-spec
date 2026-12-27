@@ -70,7 +70,7 @@ test('flow wait ignores progress heartbeats and returns when a task reaches a te
     ledger.tasks[0].runtimes[0].status = 'succeeded';
     ledger.tasks[0].runtimes[0].completedAt = new Date().toISOString();
     await writeLedger(ledgerFile, ledger);
-  }, 900);
+  }, 5000);
 
   const exitCode = await new Promise((resolve, reject) => {
     child.once('error', reject);
@@ -116,7 +116,7 @@ test('flow wait 黑盒：状态变化时省略未变化的 nextActions，--full 
   };
   await writeLedger(ledgerFile, ledger);
 
-  const child = spawn(process.execPath, [bin, '--cwd', root, 'flow', 'wait', '--design', 'demo', '--interval-ms', '25', '--timeout-ms', '5000'], {
+  const child = spawn(process.execPath, [bin, '--cwd', root, 'flow', 'wait', '--design', 'demo', '--interval-ms', '25', '--timeout-ms', '10000'], {
     env: { ...process.env, LM_SPEC_HOME: path.join(root, '.lm-spec-home') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -129,7 +129,7 @@ test('flow wait 黑盒：状态变化时省略未变化的 nextActions，--full 
     ledger.tasks[0].runtimes[0].activity.hostStatus = 'running';
     ledger.tasks[0].runtimes[0].activity.updatedAt = new Date().toISOString();
     await writeLedger(ledgerFile, ledger);
-  }, 1500);
+  }, 5000);
   const exitCode = await new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('close', resolve);

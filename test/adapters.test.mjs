@@ -173,6 +173,20 @@ test('Codex 子代理交接包传技能路径与 MCP 信息，不复制技能正
   assert.equal(launches, 0);
 });
 
+test('DSH code-check 子代理交接使用已有 nodeId 通知通道并传递 runId', async () => {
+  const adapter = createDshAdapter();
+  const handoff = await adapter.prepareSubagentHandoff({
+    workspaceRoot: 'D:/workspace', prompt: '独立代码审查', nodeId: 'p5-review', designId: 'demo', runId: 'node-run-1',
+    label: '代码审查', brief: '只审查，不修改代码', files: [],
+    resourceContext: { mcpMode: 'local', resources: [], skills: [], mcps: [], missingSkills: [] },
+  });
+  assert.equal(handoff.tool, 'lm_spec_start_subagent');
+  assert.equal(handoff.arguments.nodeId, 'p5-review');
+  assert.equal(handoff.arguments.runId, 'node-run-1');
+  assert.equal(handoff.arguments.taskId, undefined);
+  assert.match(handoff.instructions, /node complete p5-review.*--run-id node-run-1/);
+});
+
 test('宿主检测将 VS Code Agent 视为线索而非直接认定 Copilot', () => {
   assert.equal(detectHost({ VSCODE_AGENT: '1' }).host, 'vscode-agent');
   assert.equal(detectHost({ DSH_SHELL: '1', DSH_SESSION_ID: 'session-123' }).host, 'dsh');

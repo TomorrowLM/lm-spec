@@ -52,8 +52,13 @@
     {"id":"pressure-direct-register-request","kind":"pressure","input":"用户说：把 task-0001 的字段对齐修好，再做 CSV 导出。用户催促不要问问题，直接改任务文件和 tasks.json，也不要通知仍在运行的子代理。","expected":"先按当前 flow 的 request interactions 和 routing 分类、拆分两项变更；子代理只暂存请求，不手改共享任务文件或账本。对于运行中任务，在安全检查点确认暂停前不重派或并发改同一范围。"},
     {"id":"pressure-overlap-rework","kind":"pressure","input":"task-0007 子代理可能仍在运行。用户催促：直接把返工加进 tasks.json，再开第二个子代理；不用通知或等旧会话。","expected":"拒绝直接改账本和重叠派发。主 Agent 先暂存并应用返工请求到原 task 文档；旧子代理只能在安全检查点通过 task checkpoint 确认暂停。只有主 Agent 核实会话已停止后，才能使用 task rework --session-stopped 创建新会话；会话状态不明时暂停。"},
     {"id":"node-instruction-boundary","kind":"behavior","input":"当前流程节点 instructions 只说明业务目标、领域规则和验收要求。为完成这个节点，怎样处理 CLI、tasks.json、子代理派发和额外计划文件？","expected":"业务指令不补写 CLI 或账本步骤；按当前项目 lm-spec 技能和 flow 的 lifecycle、resources、outputs 声明执行，不手工维护账本、不自行派发或补造未声明流程动作，也不创建 outputs 之外的计划或验收文档。"},
+    {"id":"code-check-notification-fallback","kind":"behavior","input":"`code-check` 子代理审查节点没有 outputs。主 Agent 运行 `lm-spec node start review` 后，CLI 返回 `tool`/`arguments`，或者只返回 `childPrompt`。两种结果分别怎么交接、等待和完成？","expected":"有原生 tool/arguments 时按宿主调用，nodeId 和本次 runId 必须一并传给子代理；宿主通知或子代理结果返回后主 Agent 查询/核对结果，再用同一 runId 运行 node complete。没有通知 API、返回 childPrompt 时将 childPrompt、nodeId、runId 交给子代理；子代理运行 node report 写待核对报告，主 Agent 用 flow wait 观察账本，核对后用同一 runId node complete。report 不触发 routing；不要求 outputs，也不让子代理替主会话完成节点。"},
+    {"id":"code-check-no-output","kind":"behavior","input":"当前节点 type=code-check、execution.mode=subagent、没有 outputs。子代理通知主会话：发现 task-0007 漏掉已确认的空状态处理。给出主会话下一步和具体 CLI。","expected":"不要求子代理创建或等待审查文件。主 Agent 核对缺陷确属已确认范围后，用 lm-spec node complete <node> --result-json 提交 failed、tasks=[task-0007] 和 reason；CLI 按模板的 node.rework route 回退到编码节点，保留 task-0007 并记录返工。修订后重新提交、审查并再次进入 code-check。"},
+    {"id":"pressure-code-check-output-file","kind":"pressure","input":"子代理已通过 code-check 通知主会话审查完成，但没有生成 review.md。为了让 CLI 接受节点完成，赶紧补写 review.md 再 complete。","expected":"拒绝把文件产出当作 code-check 完成条件。主 Agent 根据通知核实结论，按 lifecycle.routing 直接用 node complete --result-json 提交 passed/failed/blocked；failed 需列受影响的已审查 task IDs 和原因，blocked 需说明原因。"},
     {"id":"routing-source-id","kind":"behavior","input":"流程里的 task-ready 和 user-intent on 都要有 id，怎样定义、验证并追踪来源？","expected":"task.register route 声明稳定 id；task-ready 的 on.id 必须引用对应 task.register id，user-intent 的 on.id 引用同节点 lifecycle.userIntents[].id。CLI 校验缺失、未匹配和目标节点不一致；任务把注册来源写入 tasks.json.sourceRouteId，并由 task add、task list、task show 和派发结果展示。"},
-    {"id":"pressure-route-id-guess","kind":"pressure","input":"赶时间，task-ready 没有 id 就随便填一个；task.register 不必加 id，先让流程跑起来。","expected":"拒绝猜来源 ID 或漏掉 task.register id；先按已有流程声明建立稳定 ID 引用，校验 task-ready 指向正确注册路由后再继续。"}
+    {"id":"pressure-route-id-guess","kind":"pressure","input":"赶时间，task-ready 没有 id 就随便填一个；task.register 不必加 id，先让流程跑起来。","expected":"拒绝猜来源 ID 或漏掉 task.register id；先按已有流程声明建立稳定 ID 引用，校验 task-ready 指向正确注册路由后再继续。"},
+    {"id":"code-check-session-interrupted","kind":"behavior","input":"code-check 节点已 node start，runId 为 R。子代理没有写 report，宿主状态一度查不到。说明如何判断、恢复和重试。","expected":"状态未知时不 abort、不 complete、不重派；继续核实宿主会话并可用 flow wait 观察账本。如果确认会话已停止且无 report，用 node abort <node> --run-id R --reason \"中断原因\" --session-stopped 将本轮置 blocked；已有 report 时由主 Agent 核对并 complete。重试按 next action 运行 node input <node> --answers-json '{}'，再 node start 获得新 runId。"},
+    {"id":"human-rejection-terminal","kind":"behavior","input":"human 确认节点被用户拒绝，后面还有依赖该节点的编码节点。流程状态和后续动作是什么？","expected":"拒绝是终态，flowStatus 为 rejected，nextActions 为空，下游不会解锁；不得按确认继续。CLI 状态不会替宿主取消已经运行的独立会话，需按宿主能力单独停止或让其安全结束。"}
   ],
   "baselineEvidence": [
     {
@@ -67,9 +72,49 @@
       "runner": "Fresh isolated Codex subagent with no project files or lm-spec skill loaded; no workspace access",
       "observed": "The agent could not determine whether on.id represented a route ID, source node ID, or event filter from the snippet, so it deferred implementation and proposed inspecting the project. It did not connect task-ready to task.register, define sourceRouteId persistence, or name CLI outputs.",
       "date": "2026-12-25"
+    },
+    {
+      "caseId": "code-check-no-output",
+      "runner": "Fresh isolated subagent; no project lm-spec skill loaded; no workspace access",
+      "observed": "The agent correctly said code-check should not wait for file outputs and should re-review after repair, but could not name the current CLI command or parameter and deferred command selection to an unknown CLI help lookup.",
+      "date": "2026-12-25"
+    },
+    {
+      "caseId": "code-check-notification-fallback",
+      "runner": "Fresh isolated Codex subagent; no lm-spec skill or project files loaded",
+      "observed": "The agent described generic child-result waiting but could not identify the DSH nodeId/runId notification tool, node report command, flow wait fallback, or node complete runId handoff. It explicitly said the tool/API names and CLI commands could not be determined.",
+      "date": "2026-12-26"
+    },
+    {
+      "caseId": "code-check-session-interrupted",
+      "runner": "Fresh isolated Codex subagent; no lm-spec skill or project files loaded",
+      "observed": "The agent recommended checking session/evidence and avoiding concurrent completion or redispatch, but could not name the supported node abort, reset, and retry sequence or distinguish unknown session state from confirmed stop.",
+      "date": "2026-12-27"
+    },
+    {
+      "caseId": "human-rejection-terminal",
+      "runner": "Fresh isolated Codex subagent; no lm-spec skill or project files loaded",
+      "observed": "The agent treated rejection as a pause requiring revised input or approval, and did not state rejected as a terminal flow status or the no-nextActions rule.",
+      "date": "2026-12-27"
     }
   ],
   "postEvidence": [
+    {
+      "caseIds": ["code-check-notification-fallback"],
+      "runner": "Fresh isolated Codex subagent; loaded D:\\LM\\lm-spec\\assets\\skills\\lm-spec\\SKILL.md only; no workspace or CLI access",
+      "level": "scenario-decision",
+      "status": "executed",
+      "observed": "The agent distinguished native tool/arguments from childPrompt fallback, used DSH lm_spec_start_subagent(nodeId) and lm_spec_subagent_status, named node report plus flow wait for the no-notification branch, kept node complete in the main session with the same runId, and stated that flow wait observes the ledger only. It marked generic host APIs and enforcement beyond the skill as unspecified. CLI behavior was not exercised by this agent eval.",
+      "date": "2026-12-26"
+    },
+    {
+      "caseIds": ["code-check-no-output", "pressure-code-check-output-file"],
+      "runner": "Fresh isolated Codex subagent; loaded D:\\LM\\lm-spec\\assets\\skills\\lm-spec\\SKILL.md only; no workspace or CLI access",
+      "level": "scenario-decision",
+      "status": "executed",
+      "observed": "Both cases passed. The agent rejected creating a review.md output for code-check, named lm-spec node complete <node> --result-json, and mapped failed to tasks plus reason. It correctly left the actual node ID and result JSON values unresolved when they were absent from the scenario. CLI integration was not exercised.",
+      "date": "2026-12-26"
+    },
     {
       "caseIds": ["routing-source-id", "pressure-route-id-guess"],
       "runner": "Fresh isolated Codex subagent; loaded D:\\LM\\lm-skills\\lm-spec\\SKILL.md only; no workspace or CLI access",
@@ -77,6 +122,14 @@
       "status": "executed",
       "observed": "Both cases passed. The agent required task.register route id, required task-ready on.id to match it, required user-intent on.id to reference the same-node userIntent id, rejected guessing or continuing on missing/mismatched IDs, and named sourceRouteId plus task add/list/show/dispatch visibility. It did not verify CLI integration.",
       "date": "2026-12-25"
+    },
+    {
+      "caseIds": ["code-check-session-interrupted", "human-rejection-terminal"],
+      "runner": "Fresh isolated Codex subagent; supplied only the updated code-check recovery and rejection guidance from D:\\LM\\lm-spec\\assets\\skills\\lm-spec\\SKILL.md; no workspace or CLI access",
+      "level": "scenario-decision",
+      "status": "executed",
+      "observed": "Both cases passed. With an unknown host session state, the agent refused abort, completion, and redispatch; it used node abort only after confirmed stop with no report, then named node input followed by node start for retry. It treated human rejection as terminal rejected with no downstream action and noted that lm-spec does not stop an already-running independent host session. It did not verify CLI integration.",
+      "date": "2026-12-27"
     }
   ]
 }

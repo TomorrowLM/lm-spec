@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
-import type { TaskStatus, NodeStatus, FlowNode, Verdict, SessionRef, TaskInput, Iteration, Task, Ledger, Operation } from '../storage/ledger/types.ts';
+import type { TaskStatus, NodeStatus, FlowNode, Verdict, SessionRef, TaskInput, Iteration, Task, Ledger, Operation, NodeResult } from '../storage/ledger/types.ts';
 import { currentRun, taskAttempt, taskReworkCount, taskSession } from '../tasks/state.js';
 import { assertNodeInputsComplete, validateNodeAnswers } from '../nodes/shared/inputs.ts';
 import { appendTaskRework } from '../tasks/record-rework.js';
@@ -215,12 +215,51 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
       requireResources(active);
       await transition(ledger, node, operation.submission, workspaceRoot);
     }
+  } else if (operation.type === 'startNode') {
+    const node = ledger.nodes.find(item => item.id === operation.nodeId);
+    if (!node || node.type !== 'code-check') throw new Error(`子代理检查节点不存在：${operation.nodeId}`);
+    if (node.execution?.mode !== 'subagent') throw new Error(`节点 ${operation.nodeId} 不是 execution.mode=subagent 的 code-check 节点`);
+    if (!operation.runId?.trim()) throw new Error('code-check start 缺少 runId');
+    if (node.status !== 'ready') throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}，只有 ready 节点可以 start`);
+    if (node.taskExecution === true || (node.taskSplit === true && node.taskTarget === undefined) || ledger.tasks.some(task => task.nodeId === operation.nodeId))
+      throw new Error(`节点 ${operation.nodeId} 已由编码 task 管理，不能作为独立 code-check 子代理启动`);
+    assertNodeInputsComplete(ledger, operation.nodeId);
+    node.status = 'running';
+    node.runId = operation.runId;
+    delete node.report;
+  } else if (operation.type === 'abortNode') {
+    const node = ledger.nodes.find(item => item.id === operation.nodeId);
+    if (!node || node.type !== 'code-check' || node.execution?.mode !== 'subagent') throw new Error(`节点 ${operation.nodeId} 不是子代理 code-check 节点`);
+    if (node.status !== 'running') throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}，只有 running 节点可以 abort`);
+    if (!operation.runId?.trim() || operation.runId !== node.runId) throw new Error('node abort 的 runId 与当前 code-check 执行不一致');
+    if (operation.sessionStopped !== true) throw new Error('node abort 需要确认子代理会话已经停止');
+    if (!operation.reason.trim()) throw new Error('node abort 需要提供中断原因');
+    if (node.report) throw new Error('子代理报告已经写入；请由主会话核对并 complete，不要 abort');
+    node.history ??= [];
+    node.history.push({ status: node.status, runId: node.runId, report: node.report });
+    delete node.runId;
+    delete node.report;
+    node.status = 'blocked';
+    node.result = { status: 'blocked', reason: operation.reason.trim() };
+  } else if (operation.type === 'reportNode') {
+    const node = ledger.nodes.find(item => item.id === operation.nodeId);
+    if (!node || node.type !== 'code-check') throw new Error(`子代理检查节点不存在：${operation.nodeId}`);
+    if (node.status !== 'running') throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}，只有 running 的 code-check 节点可以 report`);
+    if (!operation.runId?.trim() || operation.runId !== node.runId) throw new Error('node report 的 runId 与当前 code-check 执行不一致');
+    if (!operation.result || !['passed', 'partial', 'failed', 'blocked'].includes(operation.result.status)) throw new Error('result.status 无效');
+    if (operation.result.reason !== undefined && typeof operation.result.reason !== 'string') throw new Error('result.reason 无效');
+    if (operation.result.status !== 'passed' && !operation.result.reason?.trim()) throw new Error('未通过的 code-check report 必须提供 reason');
+    if (operation.result.tasks !== undefined && (!Array.isArray(operation.result.tasks) || operation.result.tasks.some(taskId => typeof taskId !== 'string' || !taskId.trim()) || new Set(operation.result.tasks).size !== operation.result.tasks.length))
+      throw new Error('result.tasks 无效，须为不重复的 task ID 列表');
+    node.report = { runId: operation.runId, result: operation.result, reportedAt: new Date().toISOString() };
   } else if (operation.type === 'completeNode') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node) throw new Error(`节点不存在：${operation.nodeId}`);
-    if (node.type !== 'agent') throw new Error(`节点 ${operation.nodeId} 类型为 ${node.type}，不能通过 node complete 完成`);
+    if (!['agent', 'code-check'].includes(node.type)) throw new Error(`节点 ${operation.nodeId} 类型为 ${node.type}，不能通过 node complete 完成`);
     if (node.taskExecution === true || (node.taskSplit === true && node.taskTarget === undefined)) throw new Error(`节点 ${operation.nodeId} 是编码 task 节点；完成状态由所属 task 的 review 推导`);
-    if (node.status !== 'ready') throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}，只有 ready 阶段可以 complete`);
+    if (!['ready', 'running'].includes(node.status ?? 'pending')) throw new Error(`节点 ${operation.nodeId} 当前为 ${node.status ?? 'pending'}，只有 ready 或 running 阶段可以 complete`);
+    if (node.type === 'code-check' && node.execution?.mode === 'subagent' && node.status !== 'running') throw new Error(`子代理 code-check 节点 ${operation.nodeId} 必须先运行 node start，再由主会话 complete`);
+    if (node.status === 'running' && (!operation.runId?.trim() || operation.runId !== node.runId)) throw new Error('node complete 的 runId 与当前 code-check 执行不一致');
     assertNodeInputsComplete(ledger, operation.nodeId);
     if (ledger.tasks.some(task => task.nodeId === operation.nodeId)) throw new Error(`节点 ${operation.nodeId} 已有关联 task，不能通过 node complete 绕过 task 审查`);
     if (!Array.isArray(operation.outputs)) throw new Error(`节点 ${operation.nodeId} 的 outputs 格式无效`);
@@ -238,7 +277,9 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
     if (node.taskTarget && !ledger.tasks.some(t => t.nodeId === node.taskTarget)) throw Error('请先登记编码任务');
     node.completedOutputs = outputs;
     if (Object.keys(evidenceHashes).length) node.evidenceHashes=evidenceHashes;
-    await transition(ledger, node, operation.submission, workspaceRoot, operation.result);
+    await transition(ledger, node, operation.submission, workspaceRoot, operation.result ?? node.report?.result);
+    delete node.report;
+    delete node.runId;
   } else if (operation.type === 'confirm') {
     const node = ledger.nodes.find(item => item.id === operation.nodeId);
     if (!node || node.type !== 'human') throw new Error('确认节点不存在');

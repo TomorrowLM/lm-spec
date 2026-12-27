@@ -135,25 +135,26 @@ nodes:
 
   - id: fix-review
     name: 代码审查
-    type: agent
+    type: code-check
     dependsOn:
       - fix-implementation
     references:
       - bug-approval
     execution:
-      mode: inline
+      mode: subagent
     resources:
       mode: all
       items:
         - { type: skill, name: requesting-code-review, instructions: 组织独立审查，核实问题与影响。 }
     instructions: |
-      按已确认范围核对各 Bug 的修复差异、依赖和集成风险。逐条说明审查结论及证据。
+      子任务窗口只审查，不修改代码；按已确认范围核对各 Bug 的修复差异、依赖和集成风险，并把问题、证据、结论和受影响的 task 通知主会话。
+      主 Agent 收到结果后，将原范围内的缺陷关联到 fix-implementation 中的 task 并发起返工；范围外的新工作按新增平铺 task 流程处理。修复在 fix-implementation 执行，之后重新进入本节点审查。
     lifecycle:
       routing:
         - when: { result.status: passed }
           then: { action: node.complete }
         - when: { result.status: failed }
-          then: { action: node.rework }
+          then: { action: node.rework, target: fix-implementation }
         - when: { result.status: blocked }
           then: { action: node.pause }
 

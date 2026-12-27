@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SubagentHandoffRequest } from '../adapters/contract.ts';
-import { projectSkillsRoot, sharedSkillsRoot } from '../resources/skills/index.ts';
 import { projectPath, type PlainObject } from '../project/config/index.ts';
 import type { DesignContext } from '../documents/design/context.ts';
+import { resolveSubagentResources } from '../resources/handoff.ts';
 
 async function readFirst(candidates: string[]): Promise<{ path: string; content: string } | undefined> {
   for (const candidate of candidates) {
@@ -39,36 +39,13 @@ export async function buildSubagentHandoffRequest(input: {
     }
   }
 
-  const resourceInstructions = Array.isArray(input.node.resourceInstructions) ? input.node.resourceInstructions as PlainObject[] : [];
-  const skillNames = Array.isArray(input.node.prerequisites?.skills) ? input.node.prerequisites.skills as string[] : [];
-  const skills: { name: string; path: string; content?: string }[] = [];
-  const missingSkills: string[] = [];
-  for (const name of skillNames) {
-    const found = await readFirst([
-      path.join(projectSkillsRoot(input.root), name, 'SKILL.md'),
-      path.join(sharedSkillsRoot(), name, 'SKILL.md'),
-    ]);
-    if (!found) { missingSkills.push(name); continue; }
-    skills.push({ name, path: found.path });
-    files.push(found.path);
-  }
-
-  const mcpDeclarations: unknown[] = Array.isArray(input.node.prerequisites?.mcp) ? input.node.prerequisites.mcp : [];
-  const mcps = mcpDeclarations.map((entry: any) => {
-    const server = typeof entry === 'string' ? entry : entry?.server;
-    if (typeof server !== 'string' || !server) return undefined;
-    const instruction = resourceInstructions.find(item => item.resource === server)?.instructions;
-    return {
-      server,
-      ...(Array.isArray(entry?.tools) ? { tools: entry.tools.filter((tool: unknown): tool is string => typeof tool === 'string') } : {}),
-      ...(typeof instruction === 'string' ? { instructions: instruction } : {}),
-      ...(typeof entry?.required === 'boolean' ? { required: entry.required } : {}),
-    };
-  }).filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
-  const resourceContext = {
-    mcpMode: input.context.config.resources?.mcpMode === 'gateway' ? 'gateway' as const : 'local' as const,
-    resources, skills, mcps, missingSkills,
-  };
+  const resolvedResources = await resolveSubagentResources({
+    root: input.root,
+    config: input.context.config as unknown as PlainObject,
+    node: input.node,
+  });
+  files.push(...resolvedResources.files);
+  const resourceContext = { ...resolvedResources.resourceContext, resources };
   return {
     workspaceRoot: input.root,
     prompt: input.prompt,

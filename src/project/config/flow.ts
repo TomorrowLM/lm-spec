@@ -80,13 +80,13 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   for (const candidate of flow.nodes) {
     const node = object(candidate, '流程节点'); validName(node.id, '节点 ID');
     if (nodes.has(node.id)) throw new Error(`流程 ${name} 存在重复节点: ${node.id}`);
-    if (!['agent', 'human', 'action'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效：只支持 agent、human、action`);
+    if (!['agent', 'code-check', 'human', 'action'].includes(node.type)) throw new Error(`节点 ${node.id} 类型无效：只支持 agent、code-check、human、action`);
     if (node.execution !== undefined) {
       const execution = object(node.execution, `节点 ${node.id} execution`);
       if (execution.mode !== undefined && !['inline', 'subagent'].includes(execution.mode)) throw new Error(`节点 ${node.id} 的 execution.mode 只能是 inline 或 subagent`);
       if (execution.parallel !== undefined && typeof execution.parallel !== 'boolean') throw new Error(`节点 ${node.id} 的 execution.parallel 必须是布尔值`);
       if (execution.group !== undefined && (typeof execution.group !== 'string' || !execution.group.trim())) throw new Error(`节点 ${node.id} 的 execution.group 必须是非空字符串`);
-      if (node.type !== 'agent' && (execution.mode !== undefined || execution.parallel !== undefined || execution.group !== undefined)) throw new Error(`节点 ${node.id} 只有 agent 节点可以声明 execution`);
+      if (!['agent', 'code-check'].includes(node.type) && (execution.mode !== undefined || execution.parallel !== undefined || execution.group !== undefined)) throw new Error(`节点 ${node.id} 只有 agent 和 code-check 节点可以声明 execution`);
       if (node.taskExecution === true && (execution.mode !== undefined || execution.parallel === true || execution.group !== undefined)) throw new Error(`节点 ${node.id} 是 task.dispatch action 节点，执行方式由各 task.execution 决定`);
       if (execution.parallel === true && (execution.mode !== 'subagent' || !execution.group)) throw new Error(`节点 ${node.id} 设置 execution.parallel 时必须指定 mode: subagent 和 group`);
       if (execution.group !== undefined && execution.parallel !== true) throw new Error(`节点 ${node.id} 设置 execution.group 时必须设置 parallel: true`);
@@ -193,7 +193,7 @@ export async function loadFlow(root: string, name: string, projectVars: PlainObj
   }
   for (const [group, members] of parallelGroups) {
     if (members.length < 2) throw new Error(`并行组 ${group} 至少需要两个节点`);
-    if (members.some(node => node.type !== 'agent' || (node.execution as PlainObject | undefined)?.mode !== 'subagent' || (node.execution as PlainObject | undefined)?.parallel !== true)) throw new Error(`并行组 ${group} 只能包含 execution.mode: subagent 且 parallel: true 的 agent 节点`);
+    if (members.some(node => !['agent', 'code-check'].includes(node.type) || (node.execution as PlainObject | undefined)?.mode !== 'subagent' || (node.execution as PlainObject | undefined)?.parallel !== true)) throw new Error(`并行组 ${group} 只能包含 execution.mode: subagent 且 parallel: true 的 agent 或 code-check 节点`);
     const deps = JSON.stringify(members[0].dependsOn ?? []);
     if (members.some(node => JSON.stringify(node.dependsOn ?? []) !== deps)) throw new Error(`并行组 ${group} 的节点必须声明相同的 dependsOn，才能同时就绪`);
   }

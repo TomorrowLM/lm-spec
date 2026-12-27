@@ -204,28 +204,25 @@ nodes:
 
   - id: p5-review
     name: 代码审查
-    type: agent
+    type: code-check
     dependsOn:
       - p4-implement
     references:
       - p2-document
     execution:
-      mode: inline
+      mode: subagent
     resources:
       mode: all
       items:
         - { type: skill, name: requesting-code-review, instructions: 组织独立审查，核实问题与影响。 }
     instructions: |
-      按已确认范围核对实现结果、实际差异、依赖和集成风险。记录问题、证据及结论，并标出受影响的实现单元。
-    outputs:
-      - template: front-end/review
-        file: "{output.root}/{output.design.dir}/{output.design.folder}/{output.design.evidence}"
+      子任务窗口只审查，不修改代码；按已确认范围核对实际差异、依赖和集成风险，并把问题、证据、结论和受影响的 task 通知主会话。
     lifecycle:
       routing:
         - when: { result.status: passed }
           then: { action: node.complete }
         - when: { result.status: failed }
-          then: { action: node.rework }
+          then: { action: node.rework, target: p4-implement }
         - when: { result.status: blocked }
           then: { action: node.pause }
 
