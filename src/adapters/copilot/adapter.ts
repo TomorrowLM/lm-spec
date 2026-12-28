@@ -1,4 +1,4 @@
-import type { AgentAdapter, AdapterKind, AdapterOperation, AdapterCapabilities, BlockedOutcome, DispatchRequest, ResumeRequest, AdapterOutcome } from '../contract.ts';
+import type { AgentAdapter, AdapterKind, AdapterOperation, AdapterCapabilities, BlockedOutcome, DispatchRequest, ResumeRequest, AdapterOutcome, SubagentHandoffRequest, SubagentHandoffResult } from '../contract.ts';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -29,7 +29,9 @@ export function createCopilotAdapter(rawOptions: CopilotAdapterOptions = copilot
   const currentCapabilities = capabilities;
   const launch = options.launch ?? launchCopilot;
   const args = (files: string[] | undefined, prompt: string): string[] => {
-    const result = ['chat', '--mode', 'agent', '--reuse-window'];
+    // --profile 是 VS Code CLI 全局选项，放在 chat 子命令前。
+    const result = options.profile?.trim() ? ['--profile', options.profile.trim()] : [];
+    result.push('chat', '--mode', 'agent', '--new-window');
     for (const file of files ?? []) { const value = text(file); if (value) result.push('--add-file', value); }
     result.push(prompt);
     return result;
@@ -49,7 +51,8 @@ export function createCopilotAdapter(rawOptions: CopilotAdapterOptions = copilot
     const launchArgs = args(files, prompt);
     try {
       const result = await launch({ command, args: launchArgs, workspaceRoot: request.workspaceRoot });
-      return { status: 'started', adapter: kind, command, args: launchArgs, session: null, pid: result.pid,
+      return { status: 'started', adapter: kind, command, args: launchArgs,
+        session: { kind: 'copilot-chat', workspaceRoot: request.workspaceRoot }, pid: result.pid,
         note: '命令送达 VS Code 即返回；聊天完成以 lm-spec task submit 的结构化结论为准。' };
     } catch (error: any) {
       return { status: 'failed', adapter: kind, reason: `启动 Copilot 聊天失败：${error?.message ?? String(error)}`, command, args: launchArgs };
@@ -66,6 +69,12 @@ export function createCopilotAdapter(rawOptions: CopilotAdapterOptions = copilot
         return { status: 'blocked', adapter: kind, reason: '没有可核验的 Copilot 原会话 ID，无法安全续接；请回到原聊天处理返工。', ...(session ? { session } : {}) };
       }
       return { status: 'blocked', adapter: kind, reason: 'VS Code code chat 没有公开稳定的按会话 ID 续聊参数；为避免新建替代会话，请回到原 Copilot 聊天处理返工。', session };
+    },
+    async prepareSubagentHandoff(_request: SubagentHandoffRequest): Promise<SubagentHandoffResult | null> {
+      return null;
+    },
+    async prepareSubagentMessage(_request) {
+      return null;
     },
   };
 }

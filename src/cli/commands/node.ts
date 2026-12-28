@@ -162,6 +162,35 @@ export async function commandNodeStart(root: string, parsed: ParsedArgs): Promis
     : null;
   // Prepare the host packet before the ledger marks the node as running.
   const updated = await runOperation(root, relative, { type: 'startNode', nodeId, runId });
+  if (adapterKind === 'copilot' && adapter) {
+    let launch: Awaited<ReturnType<typeof adapter.start>>;
+    try {
+      const reportPrompt = [prompt,
+        '## 检查结果回报',
+        `完成后运行 \`lm-spec --cwd "${root}" node report ${nodeId} --run-id ${runId} --result-json '{"status":"passed","summary":"审查完成"}'\`。`,
+        '发现问题时把 status 改为 failed 并列出受影响任务；无法完成时改为 blocked 并说明原因。不要运行 node complete，最终节点结论由主会话核对后提交。',
+      ].join('\n\n');
+      launch = await adapter.start({ workspaceRoot: root, prompt: reportPrompt, files: resolvedResources.files,
+        resourceContext: resolvedResources.resourceContext });
+    } catch (error) {
+      const reason = `Copilot 子窗口启动失败：${error instanceof Error ? error.message : String(error)}`;
+      await runOperation(root, relative, { type: 'abortNode', nodeId, runId, reason, sessionStopped: true });
+      output({ message: `子代理检查节点启动失败：${nodeId}`, nodeId, runId, status: 'blocked', reason });
+      process.exitCode = 1;
+      return;
+    }
+    if (launch.status !== 'started') {
+      const reason = launch.reason ?? 'VS Code CLI 未启动 Copilot 子窗口';
+      await runOperation(root, relative, { type: 'abortNode', nodeId, runId, reason, sessionStopped: true });
+      output({ message: `子代理检查节点启动失败：${nodeId}`, nodeId, runId, status: 'blocked', reason });
+      process.exitCode = 1;
+      return;
+    }
+    output({ message: `Copilot 子窗口已启动：${nodeId}`, nodeId, runId, status: 'running', executor: 'copilot-chat-window',
+      sessionRef: launch.session, files: resolvedResources.files,
+      note: `Copilot CLI 不返回稳定的 session URI；子窗口完成后写入 node report，主会话核对后运行 node complete。` });
+    return;
+  }
   output({
     message: `子代理检查节点已启动：${nodeId}`, nodeId, runId,
     status: updated.nodes.find(node => node.id === nodeId)?.status,

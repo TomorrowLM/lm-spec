@@ -10,6 +10,7 @@ export interface TaskObservation {
   status: TaskStatus;
   agentStatus: AgentStatus;
   runId: string | null;
+  runtimeStatus?: string;
 }
 
 export interface FlowSnapshot {

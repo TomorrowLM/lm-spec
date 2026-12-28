@@ -128,14 +128,14 @@ export type Operation =
   | { type: 'addTask'; task: TaskInput; bugIds?: string[] }
   | { type: 'resetTasks'; taskIds: string[]; note: string }
   | { type: 'configureTasks'; tasks: { taskId: string; mode: 'inline' | 'subagent'; parallel: boolean; writeScope: string[] }[]; note: string }
-  | { type: 'dispatchIntent'; taskId: string; runId?: string; executionMode?: 'inline' | 'subagent' }
+  | { type: 'dispatchIntent'; taskId: string; runId?: string; executionMode?: 'inline' | 'subagent'; agent?: string }
   | { type: 'markRunning'; taskId: string; runId?: string; sessionRef: SessionRef }
   | { type: 'checkpoint'; taskId: string; runId: string }
   | { type: 'requestRework'; taskId: string; requestId: string; content: string; reportedFrom: TaskOrigin['reportedFrom'] }
   | { type: 'progress'; taskId: string; runId?: string; attempt?: number; message: string; source: 'agent' | 'host'; hostStatus?: 'running' | 'completed' | 'failed' | 'unknown'; tool?: string; sessionId?: string }
   | { type: 'submit'; taskId: string; runId?: string; attempt?: number; verdict: Verdict; expectedOutputs?: string[] }
   | { type: 'review'; taskId: string; passed: boolean; actor: string; note: string; reworkContent?: string }
-  | { type: 'reworkIntent'; taskId: string; runId?: string; maxAttempts?: number; resultFile?: string; startNewSession?: boolean }
+  | { type: 'reworkIntent'; taskId: string; runId?: string; maxAttempts?: number; resultFile?: string; startNewSession?: boolean; agent?: string }
   | { type: 'rework'; taskId: string; runId?: string; maxAttempts?: number; resumeConfirmed: boolean; resultFile?: string }
   | { type: 'block'; taskId: string; reason: string }
   | { type: 'confirm'; nodeId: string; approved: boolean; note?: string; actor?: string }

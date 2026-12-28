@@ -17,6 +17,7 @@ export function createFlowSnapshot(ledger: Ledger, flow: FlowDefinition, pending
       status: task.status,
       agentStatus: taskStatusView(task).status,
       runId: currentRun(task)?.id ?? null,
+      runtimeStatus: currentRun(task)?.status,
     })),
     nextActions: view.nextActions,
   };
@@ -28,7 +29,7 @@ export function flowStateSignature(ledger: Ledger, flow: FlowDefinition, pending
   return JSON.stringify({
     flowStatus: snapshot.flowStatus,
     nodes: snapshot.nodes.map(node => [node.id, node.status, node.report ?? null]),
-    tasks: snapshot.tasks.map(task => [task.id, task.nodeId, task.status, task.agentStatus, task.runId]),
+    tasks: snapshot.tasks.map(task => [task.id, task.nodeId, task.status, task.agentStatus, task.runId, task.runtimeStatus ?? null]),
     nextActions: snapshot.nextActions,
   });
 }
@@ -41,6 +42,7 @@ export function hasActionableWork(ledger: Ledger, flow: FlowDefinition): boolean
 
 /** A running task or an unconfirmed dispatch must finish before the parent waits or stops. */
 export function hasInFlightTasks(ledger: Ledger): boolean {
-  return ledger.tasks.some(task => task.status === 'running' || task.dispatch === 'intent')
+  return ledger.tasks.some(task => task.status === 'running' || task.dispatch === 'intent'
+    || (task.status === 'rework_requested' && ['starting', 'running'].includes(currentRun(task)?.status ?? '')))
     || ledger.nodes.some(node => node.type === 'code-check' && node.status === 'running' && !node.report);
 }

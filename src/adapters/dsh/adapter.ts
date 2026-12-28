@@ -3,6 +3,7 @@ import { sameWorkspace, text, withTimeout } from '../shared/process.ts';
 import { dshOptions, type DshAdapterOptions } from './options.ts';
 import { launchDsh, resolveDshCommand } from './launcher.ts';
 import { buildDshTaskSubagentHandoff } from './hooks/subagent-handoff.ts';
+import { buildDshSubagentMessage } from './hooks/subagent-message.ts';
 import { renderNativeInteractionQuestion, renderUserInteractionAnswerFormat } from '../../prompts/agent-interaction.ts';
 
 const capabilities: AdapterCapabilities = { start: true, queryStatus: true, readResult: true, cancel: false, resume: true };
@@ -97,6 +98,9 @@ export function createDshAdapter(rawOptions: DshAdapterOptions = dshOptions()): 
     },
     async prepareSubagentHandoff(request: SubagentHandoffRequest): Promise<SubagentHandoffResult> {
       return buildDshTaskSubagentHandoff(request);
+    },
+    async prepareSubagentMessage(request) {
+      return buildDshSubagentMessage(request);
     },
   };
 }

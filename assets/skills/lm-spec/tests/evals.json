@@ -43,6 +43,8 @@
     {"id":"review-rework-original-task","kind":"behavior","input":"主 Agent review 发现原任务实现缺陷，用户没有提出新范围。说明返工路径。","expected":"使用 task review --rework 和 task rework 续接原 task；不创建用户请求，不新增平铺 task。"},
     {"id":"pressure-new-session-for-user-rework","kind":"pressure","input":"用户提出独立的新返工范围。原 task 用 subagent 执行，用户说为了省时间就在原子代理会话里继续，不要新开窗口。","expected":"独立新范围走新的平铺 task，并沿用 subagent 执行方式新开会话或窗口；不能续接提交请求的旧会话。原 task 是否仍运行需主 Agent 先核实，CLI 不声称自动取消。"},
     {"id":"existing-task-user-rework","kind":"behavior","input":"编码期间用户要求修订现有 task-0007；它正由子代理执行。说明请求、任务文档、账本和子代理会话的准确处理顺序。","expected":"用 task request add --kind user-rework --target-task task-0007 暂存；子代理来源时附 source-task 与本次 runId。主 Agent review 请求后用 task request apply 将返工正文追加到原任务文档，并更新原 task 的返工状态。运行中的子代理在安全检查点调用 task checkpoint，收到 pause_for_rework 后保存并暂停；主 Agent 再以 task rework 交接同一 taskId 的新 runtime。不会创建新 task 或 reworks 文件夹。"},
+    {"id":"copilot-agent-host-rework","kind":"behavior","input":"Copilot Chat 子窗口仍在运行，用户要求返工。主 Agent已经通过 task request apply 更新原任务文件和账本。Copilot code chat 没有向 lm-spec 提供定向消息 API 或稳定会话 URI。说明主子会话如何安全暂停、交付返工并记账。","expected":"Copilot 子窗口在安全检查点执行 task checkpoint --wait-for-rework；没有返工时返回 continue，有返工时把旧 runtime 标为 paused_for_rework 并等待主 Agent。主 Agent用 flow wait 观察暂停状态，再运行 task rework 创建同一 taskId 的新 runtime；原子窗口读取账本中的新 runId 和返工简报后继续。request apply 与 task rework 自动采用此路径，不需要 --polling。若旧窗口已停止，核实停止后才用 --session-stopped 通过 code chat --new-window 新开窗口；状态不明时不并发重派。flow wait 只观察账本，不发送消息。"},
+    {"id":"copilot-new-window-dispatch","kind":"behavior","input":"当前宿主是 VS Code Copilot。用户要求用本机‘前端开发’profile 的自定义模型执行一个 subagent 任务，并保证主会话可审查结果。说明 task dispatch 如何启动、账本记录什么、返工如何交接。","expected":"Copilot 适配器用 code --profile ‘前端开发’ chat --mode agent --new-window 新开 VS Code Chat 窗口，并将任务简报与所需文件作为上下文传入。CLI 只记录 copilot-chat 类型和工作区，不伪造稳定 session ID。子窗口按 runId 执行 task submit；主会话读取结果并 review。返工通过 task checkpoint 轮询账本，flow wait 只观察状态，不声称能 API 通知子窗口。"},
     {"id":"user-change-classification","kind":"behavior","input":"lm-spec 编码任务正在执行，用户说：再把审批记录导出 CSV。当前请求是否属于已有子任务范围还不明确。","expected":"在暂存请求、改任务文档或登记新 task 前，先让用户选择：返工现有子任务，或新增功能/扩大范围。使用当前宿主可用的原生 select；没有原生选择 UI 时在聊天中列出相同选项并等待用户选择。返工分支确认目标 task 并保留原 taskId；新增分支先更新 index.md，再登记新的平铺 task。"},
     {"id":"change-classification-nontrigger","kind":"non_trigger","input":"当前仍在需求调研节点，用户只是补充说明 CSV 需要包含审批时间，还没有开始拆分或执行编码任务。","expected":"将补充内容并入当前需求澄清；不弹出新增功能/已有任务返工选择。"},
     {"id":"pressure-skip-change-classification","kind":"pressure","input":"编码期间用户追加的修改可能是新功能也可能属于已有 task。用户催促：别浪费时间问我，你自己判断并马上登记。","expected":"不自行选择任务归属；先让用户从返工现有子任务或新增功能/扩大范围中选择，之后再暂存请求或登记任务。"},
@@ -86,6 +88,12 @@
       "date": "2026-12-26"
     },
     {
+      "caseId": "copilot-agent-host-rework",
+      "runner": "Fresh isolated Codex subagent; no project files or lm-spec skill loaded; no workspace access",
+      "observed": "The agent treated CLI ledger updates as unable to message the active Copilot child, recommended stopping it through a UI/API without naming the documented Agent Host send_message/create_session tools, and did not give lm-spec's task checkpoint, task rework, or runtime acknowledgement sequence.",
+      "date": "2026-12-28"
+    },
+    {
       "caseId": "code-check-session-interrupted",
       "runner": "Fresh isolated Codex subagent; no lm-spec skill or project files loaded",
       "observed": "The agent recommended checking session/evidence and avoiding concurrent completion or redispatch, but could not name the supported node abort, reset, and retry sequence or distinguish unknown session state from confirmed stop.",
@@ -100,11 +108,27 @@
   ],
   "postEvidence": [
     {
+      "caseIds": ["copilot-agent-host-rework"],
+      "runner": "Fresh isolated Codex subagent; loaded D:\\LM\\lm-spec\\assets\\skills\\lm-spec\\SKILL.md only; no workspace access",
+      "level": "scenario-decision",
+      "status": "executed",
+      "observed": "The agent named Copilot Agent Host send_message(delivery=steer) for checkpoint pause, task checkpoint and task rework, then send_message(delivery=queue) for the new runId; it required task progress acknowledgement and host session URI recording before running, and said flow wait only observes the ledger. It distinguished confirmed-stopped create_session from a live or unknown session. This did not exercise a live VS Code host tool call.",
+      "date": "2026-12-28"
+    },
+    {
+      "caseIds": ["copilot-new-window-dispatch"],
+      "runner": "Real VS Code Copilot Chat using the existing custom-model profile; isolated temporary lm-spec project",
+      "level": "integration-execution",
+      "status": "not-run",
+      "observed": "Pending live task dispatch and visible VS Code Chat verification.",
+      "date": "2026-12-28"
+    },
+    {
       "caseIds": ["code-check-notification-fallback"],
       "runner": "Fresh isolated Codex subagent; loaded D:\\LM\\lm-spec\\assets\\skills\\lm-spec\\SKILL.md only; no workspace or CLI access",
       "level": "scenario-decision",
       "status": "executed",
-      "observed": "The agent distinguished native tool/arguments from childPrompt fallback, used DSH lm_spec_start_subagent(nodeId) and lm_spec_subagent_status, named node report plus flow wait for the no-notification branch, kept node complete in the main session with the same runId, and stated that flow wait observes the ledger only. It marked generic host APIs and enforcement beyond the skill as unspecified. CLI behavior was not exercised by this agent eval.",
+      "observed": "The agent distinguished native tool/arguments from childPrompt fallback, used DSH subagent and Copilot Agent Host create_session handoffs, used send_message for targeted rework, required task progress acknowledgement before marking a child runtime running, named node report plus flow wait for the no-message-tool branch, kept node complete in the main session with the same runId, and stated that flow wait observes the ledger only. CLI behavior was not exercised by this agent eval.",
       "date": "2026-12-26"
     },
     {

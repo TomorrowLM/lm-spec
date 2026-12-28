@@ -163,6 +163,21 @@ export interface SubagentHandoffResult {
   metadata?: Record<string, unknown>;
 }
 
+/** Host-native message to a live child session; preparing it does not send it. */
+export interface SubagentMessageRequest {
+  workspaceRoot: string;
+  session: AgentSession;
+  message: string;
+  delivery?: 'queue' | 'steer';
+}
+
+export interface SubagentMessageResult {
+  status: 'message';
+  adapter: AdapterKind;
+  tool: string;
+  arguments: Record<string, unknown>;
+}
+
 export interface AgentAdapter {
   kind: AdapterKind;
   capabilities: AdapterCapabilities;
@@ -175,6 +190,8 @@ export interface AgentAdapter {
   userInteraction?: UserInteractionCapability;
   /** 原生子代理宿主可实现；返回 null 表示改用 start() 启动独立 Agent 进程。 */
   prepareSubagentHandoff?(request: SubagentHandoffRequest): Promise<SubagentHandoffResult | null>;
+  /** 准备发给活动子代理的宿主原生消息；返回结果仍需宿主执行。 */
+  prepareSubagentMessage?(request: SubagentMessageRequest): Promise<SubagentMessageResult | null>;
 }
 
 export type AdapterFactory = (options?: AdapterOptions) => AgentAdapter;

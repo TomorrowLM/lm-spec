@@ -348,6 +348,9 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
           task.execution.mode = operation.executionMode;
           delete task.execution.source;
         }
+        if (operation.agent !== undefined) {
+          if (typeof operation.agent !== 'string' || !operation.agent.trim() || operation.agent === 'auto') throw new Error('派发 Agent 必须是已解析的具体执行器');
+        }
         const running = ledger.tasks.filter(item => item.id !== task.id && item.status === 'running');
         if (task.execution && running.some(item => !task.execution?.parallel || !item.execution?.parallel)) throw new Error('存在运行中的任务；未共同允许并行时必须串行执行');
         if (task.execution && running.length) {
@@ -365,7 +368,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         // 因此前置阶段完成即可解锁下游 task，task 节点仍要求 reviewed。
         if (gating.some(id => !['completed', 'reviewed', 'confirmed'].includes(ledger.nodes.find(item => item.id === id)?.status ?? 'pending'))) throw new Error('所属节点的前置依赖尚未 completed、reviewed 或 confirmed');
         task.status = 'running';
-        if (task.runtimes && task.attempt === undefined) task.runtimes.push({ id: operation.runId ?? `run-${randomUUID()}`, status: 'starting', startedAt: new Date().toISOString() });
+        if (task.runtimes && task.attempt === undefined) task.runtimes.push({ id: operation.runId ?? `run-${randomUUID()}`, ...(operation.agent ? { agent: operation.agent } : {}), status: 'starting', startedAt: new Date().toISOString() });
         else task.dispatch = 'intent';
         break;
       }
@@ -442,11 +445,14 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         if (operation.hostStatus && !['running', 'completed', 'failed', 'unknown'].includes(operation.hostStatus)) throw new Error('hostStatus 必须是 running、completed、failed 或 unknown');
         const run = currentRun(task);
         const sessionId = operation.sessionId?.trim();
-        // DSH 原生子代理启动后由宿主回报真实 childId；这条回报同时确认 starting 已进入运行态。
+        // Native child startup is acknowledged by the host's real session URI; only then may starting become running.
         if (run?.status === 'starting' && operation.source === 'host' && sessionId && operation.hostStatus !== 'unknown') {
+          const configuredAgent = task.execution?.agent ?? task.executor;
+          const agent = run.agent ?? (configuredAgent && configuredAgent !== 'auto' ? configuredAgent : undefined);
+          const sessionKind = agent === 'copilot' ? 'copilot-chat' : agent === 'dsh' ? 'dsh-subagent' : run.sessionRef?.kind ?? 'agent';
           run.status = 'running';
-          run.agent = 'dsh';
-          run.sessionRef = { kind: run.sessionRef?.kind ?? 'dsh-subagent', sessionId };
+          if (agent) run.agent = agent;
+          run.sessionRef = { ...(run.sessionRef ?? {}), kind: sessionKind, sessionId, workspaceRoot };
         }
         // 子代理的精确 runId 首次主动回报，足以确认宿主返回的启动请求已进入执行态。
         if (run?.status === 'starting' && operation.source === 'agent' && operation.runId === run.id) run.status = 'running';
@@ -461,7 +467,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         const currentSessionId = run?.sessionRef?.sessionId ?? task.sessionRef?.sessionId;
         if (currentSessionId && sessionId && currentSessionId !== sessionId) throw new Error('会话 ID 与当前运行记录不一致');
         if (run) {
-          if (sessionId) run.sessionRef = { ...(run.sessionRef ?? {}), kind: run.sessionRef?.kind ?? run.agent ?? 'agent', sessionId };
+          if (sessionId) run.sessionRef = { ...(run.sessionRef ?? {}), kind: run.sessionRef?.kind ?? run.agent ?? 'agent', sessionId, workspaceRoot };
           run.activity = { state: tool ? 'tool-running' : 'running', message: operation.message.trim(), source: operation.source, updatedAt: new Date().toISOString(), ...(operation.hostStatus ? { hostStatus: operation.hostStatus } : {}), ...(tool ? { tool } : {}), ...(sessionId ?? currentSessionId ? { sessionId: sessionId ?? currentSessionId } : {}) };
         } else {
           if (sessionId) task.sessionRef = { ...(task.sessionRef ?? {}), kind: task.sessionRef?.kind ?? task.executor ?? 'agent', sessionId };
@@ -548,8 +554,11 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
           }
         } else {
           const manual = session?.kind === 'manual';
-          const external = (session?.kind === 'copilot-chat' || session?.kind === 'dsh-headless' || session?.kind === 'codex-exec')
-            && Boolean(session.sessionId?.trim() && typeof session.workspaceRoot === 'string' && session.workspaceRoot.trim());
+          const hasWorkspace = typeof session?.workspaceRoot === 'string' && session.workspaceRoot.trim();
+          const checkpointOnlyCopilot = session?.kind === 'copilot-chat' && Boolean(hasWorkspace);
+          const identifiedExternal = (session?.kind === 'dsh-headless' || session?.kind === 'dsh-subagent' || session?.kind === 'codex-exec')
+            && Boolean(session.sessionId?.trim() && hasWorkspace);
+          const external = checkpointOnlyCopilot || identifiedExternal;
           if (!manual && !external) { task.status = 'blocked'; task.diagnostic = '原会话缺少可核验的会话 ID 或工作区，不能预留返工运行'; break; }
         }
         assertString(operation.runId, 'runId');
@@ -563,7 +572,11 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         const rework = task.reworks?.find(item => item.id === task.currentRework);
         if (rework) rework.status = 'running';
         task.runtimes ??= [];
-        task.runtimes.push({ id: operation.runId, reworkId: task.currentRework, status: 'starting', startedAt: new Date().toISOString() });
+        if (operation.agent !== undefined && (typeof operation.agent !== 'string' || !operation.agent.trim() || operation.agent === 'auto')) throw new Error('返工 Agent 必须是已解析的具体执行器');
+        task.runtimes.push({ id: operation.runId, reworkId: task.currentRework, status: 'starting', startedAt: new Date().toISOString(),
+          ...(operation.agent ? { agent: operation.agent } : {}),
+          ...(!operation.startNewSession && previousRun?.agent ? { agent: previousRun.agent } : {}),
+          ...(!operation.startNewSession && previousRun?.sessionRef ? { sessionRef: { ...previousRun.sessionRef } } : {}) });
         task.resultFile = operation.resultFile;
         task.status = 'running';
         delete task.verdict; delete task.reviewNote; delete task.diagnostic;

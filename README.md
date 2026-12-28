@@ -272,7 +272,7 @@ lm-spec task dispatch task-0001 --manual
 
 自动派发的子 Agent 要在开始和重要阶段后运行 `lm-spec task progress <任务ID> --run-id <运行ID> --message "当前进展"`。开始长时间工具调用前增加 `--tool "工具名称"`，工具返回后再回报结果；CLI 不会因工具等待时间长而将其判为未知。普通进度回报超过 2 分钟后显示“状态未知”，避免把账本中的 `running` 误当作宿主仍在运行的证据。
 
-`lm-spec node start <code-check-node>` 会把节点标为运行中并返回本次 `runId`；当当前宿主适配器支持原生交接时，同时返回 `tool` 和 `arguments`，主 Agent 按原样调用。DSH 交接使用已有 `lm_spec_start_subagent`，携带 `nodeId`、`designId` 和同一个 `runId`。子代理完成或失败后，DSH 插件通过 `SessionController` 向发起它的主会话排队通知；主会话收到通知后调用 `lm_spec_subagent_status({ childId })` 读取终态：
+`lm-spec node start <code-check-node>` 会把节点标为运行中并返回本次 `runId`。DSH 有原生交接工具时，CLI 返回 `tool` 和 `arguments` 供主 Agent 调用；Copilot 则通过 `code chat --mode agent --new-window` 直接启动独立窗口，窗口收到检查指令和 `node report` 回报命令。VS Code CLI 不返回稳定 session URI，因此账本只记录 Copilot 类型和工作区。子代理结束后，主会话读取报告或账本状态：
 
 ```powershell
 lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD_ID --host-status running --message "DSH 子代理仍在运行"
@@ -281,11 +281,13 @@ lm-spec task progress task-0001 --run-id RUN_ID --source host --session-id CHILD
 
 `--host-status` 支持 `running`、`completed`、`failed` 和 `unknown`。它只更新 Agent 状态观察，不代替子代理执行 `task submit`；账本任务状态仍由 `submit`、`review` 等 CLI 命令管理。节点子代理通知也不代表节点已完成：普通 agent 节点由主 Agent 检查 outputs 后运行 `node complete`；code-check 节点由主 Agent核对审查结论后运行带本次 `runId` 的 `node complete`。
 
-没有主会话通知 API 的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。普通进度心跳不会唤醒它。若 `node start` 没有返回原生 `tool`/`arguments`，主 Agent 将返回的 `childPrompt`、`nodeId` 和 `runId` 交给子代理；子代理用 `lm-spec node report <node> --run-id <runId> --result-json <JSON>` 写入待核对结论，`flow wait` 返回报告后由主会话核对，再运行 `node complete <node> --run-id <runId>`。报告只更新账本，不执行 routing。宿主通知路径则由主会话收到子代理状态后直接核对并 `node complete`。默认返回等待期间变化的节点和任务；下一步动作只有在发生变化时才返回，`--full` 返回完整快照。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。可显式使用 `--timeout-ms <毫秒>` 设置单次等待上限（`0` 表示立即返回），或按 Ctrl+C 中断。Copilot 等没有宿主查询接口的环境仍以任务提交、节点报告/完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
+没有可用主会话通知工具的宿主使用 `lm-spec flow wait --design <标识>` 轮询账本。普通进度心跳不会唤醒它。若 `node start` 没有返回原生 `tool`/`arguments`，主 Agent 将返回的 `childPrompt`、`nodeId` 和 `runId` 交给子代理；子代理用 `lm-spec node report <node> --run-id <runId> --result-json <JSON>` 写入待核对结论，`flow wait` 返回报告后由主会话核对，再运行 `node complete <node> --run-id <runId>`。报告只更新账本，不执行 routing。默认返回等待期间变化的节点和任务；下一步动作只有在发生变化时才返回，`--full` 返回完整快照。只要仍有运行中或待确认启动的并行任务，即使另一项任务让流程整体进入 blocked，命令也会继续等待状态变化。可显式使用 `--timeout-ms <毫秒>` 设置单次等待上限（`0` 表示立即返回），或按 Ctrl+C 中断。Copilot 等没有宿主查询接口的环境仍以任务提交、节点报告/完成和最近进度回报为准；`lm-spec setup` 会安装用户级 `agentStop` hook，在账本存在未审查或未解决的任务时要求主 Agent 继续处理，包括待执行、运行中、已提交待审查、返工、阻塞和失败状态。
 
 Copilot 用户级 hook 安装在 `%USERPROFILE%\.copilot\hooks`（或 `COPILOT_HOME/hooks`），也可运行 `lm-spec hooks install [--preview]` 单独管理。hook 配置与脚本使用独立的 lm-spec 文件，不覆盖其他 hook。Copilot hook 受宿主策略和运行环境控制；Copilot hooks 文档为 CLI 记录了连续阻止 8 次的保护上限，VS Code 的具体行为以当前宿主版本为准。hook 用于阻止常规提前结束，不能替代主 Agent 持续处理并审查；只有所有相关任务均为 `reviewed` 时才允许正常结束。
 
 Codex 适配器通过 `codex exec --json` 派发任务，从 JSONL 事件记录 `thread_id`，返工时用 `codex exec resume` 续接该线程。Copilot、DSH 和 Codex 由独立适配器目录实现；`lm-spec doctor` 的 `adapters` 字段会列出已注册适配器能力。宿主环境不足以确认具体 Agent 时，需要由流程、项目配置或 `--agent` 明确选择。
+
+运行中的 DSH 子代理收到返工时，`task request apply` 会返回 DSH `send_message` 调用描述，主 Agent 让子代理到安全检查点暂停；确认旧运行暂停后再执行 `task rework` 发送新 runId。Copilot 子窗口不提供稳定的会话 URI 或由 lm-spec 调用的定向消息 API：`task request apply` 自动使用账本检查点，子窗口在安全点运行 `task checkpoint --wait-for-rework`；主 Agent 用 `flow wait` 等待 `runtimeStatus=paused_for_rework`，再执行 `task rework` 登记返工 runtime。子窗口会从账本接手新 runId；如果 checkpoint 已超时退出，之后重新运行仍可接手。确认 Copilot 旧窗口已停止后可用 `task rework --session-stopped` 通过新 VS Code 窗口执行；状态不明时不能并发重派。项目的本机配置可在 `.spec/user.yaml` 设置 `agents.copilot.profile`，新窗口将使用该 VS Code profile。
 
 任务节点的 `subagent` 资源上下文由流程节点声明生成：交接传递技能和附加资料的路径，不把文件正文重复塞进提示；Copilot 将文件作为聊天附件，Codex 原生子代理交接带文件路径，DSH 交接提示列出路径。子代理必须确认自己能读取所需文件，读不到时按 blocked 报告。MCP 服务名、工具名与节点说明也会一并传入；工具能否调用仍取决于当前 Agent 宿主配置，工具不存在时应提交 blocked，不要假装已调用。
 

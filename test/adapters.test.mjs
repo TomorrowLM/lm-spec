@@ -30,6 +30,35 @@ test('Copilot CLI 环境变量可覆盖项目配置的 command', () => {
   }
 });
 
+test('Copilot task start 使用独立 VS Code 窗口启动新 Agent 会话', async () => {
+  const calls = [];
+  const adapter = createCopilotAdapter({ command: 'code-test', launch: async request => {
+    calls.push(request);
+    return { pid: 123 };
+  } });
+  const result = await adapter.start({
+    workspaceRoot: process.cwd(), prompt: '处理任务 task-1', files: [path.join(process.cwd(), 'task.md')],
+  });
+  assert.equal(result.status, 'started');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args.slice(0, 3), ['chat', '--mode', 'agent']);
+  assert.ok(calls[0].args.includes('--new-window'));
+  assert.ok(!calls[0].args.includes('--reuse-window'));
+  assert.ok(calls[0].args.includes('处理任务 task-1'));
+});
+
+test('Copilot 可在独立窗口使用本机指定的 VS Code profile', async () => {
+  const calls = [];
+  const adapter = createCopilotAdapter({ profile: '前端开发', launch: async request => {
+    calls.push(request);
+    return { pid: 123 };
+  } });
+  const result = await adapter.start({ workspaceRoot: process.cwd(), prompt: '保持当前模型完成任务' });
+  assert.equal(result.status, 'started');
+  assert.deepEqual(calls[0].args.slice(0, 5), ['--profile', '前端开发', 'chat', '--mode', 'agent']);
+  assert.ok(calls[0].args.includes('--new-window'));
+});
+
 test('Copilot CLI 已启动后立即以非零状态退出时报告启动失败', async () => {
   await assert.rejects(
     () => launchCopilot({
@@ -173,18 +202,62 @@ test('Codex 子代理交接包传技能路径与 MCP 信息，不复制技能正
   assert.equal(launches, 0);
 });
 
-test('DSH code-check 子代理交接使用已有 nodeId 通知通道并传递 runId', async () => {
+test('DSH code-check 子代理交接使用原生 subagent 并保留主会话完成节点指令', async () => {
   const adapter = createDshAdapter();
   const handoff = await adapter.prepareSubagentHandoff({
     workspaceRoot: 'D:/workspace', prompt: '独立代码审查', nodeId: 'p5-review', designId: 'demo', runId: 'node-run-1',
     label: '代码审查', brief: '只审查，不修改代码', files: [],
     resourceContext: { mcpMode: 'local', resources: [], skills: [], mcps: [], missingSkills: [] },
   });
-  assert.equal(handoff.tool, 'lm_spec_start_subagent');
-  assert.equal(handoff.arguments.nodeId, 'p5-review');
-  assert.equal(handoff.arguments.runId, 'node-run-1');
-  assert.equal(handoff.arguments.taskId, undefined);
+  assert.equal(handoff.tool, 'subagent');
+  assert.equal(handoff.arguments.cwd, 'D:/workspace');
+  assert.equal(handoff.arguments.description, '代码审查');
+  assert.match(handoff.arguments.name, /^lm-spec-p5-review-/);
   assert.match(handoff.instructions, /node complete p5-review.*--run-id node-run-1/);
+});
+
+test('DSH 子代理交接和返工通知使用原生 subagent 与 send_message 工具', async () => {
+  const adapter = createDshAdapter();
+  const handoff = await adapter.prepareSubagentHandoff({
+    workspaceRoot: 'D:/workspace', prompt: '执行任务并回写账本；执行 task checkpoint task-0001 --run-id run-1', taskId: 'task-0001', designId: 'demo', runId: 'run-1',
+    label: '实现设置页', brief: '任务简报全文', files: ['D:/workspace/task.md'],
+    resourceContext: { mcpMode: 'local', resources: [], skills: [], mcps: [], missingSkills: [] },
+  });
+  assert.equal(handoff.tool, 'subagent');
+  assert.equal(handoff.arguments.cwd, 'D:/workspace');
+  assert.equal(handoff.arguments.description, '实现设置页');
+  assert.match(handoff.arguments.name, /^lm-spec-task-0001-/);
+  assert.match(handoff.arguments.prompt, /task checkpoint task-0001/);
+  assert.doesNotMatch(handoff.tool, /lm_spec_start_subagent/);
+
+  assert.equal(typeof adapter.prepareSubagentMessage, 'function');
+  const message = await adapter.prepareSubagentMessage({
+    workspaceRoot: 'D:/workspace', session: { kind: 'dsh-subagent', id: 'lm-spec-task-0001-run-1', workspaceRoot: 'D:/workspace' },
+    message: '收到返工 rework-1；请到安全检查点暂停。',
+  });
+  assert.equal(message.tool, 'send_message');
+  assert.deepEqual(message.arguments, {
+    agent: 'lm-spec-task-0001-run-1',
+    message: '收到返工 rework-1；请到安全检查点暂停。',
+  });
+});
+
+test('VS Code Copilot 子代理交接回退到 CLI 新窗口启动', async () => {
+  const adapter = createCopilotAdapter();
+  const handoff = await adapter.prepareSubagentHandoff({
+    workspaceRoot: 'D:/workspace', prompt: '执行任务并读取返工检查点', taskId: 'task-0002', designId: 'demo', runId: 'run-2',
+    label: '补全权限分支', brief: '任务简报全文', files: [],
+    resourceContext: { mcpMode: 'local', resources: [], skills: [], mcps: [], missingSkills: [] },
+  });
+  assert.equal(handoff, null);
+
+  const session = { kind: 'copilot-chat', id: 'agent-host-session://session/child-chat', workspaceRoot: 'D:/workspace' };
+  const message = await adapter.prepareSubagentMessage({ workspaceRoot: 'D:/workspace', session,
+    delivery: 'steer', message: '先到安全检查点暂停。' });
+  assert.equal(message, null);
+  const wrongWorkspace = await adapter.prepareSubagentMessage({ workspaceRoot: 'D:/other-workspace', session,
+    delivery: 'steer', message: '不要跨工作区续接。' });
+  assert.equal(wrongWorkspace, null);
 });
 
 test('宿主检测将 VS Code Agent 视为线索而非直接认定 Copilot', () => {

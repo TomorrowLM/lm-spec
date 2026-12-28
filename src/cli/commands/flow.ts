@@ -47,7 +47,7 @@ export async function commandFlowWait(root: string, parsed: ParsedArgs): Promise
   const before = createFlowSnapshot(waited.baselineLedger, context.flow, pendingViews);
   const full = hasFlag(parsed.flags, 'full');
   const nodeView = (node: typeof snapshot.nodes[number]) => ({ id: node.id, name: node.name, type: node.type, status: node.status, waitingOn: node.waitingOn, ...(node.runId ? { runId: node.runId } : {}), ...(node.report ? { report: node.report } : {}) });
-  const taskView = (task: typeof snapshot.tasks[number]) => ({ id: task.id, nodeId: task.nodeId, status: task.status, agentStatus: task.agentStatus, runId: task.runId });
+  const taskView = (task: typeof snapshot.tasks[number]) => ({ id: task.id, nodeId: task.nodeId, status: task.status, agentStatus: task.agentStatus, runId: task.runId, runtimeStatus: task.runtimeStatus ?? null });
   const beforeNodes = new Map(before.nodes.map(node => [node.id, JSON.stringify(nodeView(node))]));
   const beforeTasks = new Map(before.tasks.map(task => [task.id, JSON.stringify(taskView(task))]));
   const nextActionsChanged = JSON.stringify(before.nextActions) !== JSON.stringify(snapshot.nextActions);

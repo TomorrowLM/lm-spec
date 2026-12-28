@@ -13,7 +13,7 @@ async function createTaskRun(root, taskId, runId) {
   await runOperation(root, ledgerPath, { type: 'initialize', designId: 'design', flow: 'standard', nodes: [] });
   await runOperation(root, ledgerPath, { type: 'addTask', task: {
     id: taskId, nodeId: 'implementation', title: '实现功能', dependsOn: [], resultFile: 'result.md',
-    execution: { mode: 'subagent', agent: 'auto' },
+    execution: { mode: 'subagent', agent: 'dsh' },
   } });
   await runOperation(root, ledgerPath, { type: 'dispatchIntent', taskId, runId });
   return ledgerPath;
@@ -29,7 +29,7 @@ test('DSH 原生子代理重复心跳只产生一次派发事件并记录 dsh �
     await runOperation(root, ledgerPath, { type: 'initialize', designId: 'design', flow: 'standard', nodes: [] });
     await runOperation(root, ledgerPath, { type: 'addTask', task: {
       id: 'task-1', nodeId: 'implementation', title: '实现功能', dependsOn: [], resultFile: 'result.md',
-      execution: { mode: 'subagent', agent: 'auto' },
+      execution: { mode: 'subagent', agent: 'dsh' },
     } });
     await runOperation(root, ledgerPath, { type: 'dispatchIntent', taskId: 'task-1', runId: 'run-dsh-1' });
 

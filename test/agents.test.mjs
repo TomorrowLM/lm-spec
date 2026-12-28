@@ -51,6 +51,9 @@ test('内置宿主清单登记四个宿主，且只写锚点路径不写本机�
     const cursor = agentDefinition(registry, 'cursor').capabilities;
     assert.equal(copilot.lmSpec.adapterRegistered, true);
     assert.equal(copilot.lmSpec.operations.resume, false);
+    assert.equal(copilot.lmSpec.session.sessionId, 'unavailable');
+    assert.equal(copilot.lmSpec.subagent.nativeHandoff, false);
+    assert.deepEqual(copilot.lmSpec.subagent.methods, ['code chat --new-window']);
     assert.equal(copilot.lmSpec.interaction.nativeBridge, false);
     assert.equal(copilot.host.hooks.status, 'conditional');
     assert.deepEqual(copilot.host.hooks.events, ['agentStop']);

@@ -74,7 +74,7 @@
 
 ## 3. 技术架构
 
-采用「独立 CLI + 流程中控 + 执行适配器」架构。用户/主 Agent 发起命令并负责需求判断、确认和审查；流程中控根据流程定义和账本检查门禁、计算状态与下一步动作，再由主 Agent 决定下一条命令。DSH 子代理完成时可由 DSH 插件通知发起会话；没有可用通知时，主 Agent 用 `flow wait` 持续轮询账本，超时为可选项。
+采用「独立 CLI + 流程中控 + 执行适配器」架构。用户/主 Agent 发起命令并负责需求判断、确认和审查；流程中控根据流程定义和账本检查门禁、计算状态与下一步动作，再由主 Agent 决定下一条命令。没有可用子会话消息工具时，子代理在安全检查点读取账本并等待新 runtime；主 Agent 用 `flow wait` 观察旧 runtime 暂停和任务提交状态。
 
 ```mermaid
 flowchart TB
@@ -98,7 +98,8 @@ flowchart TB
     VSCode -.->|进度与结论经 CLI 提交| Ledger
     Harness -.->|进度与结论经 CLI 提交| Ledger
     CodexCLI -.->|进度与结论经 CLI 提交| Ledger
-    DSHPlugin["DSH 插件（宿主侧，非 lm-spec）"] -.->|子代理完成时通知主会话| User
+    User -.->|DSH 主会话调用 send_message| HostTools["DSH 宿主工具"]
+    HostTools -->|会话结果| User
 
     CLI -->|加载| Config["项目配置与流程定义"]
     CLI <-->|账本查询或操作 IPC / 返回快照| Runner["按需运行进程<br/>处理账本请求"]
@@ -122,7 +123,7 @@ flowchart TB
     FutureUI["后续可视化界面"] -.-> CLI
 ```
 
-图从上到下按「用户/主 Agent → CLI → 流程中控」排列，双向箭头表示命令和结果经同一条关系往返。一般命令通过 IPC 向运行进程查询或提交账本操作；运行进程返回 `tasks.json` 快照给 CLI，再由 CLI 把流程定义和快照交给中控。账本包含节点、task 与 runtime 状态。中控按 task 状态聚合所属节点，结合依赖关系计算节点状态和 `nextActions`；CLI 将结果返回同一个主 Agent，由主 Agent 决定下一条命令。因此 IPC 与中控有关联，但它只连接 CLI 和账本运行进程，不是中控本身。`flow wait` 是另一条路径：主 Agent 发起 CLI 命令，等待器持续轮询账本，只有显式指定 `--timeout-ms` 才在时限到达后返回；CLI 再将等待结果、状态快照和 `nextActions` 返回同一个主 Agent；等待器不会自行推送消息或决定下一步。中控由 CLI 命令处理和 `controller/`、`orchestration/` 模块共同实现，不是自动派发任务的常驻进程；运行进程只处理账本请求，连续空闲后自行退出（见 §7.4）。图中的「DSH 插件（宿主侧，非 lm-spec）」负责启动 DSH 原生子代理，并在完成时把通知排回发起会话；通知只唤醒主 Agent。之后仍由主 Agent 查询账本、提交结果并审查；lm-spec 不直接调用宿主的 `SessionController`。
+图从上到下按「用户/主 Agent → CLI → 流程中控」排列，双向箭头表示命令和结果经同一条关系往返。一般命令通过 IPC 向运行进程查询或提交账本操作；运行进程返回 `tasks.json` 快照给 CLI，再由 CLI 把流程定义和快照交给中控。账本包含节点、task 与 runtime 状态。中控按 task 状态聚合所属节点，结合依赖关系计算节点状态和 `nextActions`；CLI 将结果返回同一个主 Agent，由主 Agent 决定下一条命令。因此 IPC 与中控有关联，但它只连接 CLI 和账本运行进程，不是中控本身。`flow wait` 是另一条路径：主 Agent 发起 CLI 命令，等待器持续轮询账本，只有显式指定 `--timeout-ms` 才在时限到达后返回；CLI 再将等待结果、状态快照和 `nextActions` 返回同一个主 Agent；等待器不会自行推送消息或决定下一步。中控由 CLI 命令处理和 `controller/`、`orchestration/` 模块共同实现，不是自动派发任务的常驻进程；运行进程只处理账本请求，连续空闲后自行退出（见 §7.4）。宿主会话工具由当前主 Agent 调用以启动或通知子代理，工具结果交回主 Agent；lm-spec 不直接调用桌面宿主的会话 API。
 
 总架构图之后紧接节点视角：上一张图描述系统由哪些部分组成、消息在角色之间怎么流动；下面这张图把镜头缩小到单个节点，展示它从就绪到完成或回退的判断顺序。两张图粒度不同，前者回答「谁负责什么」，后者回答「一个节点怎么走」。
 
@@ -183,7 +184,7 @@ flowchart TB
 
 下面按实际执行顺序自上而下展示。主 Agent 位于最上方，中控位于主 Agent 与具体节点执行之间；中控读取流程定义和任务账本来计算状态及下一步动作。运行进程单独作为账本写入服务，不承担自动调度职责。
 
-源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 按节点类型封装运行策略：`agent.ts` 启动任务执行者，`human.ts` 保存人工确认，`code-check.ts` 汇总只读审查节点的执行方式和完成策略；共享条件、输入和产物路径处理放在 `nodes/shared/`。`prompts/` 从有效上下文生成节点输入卡、任务简报、任务交接、资源说明、用户交互回答格式和下一步动作文本。控制层只选择动作，不拼装给 Agent 的自然语言；适配器将 prompts 生成的内容映射到宿主调用参数并负责投递。`prompts/` 不读取完整聊天历史，也不决定节点状态、任务状态或宿主 API；流程指令仍由 `assets/flows/` 定制，结构化交互则由 `adapters/<agent>/` 映射到宿主 API。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。DSH 的 `SessionController` 通知仍由 DSH 插件宿主执行，lm-spec 只构造交接协议。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
+源码按上述职责拆分：`cli/` 提供命令入口，`runtime/` 承担进程通信与锁，`controller/` 负责账本规则和流程状态推导，`orchestration/` 汇总主会话所需状态、实现等待器并同步节点状态，`tasks/` 包含任务创建、标识、状态查询、资源交接与续接判断，`nodes/` 按节点类型封装运行策略：`agent.ts` 启动任务执行者，`human.ts` 保存人工确认，`code-check.ts` 汇总只读审查节点的执行方式和完成策略；共享条件、输入和产物路径处理放在 `nodes/shared/`。`prompts/` 从有效上下文生成节点输入卡、任务简报、任务交接、资源说明、用户交互回答格式和下一步动作文本。控制层只选择动作，不拼装给 Agent 的自然语言；适配器将 prompts 生成的内容映射到宿主调用参数并负责投递。`prompts/` 不读取完整聊天历史，也不决定节点状态、任务状态或宿主 API；流程指令仍由 `assets/flows/` 定制，结构化交互则由 `adapters/<agent>/` 映射到宿主 API。公共 `hooks/` 在 ledger 操作成功后发布宿主无关事件；可通过 npm 子路径 `lm-spec/hooks` 订阅。Copilot、DSH、Codex 的宿主专属实现分别位于 `adapters/copilot/`、`adapters/dsh/`、`adapters/codex/`，公共适配器注册表负责按名称创建实现。Copilot 处理 VS Code 聊天和 agentStop hook，DSH 处理 headless 启动及原生子代理交接，Codex 处理 JSONL 会话 ID 和 `exec resume`。公共事件不代表宿主有同名原生事件；只有适配器明确支持的能力才可调用。宿主会话消息由对应的主 Agent 调用，lm-spec 只构造交接协议并写入账本。运行进程串行修改账本；流程推进仍由主 Agent 按流程定义处理。
 
 当前源码目录如下。npm 命令只从 `bin/lm-spec.js` 进入，再调用 `src/cli/index.ts` 的构建产物；模块搬迁后不保留旧路径的转发文件。构建先清理 `dist/`，避免旧编译入口混入安装包。
 
@@ -320,11 +321,12 @@ flowchart TB
     MainAgent -->|flow wait| Waiter["编排等待器<br/>轮询账本，默认不超时"]
     Waiter -->|读取状态| Ledger[("tasks.json<br/>nodes / tasks / runtimes")]
     Runner <-->|IPC| Ledger
-    DSHPlugin["DSH 插件（宿主侧，非 lm-spec）"] -.->|子代理完成通知主会话| MainAgent
+    MainAgent -.->|DSH 主会话调用 send_message| HostTools["DSH 宿主工具"]
+    HostTools -->|会话结果| MainAgent
     CLI -->|账本操作提交后发布| Lifecycle["生命周期事件总线<br/>显式注册的订阅者"]
 ```
 
-图中的场景分支按节点协议推导：普通 agent 阶段、只读 code-check 代码审查节点、由 `task.dispatch` route 声明的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型包括 agent、code-check、human、action。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 校验声明的 outputs（如有）后记录；code-check 子代理先由主 Agent 运行 `node start` 并保存 runId。宿主有通知 API 时，通知排回主会话，主 Agent 核对后运行 `node complete`；没有通知 API 时，子代理运行 `node report` 仅写待核对报告，主 Agent 通过 `flow wait` 观察账本变化，核对后再 `node complete`。因此，子代理报告不会直接触发 routing。编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进流程。DSH 插件位于 DSH 宿主侧，不属于 lm-spec；它可以把子代理完成通知排回发起会话，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
+图中的场景分支按节点协议推导：普通 agent 阶段、只读 code-check 代码审查节点、由 `task.dispatch` route 声明的编码实现节点、human 决策节点和 action 注册操作是中控对同一份账本选择的不同处理路径，节点类型包括 agent、code-check、human、action。具体步骤由同一个主 Agent 根据流程、用户确认和 CLI 返回结果发起。一般命令通过运行进程的 IPC 查询或更新 tasks.json；CLI 将返回的账本快照与流程定义交给中控。中控消费其中的节点、task 与 runtime 状态，结合流程依赖、节点类型及执行规则计算节点聚合状态和 nextActions。因此，IPC 支撑中控获取和提交账本状态，但不是中控的一部分。普通 agent 阶段经 node complete 校验声明的 outputs（如有）后记录；code-check 子代理先由主 Agent 运行 `node start` 并保存 runId。宿主有通知 API 时，通知排回主会话，主 Agent 核对后运行 `node complete`；没有通知 API 时，子代理运行 `node report` 仅写待核对报告，主 Agent 通过 `flow wait` 观察账本变化，核对后再 `node complete`。因此，子代理报告不会直接触发 routing。编码实现节点不执行 node complete，状态由所属 task 的审查结果聚合推导，全部 reviewed 才算节点通过。人工决策和已注册的地图操作由 CLI 处理，阶段工作可按声明交给 Agent。flow wait 由主 Agent 经 CLI 调用等待器；等待器持续轮询账本，默认一直等待到有效状态变化，显式设置超时后才按时限返回；等待结果和状态快照交回 CLI，再返回主 Agent，它不主动通知或推进流程。主 Agent 可调用 DSH/Copilot 宿主工具通知子代理，但同样不能替主 Agent 审查或自动推进流程。进程通信、账本串行写入与中断恢复见 §7.4。
 
 ### 3.2 架构要点
 
@@ -1081,8 +1083,9 @@ flowchart TD
     Append --> Ledger["tasks.json 保留 taskId<br/>更新 rework 状态与关联"]
     Ledger --> Reach{"会话状态可核实？"}
     Reach -->|运行中| Checkpoint["子代理在安全点运行<br/>task checkpoint --run-id"]
-    Checkpoint -->|pause_for_rework| Pause["保存进度并暂停修改"]
-    Pause --> Resume["task rework<br/>同一 taskId / 新 runtime / 原会话"]
+    Checkpoint -->|记录暂停并等待新 runId| Pause["checkpoint --wait-for-rework<br/>检查账本"]
+    Pause --> Resume["task rework --polling<br/>同一 taskId / 新 runtime"]
+    Resume -->|新 runId 与返工简报| Checkpoint
     Reach -->|主 Agent 已核实停止| Reconcile["核对工作区、结果和未提交改动"]
     Reconcile --> NewRuntime["task rework --session-stopped<br/>同一 taskId / 新 runtime"]
     NewRuntime --> NewSession["按原 execution 方式交接<br/>新会话读取原任务文档"]
@@ -1115,7 +1118,7 @@ flowchart TD
 
 `tasks.json` 只保留返工标识与状态，并由 `runtimes[].reworkId` 指明某次执行对应的返工记录，不重复保存完整要求。返工正文始终追加在原 task 文件中，不创建 `reworks/` 目录；结果仍写入原任务声明的结果路径。
 
-对于已有 task 的用户返工，主 Agent 先通过 `task request apply <requestId>` 将请求追加到原 task 文件，并更新账本。审查返工由 `task review --rework` 完成同样的追加和状态更新。子代理在开始修改前及安全检查点执行 `task checkpoint <taskId> --run-id <runId>`；若返回 `pause_for_rework`，先完成当前安全操作、保存进度，再停止修改。CLI 当前不向宿主子会话推送消息；子代理的检查点命令读取账本状态，`flow wait` 只让主会话观察状态，不会通知子代理。
+对于已有 task 的用户返工，主 Agent 通过 `task request apply <requestId>` 将请求追加到原 task 文件并更新账本；审查返工由 `task review --rework` 完成相同的追加和状态更新。Copilot 子窗口没有由 CLI 暴露的会话定向消息 API，因此在开始修改前及安全检查点执行 `task checkpoint <taskId> --run-id <runId> --wait-for-rework`。没有返工时命令立即返回 `continue`；发现返工时，CLI 将旧 runtime 标为 `paused_for_rework` 后保持等待。主 Agent 用 `flow wait` 观察账本中的 `runtimeStatus`，确认暂停后执行 `task rework <taskId>`。该命令登记新 runtime；等待中的 checkpoint 核对 Agent 类型与工作区，标记新 runtime 为 `running`，再返回新 runId 和返工简报。子窗口按新 runId 继续并提交。DSH 可以用宿主 `send_message` 要求子代理暂停；后续交接仍走同一账本等待流程。
 
 子代理会话停止后，其进程内检查点也停止。主 Agent 只有在核实旧会话确实停止后，才能运行 `task rework <taskId> --session-stopped` 创建新 runtime 和新会话；新 runtime 保留原 `taskId` 与返工标识，并记录新 `sessionRef`。会话状态不明时暂停，不能通过 CLI 推测已停止，也不能重叠派发。
 
@@ -1257,7 +1260,8 @@ lm-spec task dispatch <taskId> [--agent copilot|dsh] [--manual] # --manual 交�
 lm-spec task submit <taskId> --status succeeded|blocked|failed --summary "..." [--artifact p]
 lm-spec task submit <taskId> --verdict <file>
 lm-spec task review <taskId> --pass|--rework --note "..." [--actor main]
-lm-spec task rework <taskId> [--result <file>] [--session-stopped] # 原任务返工；会话交接见 §7.2
+lm-spec task rework <taskId> [--result <file>] [--session-stopped] # 原任务返工；Copilot 自动走账本检查点
+lm-spec task checkpoint <taskId> --run-id <id> [--wait-for-rework] [--timeout-ms <ms>] # 安全检查点；可等待新 runId
 lm-spec task resume <taskId> --note "..."                      # blocked 补齐条件后回到 running
 
 # 项目地图同步
@@ -1332,17 +1336,18 @@ MCP 有两种接入模式，由 `.spec/user.yaml` 的 `resources.mcpMode` 记录
 
 ### 9.1 Copilot 适配器
 
-沿用 `lm-agent-orchestrator` 的启动方式，由 Copilot 适配器调用 VS Code CLI：
+Copilot 适配器通过 VS Code CLI 在独立窗口启动新 Agent 会话：
 
 ```bash
-code chat --mode agent --reuse-window --add-file <任务规格> --add-file <参考文件> "<任务简报>"
+code chat --mode agent --new-window --add-file <任务规格> --add-file <参考文件> "<任务简报>"
 ```
 
 - 创建任务时写入 `tasks/<taskId>.md`，派发通过 `--add-file` 引用原任务文件，不覆盖用户编辑。已有旧账本仍支持旧简报路径。
 - `subagent` 任务会附加技能文件、相关资料和 MCP 说明文件。MCP 配置本身不随单个任务重新写入；工具是否可调用由当前 Copilot 会话提供，缺失时必须回报 blocked。
 - 子 Agent 完成后调用 `lm-spec task submit` 回写结果，取代原来的 MCP 完成协议。未回写时任务保持「已启动，等待结果」；结果文件存在只辅助判定，不替代审查。
-- `code chat` 返回成功只说明命令已送达 VS Code 主进程，不能作为任务完成证据；参考实现也没有会话 ID 回传，因此 `start` 不记录可用会话标识，只保留 `kind`。
-- 现有 `code chat --reuse-window` 没有稳定的按 ID 续聊能力，因此 `resume` 一律返回 `blocked` 并提示人工处理，绝不自动新建聊天；能力声明 `resume: false`。
+- Copilot `subagent` 任务不走 Agent Host `create_session`；适配器调用 `code chat --mode agent --new-window` 启动独立窗口，任务简报及附件随启动参数传入。若 `.spec/user.yaml` 的 `agents.copilot.profile` 指定本机 profile，适配器会将 `--profile <名称>` 放在 `chat` 子命令前，以沿用该 profile 的 Copilot 模型和登录状态。
+- `code chat` 不回传稳定会话 URI。账本记录 `sessionRef.kind=copilot-chat` 和工作区，不伪造 `sessionId`；`running` 表示 CLI 已将启动请求送达 VS Code，不表示模型已完成。
+- `resume` 一律返回 `blocked` 并提示人工处理，能力声明 `resume: false`。返工走 checkpoint 账本轮询，不依赖 Copilot 会话 API。
 - Windows 上 `code` 解析到 `.cmd` 垫片，Node 自 CVE-2024-27980 起不允许无 shell 启动 `.cmd`，适配器改为经 `cmd.exe` 手工加引号执行；cmd.exe 会重新解释换行与 `& | < > ^`，这类简报会被明确判为 `failed` 并提示改用 `--add-file` 或把 `LM_SPEC_CODE_CLI` 指向真实 `.exe`。
 
 ### 9.2 DSH 适配器与主会话通知
@@ -1356,12 +1361,13 @@ dsh --profile headless --json --session-id <id> -   # 续接已记录的 headles
 
 - 通过进程退出码与 `--json` 事件流判断执行结果，并把结果写入 `resultFile` 后 `submit`；`finished` 把退出码、stdout、stderr 透出给上层。
 - CLI 的 headless 适配器仍负责独立 DSH 进程启动、结果读取与受限的会话恢复；它与 DSH 桌面插件中的原生子代理不是同一执行通道。
-- DSH 插件的 `lm_spec_start_subagent` 支持关联一个 `taskId` 或 `nodeId`。activation 结束后，插件把终态消息通过 `SessionController.prompt({ sessionId, mode: 'queue' })` 排入发起它的主会话；主 Agent 再查询 `lm_spec_subagent_status` 并执行账本提交、输出检查和审查。插件通知不会直接改写 lm-spec 账本，也不会自动把 task 标记为 `reviewed`。对子代理 code-check，主会话运行 `node start`；适配器返回的 DSH handoff 将 `nodeId`、`designId` 和本次 `runId` 原样传给插件。通知返回后主会话查询子代理结果、核对审查结论，再用同一 runId `node complete`。
+- DSH 原生子代理仍由当前主会话调用 `subagent` 和 `send_message`；Copilot 子任务由适配器调用 `code chat --new-window` 启动，不调用 Agent Host 的 `create_session` 或 `send_message`。DSH 子代理的会话身份来自宿主返回；Copilot CLI 不提供稳定会话 URI，因此只记录会话类型和工作区。两类任务完成后仍需 `task submit` 与主 Agent `review`；code-check 仍由主会话检查结论并用同一 runId `node complete`。
+- Copilot 返工默认走账本轮询，不需要 `--polling`：子代理在安全检查点运行 `task checkpoint --wait-for-rework`；主 Agent 用 `flow wait` 观察 `runtimeStatus=paused_for_rework`，再运行 `task rework` 登记新 runtime。checkpoint 以原 taskId、旧 runId、当前 reworkId 和相同工作区定位新 runtime，然后返回新 runId 与最新任务简报。若 checkpoint 先超时退出，子代理之后再次运行该命令仍可接手新 runId。`flow wait` 只观察账本，不中断会话；长工具调用完成前不会到达安全检查点。确认旧 Copilot 窗口已停止时，主 Agent 可用 `--session-stopped` 在新 VS Code 窗口启动返工；状态不明时不能并发重派。
 - 其他宿主若没有等效的会话通知 API，code-check 子代理使用 `node report <node> --run-id <id> --result-json <JSON>` 把待核对结论写入账本；主 Agent 调用 `lm-spec flow wait` 观察变化，核对后用同一 runId `node complete`。`node report` 不触发节点 routing，CLI 只观察账本并返回下一步动作，不控制模型思考或对话生命周期。
 - 续接条件按序校验：`sessionRef.kind === 'dsh-headless'` → 存在会话 ID 和原工作区 → JSONL `session` 事件回报的会话 ID 与工作区均匹配（Windows 下忽略大小写），任一不满足即终止未确认进程并阻塞。原生 DSH 子代理（`dsh-subagent`）不能由 headless 接管，直接 `blocked`。
 - 本机 `dsh 0.2.2-rc.3` 的 headless JSONL 协议会在任务开始前输出 `{ type: 'session', sessionId, cwd }`，`--session-id` 对未知会话报错；适配器据此完成恢复握手。聚焦测试覆盖事件解析、错误 ID、错误工作区和账本 `runId` 对齐；尚未执行真实 DSH 模型任务端到端验证。
 
-DSH 原生子代理交接由 `adapters/dsh/hooks/subagent-handoff.ts` 生成，与 headless 进程启动分开。交接提示携带技能和任务资料路径、MCP 服务名/工具名/节点说明及任务运行 ID，不复制技能正文；子代理需要确认能读取这些路径，无法读取时按阻塞结果报告。MCP 工具实际是否继承给子代理由 DSH 宿主决定，lm-spec 不会假定已经注入。
+DSH 原生子代理 handoff 由 `adapters/dsh/hooks/` 准备；Copilot 使用 `adapters/copilot/` 中的 CLI 启动器，在独立 VS Code 窗口传入任务简报与附件。Copilot CLI 路径没有稳定的子会话 ID，也没有接入定向消息。Copilot 子任务通过 `task checkpoint` 检查账本；DSH 子任务仍由主会话调用宿主 `send_message`。两种方式都不假设 MCP 一定可用，工具缺失时子代理应报告 blocked。
 
 code-check 的 node start 先解析当前生效节点的技能和 MCP 声明，再构造宿主交接；准备失败时不写入 running。子代理节点必须先 start 才能 complete，CLI 和账本操作层都校验状态与 runId。若子代理会话确认已停止且没有报告，主 Agent 用 node abort 记录中断原因并解除 in-flight 状态；节点进入 blocked，随后 node input 空对象将其恢复为 ready。node abort 需要明确的 session-stopped 确认，且已有报告时拒绝中止，避免丢弃可审查结论。flow wait 快照显示运行中的 node runId，便于恢复会话后继续操作。
 
@@ -1401,9 +1407,9 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 | `readResult` 读取结果 | 不支持 | 支持 | 不支持 |
 | `cancel` 取消 | 不支持 | 不支持（无可靠中止手段） | 不支持 |
 | `resume` 续接原会话 | 不支持（没有稳定会话 ID API） | 仅有可核验 headless 会话 ID 时支持 | 支持（Codex thread ID 与工作区匹配） |
-| `notifySession` 通知运行中子会话 | 未声明 | 仅确认完成通知可排回主会话；定向通知子会话未核实 | 未声明；thread resume 不等于运行中通知 |
+| 宿主原生定向消息准备 | 不接入；Copilot 用 checkpoint 轮询 | DSH `send_message` | 未接入 lm-spec 适配器 |
 
-`guard` 对未声明的能力返回可直接展示的 `blocked` 结论，不会假定宿主能通知、取消或恢复会话。适配器若不支持通知，子代理只能在安全检查点主动轮询；若原会话已停止且不能恢复，主 Agent 核实状态后为原 taskId 创建新 runtime，不能把它登记成独立新 task。
+DSH 宿主消息能力由适配器的 `prepareSubagentMessage` 生成工具名和参数，再由当前主 Agent 调用宿主；Copilot 不使用该路径。Copilot 子代理在安全检查点主动检查账本，主 Agent 用 `flow wait` 观察；若原会话已停止，主 Agent核实后为原 taskId 创建新 runtime，并通过 `code chat --new-window` 启动返工窗口，不登记成独立新 task。
 
 不支持的操作直接提示不可用；不得因为流程 YAML 写了某个要求，就假设宿主已经具备该能力。
 
@@ -1439,10 +1445,10 @@ DSH 拓扑界面作为第二个消费方接入，读取同一份账本与文档�
 
 | 版本 | 范围 |
 | --- | --- |
-| 首版 | 已实现：`init` / `setup` / `change user` / `change global` / `upgrade` / `doctor` / `skill` / `catalog` / `agents` / `mcp config` / `template`、三层配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、用户追加请求暂存、`index.md` 更新门禁和新平铺 task 登记、按需运行进程与 IPC 及空闲自退、流程快照和请求感知的持续等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、项目地图定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。新子代理请求由 CLI 暂存，不保证宿主自动通知主会话；真实 DSH 桌面会话通知及 Copilot/Codex 会话行为仍需宿主实测。 |
+| 首版 | 已实现：`init` / `setup` / `change user` / `change global` / `upgrade` / `doctor` / `skill` / `catalog` / `agents` / `mcp config` / `template`、三层配置与变量解析、内置流程加载与同名覆盖、全局及流程命名空间文档模板与项目覆盖（§5.5）、资源来源清单与宿主清单（§4.1、§4.2）、本机资源清单与缓存过滤、`tasks.json` 账本状态机（含确认理由与确认人留痕）、用户追加请求暂存、`index.md` 更新门禁和新平铺 task 登记、按需运行进程与 IPC 及空闲自退、流程快照和请求感知的持续等待、任务派发与结构化回写、返工迭代历史、Copilot/DSH/Codex 适配器与会话续接、节点资源交接及公共 lifecycle hooks、项目地图定位与确认写入、`check` 门禁 `L01`–`L06` 与 `L09`–`L13`。DSH 与 Copilot 的子会话创建和定向消息由当前主 Agent 调用宿主工具；CLI 负责生成交接参数、保存实际会话身份并校验账本状态。桌面宿主中的真实工具调用仍需实机端到端验收。 |
 | v1.x+ | DSH 可视化界面接入；更多适配器（Cursor 等）；节点插件与 Hook 扩展；归档自动移动与多需求并排；上游产物存在性自动核对；`L07` / `L08` 门禁及其所需记录字段；按已确认计划自动拆分任务；`forbidParallel` 派发前冲突检查；`check` 节点自动执行命令并按退出码判定 |
 
-§7.2 的任务文件返工记录、检查点交接和中断后新 runtime 接手是本次记录的目标设计；CLI 与适配器仍需按此设计同步实现。宿主定向通知能力逐个适配器核实前，流程不能假定它可用。
+§7.2 的任务文件返工记录、检查点交接和中断后新 runtime 接手已接入 CLI、账本和 DSH/Copilot 交接适配器；单元和黑盒测试验证了生成的宿主调用参数及状态握手。桌面宿主的真实工具执行仍待实机验收，流程不能把交接描述当作已完成的宿主操作。
 
 ## 12. 待核实事项
 

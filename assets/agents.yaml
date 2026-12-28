@@ -58,11 +58,13 @@ agents:
           resume: false        # 续接原宿主会话
         # 宿主会话标识与续接身份校验能力。
         session:
-          sessionId: false       # 是否能取得稳定的宿主会话 ID
+          sessionId: unavailable  # code chat --new-window 不返回稳定的会话 URI
           verifiedResume: false  # 是否能确认续接的是原会话
           # 有此字段时表示续接前校验工作区必须匹配。
         subagent:
-          nativeHandoff: false  # 是否支持宿主原生子代理委派
+          nativeHandoff: false  # Copilot 任务由 VS Code CLI 直接开新窗口
+          methods: [code chat --new-window]
+          limits: [CLI 不返回稳定会话 URI；活动任务与返工通过 lm-spec checkpoint 轮询账本]
           startsChat: true      # 是否可启动一个新聊天来执行任务
         # 资源如何传递给 Agent，以及 MCP 工具是否经实际核实。
         resources:
@@ -89,6 +91,7 @@ agents:
     # 能力声明对应的实现代码位置，仅供核查，不参与能力判断；子字段按实现领域归类。
     implementationEvidence:
       adapter: [src/adapters/copilot/adapter.ts]
+      subagent: [src/adapters/copilot/hooks/subagent-handoff.ts, src/adapters/copilot/hooks/subagent-message.ts]
       resourceInjection: [src/adapters/copilot/adapter.ts, src/prompts/task-brief.ts]
       taskProgressAndSubmit: [src/prompts/task-brief.ts, src/prompts/task-execution.ts, src/cli/commands/task.ts, src/controller/operations.ts]
       userInputCollection: [src/prompts/node-input.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]
@@ -195,7 +198,8 @@ agents:
           workspaceMustMatch: true
         subagent:
           nativeHandoff: true
-          method: lm_spec_start_subagent
+          method: subagent
+          messaging: send_message
           liveStatusReport: true
         resources:
           skills:
@@ -216,7 +220,7 @@ agents:
           integrated: false
           handledEvents: []
     implementationEvidence:
-      adapter: [src/adapters/dsh/adapter.ts, src/adapters/dsh/hooks/subagent-handoff.ts]
+      adapter: [src/adapters/dsh/adapter.ts, src/adapters/dsh/hooks/subagent-handoff.ts, src/adapters/dsh/hooks/subagent-message.ts]
       resourceInjection: [src/adapters/dsh/hooks/subagent-handoff.ts, src/prompts/task-brief.ts]
       taskProgressAndSubmit: [src/prompts/task-brief.ts, src/prompts/task-execution.ts, src/cli/commands/task.ts, src/controller/operations.ts, src/tasks/status.ts]
       userInputCollection: [src/adapters/dsh/adapter.ts, src/prompts/node-input.ts, src/nodes/shared/inputs.ts, src/cli/commands/node.ts]

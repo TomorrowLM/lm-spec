@@ -314,15 +314,66 @@ export async function commandTaskCheckpoint(root: string, parsed: ParsedArgs): P
   const run = task.runtimes?.find(item => item.id === runId);
   if (!run) throw new Error(`运行 ID ${runId} 不属于任务 ${taskId}`);
   const rework = task.currentRework && task.reworks?.find(item => item.id === task.currentRework);
-  if (task.status !== 'rework_requested' || !rework || run.reworkId === rework.id) {
+  if (!rework || run.reworkId === rework.id) {
     output({ action: 'continue', taskId, runId, status: task.status });
     return;
   }
-  const updated = await runOperation(root, relative, { type: 'checkpoint', taskId, runId });
-  const current = updated.tasks.find(item => item.id === taskId)!;
-  const brief = current.task ? await readFile(await projectPath(root, current.task), 'utf8') : '';
-  output({ action: 'pause_for_rework', taskId, runId, reworkId: current.currentRework, taskFile: current.task,
-    status: current.status, brief, nextHint: '保存当前进度并停止修改；通知主 Agent 已到安全检查点，等待其交接本轮返工。' });
+  if (task.status === 'rework_requested' && ['starting', 'running'].includes(run.status)) {
+    await runOperation(root, relative, { type: 'checkpoint', taskId, runId });
+  } else if (run.status !== 'paused_for_rework') {
+    throw new Error(`运行 ${runId} 当前为 ${run.status}，不能确认返工检查点`);
+  }
+  if (!hasFlag(parsed.flags, 'wait-for-rework')) {
+    const current = (await currentLedger(root, context)).ledger.tasks.find(item => item.id === taskId)!;
+    const brief = current.task ? await readFile(await projectPath(root, current.task), 'utf8') : '';
+    output({ action: 'pause_for_rework', taskId, runId, reworkId: current.currentRework, taskFile: current.task,
+      status: current.status, brief, nextHint: '保存进度并停止修改；主会话确认暂停后登记返工 runtime。' });
+    return;
+  }
+
+  const timeoutRaw = flagValue(parsed.flags, 'timeout-ms');
+  const timeoutMs = timeoutRaw === undefined ? undefined : Number(timeoutRaw);
+  if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)) throw new Error('--timeout-ms 必须是非负安全整数');
+  const startedAt = Date.now();
+  while (timeoutMs === undefined || Date.now() - startedAt < timeoutMs) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const latest = (await currentLedger(root, context)).ledger.tasks.find(item => item.id === taskId);
+    if (!latest) throw new Error(`任务不存在：${taskId}`);
+    const nextRun = currentRun(latest);
+    const latestRework = latest.currentRework ? latest.reworks?.find(item => item.id === latest.currentRework) : undefined;
+    if (latestRework?.id === rework.id && nextRun?.id && nextRun.id !== runId && nextRun.reworkId === rework.id) {
+      const oldSession = run.sessionRef;
+      const nextSession = nextRun.sessionRef;
+      const sameCopilotSession = oldSession?.kind === 'copilot-chat' && nextSession?.kind === oldSession.kind
+        && nextSession.workspaceRoot === oldSession.workspaceRoot
+        && (oldSession.sessionId ? nextSession.sessionId === oldSession.sessionId : !nextSession.sessionId);
+      if (!sameCopilotSession) {
+        output({ action: 'new_session_required', taskId, runId, nextRunId: nextRun.id, reworkId: rework.id,
+          reason: '新 runtime 未指向同一个 Copilot 子会话；请核实旧会话已停止后重新派发' });
+        process.exitCode = 1;
+        return;
+      }
+      if (nextRun.status === 'starting') {
+        await runOperation(root, relative, { type: 'markRunning', taskId, runId: nextRun.id, sessionRef: nextSession });
+      } else if (nextRun.status !== 'running') {
+        throw new Error(`返工运行 ${nextRun.id} 当前为 ${nextRun.status}，不能由等待中的子会话接手`);
+      }
+      const resumed = (await currentLedger(root, context)).ledger.tasks.find(item => item.id === taskId)!;
+      const brief = resumed.task ? await readFile(await projectPath(root, resumed.task), 'utf8') : '';
+      output({ action: 'resume_rework', taskId, previousRunId: runId, runId: nextRun.id, reworkId: rework.id,
+        status: resumed.status, taskFile: resumed.task, resultFile: resumed.resultFile, brief,
+        nextHint: `按最新返工要求继续；提交时使用 --run-id ${nextRun.id}` });
+      return;
+    }
+    if (latest.status === 'blocked' || latest.status === 'failed') {
+      output({ action: 'handoff_blocked', taskId, runId, status: latest.status, reason: latest.diagnostic ?? '任务进入阻塞状态' });
+      process.exitCode = 1;
+      return;
+    }
+  }
+  output({ action: 'wait_timeout', taskId, runId, reworkId: rework.id, waitedMs: Date.now() - startedAt,
+    nextHint: '旧 run 已暂停；主会话登记返工 runtime 后可再次运行 task checkpoint --wait-for-rework' });
+  process.exitCode = 1;
 }
 
 export async function commandTaskShow(root: string, parsed: ParsedArgs): Promise<void> {
@@ -384,7 +435,8 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   // Resolve and validate before dispatchIntent. A missing or invalid adapter must not create
   // a starting runtime or turn a still-pending task into blocked.
   if (!inline) requireDispatchAgent(kind);
-  const ledger = await runOperation(root, relative, { type: 'dispatchIntent', taskId, ...(executionMode ? { executionMode } : {}) });
+  const ledger = await runOperation(root, relative, { type: 'dispatchIntent', taskId,
+    ...(executionMode ? { executionMode } : {}), ...(!inline ? { agent: kind } : {}) });
   const task = ledger.tasks.find(item => item.id === taskId)!;
   const runId = currentRun(task)?.id;
   const taskRequestPrompt = renderTaskIntentPrompt({
@@ -401,7 +453,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   const filePaths = [briefRelative, ...(task.resources ?? []).map(item => path.posix.isAbsolute(item) || path.isAbsolute(item) ? item : path.posix.join(context.designRef, item))];
   const files = filePaths.map(item => path.isAbsolute(item) ? item : path.resolve(root, item));
   const prompt = buildTaskDispatchPrompt({ taskId, briefAbsolute, root, designId: context.designId, runId,
-    includeResources: task.execution?.mode !== 'subagent', resources: node.resources?.items ?? [], taskRequestPrompt });
+    checkpointPolling: kind === 'copilot', includeResources: task.execution?.mode !== 'subagent', resources: node.resources?.items ?? [], taskRequestPrompt });
   if (inline) {
     await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
     output({ message: `已标记为内联执行：${taskId}`, taskId, sourceRouteId: task.sourceRouteId ?? null, runId, briefFile: briefRelative, resources:node.resources?.items, note: `主会话按任务说明执行；完成后使用 --run-id ${runId ?? '<运行ID>'} 提交，再由主 Agent review。` });
@@ -410,7 +462,7 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
   requireDispatchAgent(kind);
   if (!runId) throw new Error(`任务 ${taskId} 缺少本次运行 ID，无法构造 Agent 交接`);
   const selectedAdapter = createAdapter(kind, adapterOptions(context, kind));
-  const handoffPrompt = buildSubagentTaskHandoffPrompt({ taskId, root, designId: context.designId, runId, taskRequestPrompt });
+  const handoffPrompt = buildSubagentTaskHandoffPrompt({ taskId, root, designId: context.designId, runId, taskRequestPrompt, checkpointPolling: kind === 'copilot' });
   const handoffRequest = task.execution?.mode === 'subagent'
     ? await buildSubagentHandoffRequest({ root, context, task: task as unknown as PlainObject,
       node: node as unknown as PlainObject, taskId, runId, prompt: handoffPrompt, label: task.title, briefFile: briefRelative })
@@ -508,6 +560,10 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
   await registerActiveTaskProject(root);
   if (task.status !== 'rework_requested') throw new Error(`任务 ${taskId} 当前为 ${task.status}，没有待执行的返工`);
   const { session, kind, taskFile, maxAttempts } = resolveReworkContext(context, task);
+  const pollingRequested = hasFlag(parsed.flags, 'polling') || session?.kind === 'copilot-chat';
+  if (hasFlag(parsed.flags, 'polling') && (hasFlag(parsed.flags, 'session-stopped') || session?.kind !== 'copilot-chat')) {
+    throw new Error('--polling 仅适用于仍运行的 Copilot 子会话，不能与 --session-stopped 同时使用');
+  }
   // 上限必须在创建适配器或启动宿主进程前执行；中控仍负责最终账本校验。
   if (taskAttempt(task) >= maxAttempts) {
     const updated = await runOperation(root, relative, { type: 'reworkIntent', taskId, maxAttempts });
@@ -528,7 +584,8 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
     if (!inline) requireDispatchAgent(selectedKind);
     const resultFile = flagValue(parsed.flags, 'result') ?? task.resultFile;
     const runId = `run-${randomUUID()}`;
-    const reserved = await runOperation(root, relative, { type: 'reworkIntent', taskId, runId, maxAttempts, resultFile, startNewSession: true });
+    const reserved = await runOperation(root, relative, { type: 'reworkIntent', taskId, runId, maxAttempts, resultFile,
+      startNewSession: true, ...(!inline ? { agent: selectedKind } : {}) });
     const current = reserved.tasks.find(item => item.id === taskId)!;
     if (current.status === 'blocked') {
       output({ message: `返工未启动：${taskId}`, status: current.status, reason: current.diagnostic });
@@ -537,7 +594,7 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
     }
     if (!current.currentRework) throw new Error(`任务 ${taskId} 已预留返工运行，但账本没有当前返工标识`);
     const prompt = buildNewSessionReworkPrompt({ taskId, reworkId: current.currentRework, runId, root, designId: context.designId,
-      taskFile: path.resolve(root, taskFile), resultFile: path.resolve(root, resultFile) });
+      taskFile: path.resolve(root, taskFile), resultFile: path.resolve(root, resultFile), checkpointPolling: selectedKind === 'copilot' });
     if (inline) {
       await runOperation(root, relative, { type: 'markRunning', taskId, runId, sessionRef: { kind: 'manual', launchedAt: new Date().toISOString(), host: detectHost().host } });
       output({ message: `返工已交当前主会话执行：${taskId}`, taskId, runId, resultFile, taskFile, reworkId: current.currentRework, instructions: prompt });
@@ -596,7 +653,8 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
     process.exitCode = 1;
     return;
   }
-  if (!['copilot-chat', 'dsh-headless', 'codex-exec'].includes(session.kind) || !session.sessionId?.trim()) {
+  if (!['copilot-chat', 'dsh-headless', 'dsh-subagent', 'codex-exec'].includes(session.kind)
+    || (!session.sessionId?.trim() && !(pollingRequested && session.kind === 'copilot-chat'))) {
     const reason = `原任务会话 ${session.kind || '未知'} 没有可核验的会话 ID，无法确认续接目标`;
     await runOperation(root, relative, { type: 'block', taskId, reason });
     output({ message: `返工已暂停：${taskId}`, reason, options: ['回到原宿主会话人工处理返工'], note: 'CLI 不会自动新建会话替代原任务。' });
@@ -626,6 +684,45 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
   }
   let adapter: ReturnType<typeof createAdapter>;
   try { adapter = createAdapter(kind, adapterOptions(context, kind)); } catch (error: any) { await runOperation(root, relative, { type: 'block', taskId, reason: `适配器不可用：${error.message}` }); throw error; }
+  if (session.kind === 'dsh-subagent' || session.kind === 'copilot-chat') {
+    const resultFile = flagValue(parsed.flags, 'result') ?? task.resultFile;
+    const runId = `run-${randomUUID()}`;
+    if (!task.currentRework) throw new Error(`任务 ${taskId} 没有当前返工标识，无法续接返工`);
+    const prompt = buildNewSessionReworkPrompt({ taskId, reworkId: task.currentRework, runId, root,
+      designId: context.designId, taskFile: path.resolve(root, taskFile), resultFile: path.resolve(root, resultFile), checkpointPolling: kind === 'copilot' });
+    const reserved = await runOperation(root, relative, { type: 'reworkIntent', taskId, runId, maxAttempts, resultFile });
+    const reservedTask = reserved.tasks.find(item => item.id === taskId)!;
+    if (reservedTask.status === 'blocked') {
+      output({ message: `返工未发送：${taskId}`, status: reservedTask.status, reason: reservedTask.diagnostic });
+      process.exitCode = 1;
+      return;
+    }
+    if (pollingRequested) {
+      output({ message: `返工已登记，等待 ${session.kind === 'copilot-chat' ? 'Copilot 子窗口' : 'DSH 子代理'} 从账本接手：${taskId}`, taskId, runId,
+        reworkId: reservedTask.currentRework, taskFile, resultFile, notification: { mode: 'checkpoint-polling', status: 'waiting-for-child',
+          note: '原会话的 task checkpoint --wait-for-rework 会读取新 runtime，核对 Agent 类型和工作区后标记 running 并返回最新简报。' },
+        note: `新 runId 已写入账本：${runId}；不用调用宿主消息工具。` });
+      return;
+    }
+    const prepared = await adapter.prepareSubagentMessage?.({
+      workspaceRoot: root,
+      session: { kind: session.kind, id: session.sessionId, workspaceRoot: session.workspaceRoot },
+      ...(session.kind === 'copilot-chat' ? { delivery: 'queue' as const } : {}),
+      message: prompt,
+    });
+    if (!prepared) {
+      const reason = `${session.kind === 'copilot-chat' ? 'Copilot' : 'DSH'} 适配器无法为已记录的子代理会话准备消息；返工运行保持 starting，未伪报已续接`;
+      await runOperation(root, relative, { type: 'block', taskId, reason });
+      output({ message: `返工未发送：${taskId}`, status: 'blocked', reason, runId });
+      process.exitCode = 1;
+      return;
+    }
+    output({ message: `返工通知已准备发送给原 ${session.kind === 'copilot-chat' ? 'Copilot' : 'DSH'} 子代理：${taskId}`, taskId, runId,
+      reworkId: reservedTask.currentRework, taskFile, resultFile, tool: prepared.tool, arguments: prepared.arguments,
+      deliveryStatus: 'awaiting-agent-ack',
+      note: `send_message 接受只代表消息进入收件箱；子代理需执行 task progress ${taskId} --run-id ${runId} 确认后，账本才将新 runtime 标记为 running。` });
+    return;
+  }
   if (!adapter.supports('resume')) {
     await runOperation(root, relative, { type: 'block', taskId, reason: `${kind} 不支持续接原会话，需人工决定` });
     output({ message: `返工已暂停：${taskId}`, reason: `${kind} 当前无法确认续接原会话`, options: ['人工在原会话中处理返工'], note: 'CLI 不会自动新建会话替代原任务。' });

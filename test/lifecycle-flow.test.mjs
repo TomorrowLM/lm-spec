@@ -215,10 +215,10 @@ nodes:
   // Simulate the notifying host returning the child result directly to the parent.
   const notifiedStart = cliWithEnv(root, { DSH_SHELL: '1', CODEX_THREAD_ID: '' }, 'node', 'start', 'notified-review');
   assert.equal(notifiedStart.status, 0, notifiedStart.text);
-  assert.equal(notifiedStart.json.tool, 'lm_spec_start_subagent');
-  assert.equal(notifiedStart.json.arguments.nodeId, 'notified-review');
-  assert.equal(notifiedStart.json.arguments.runId, notifiedStart.json.runId);
-  assert.equal(notifiedStart.json.arguments.taskId, undefined);
+  assert.equal(notifiedStart.json.tool, 'subagent');
+  assert.match(notifiedStart.json.arguments.prompt, /notified-review/);
+  assert.match(notifiedStart.json.arguments.prompt, new RegExp(notifiedStart.json.runId));
+  assert.match(notifiedStart.json.instructions, /node complete notified-review/);
   const notified = cli(root, 'node', 'complete', 'notified-review', '--run-id', notifiedStart.json.runId, '--result-json', '{"status":"passed","reason":"宿主已通知，主会话核对通过"}');
   assert.equal(notified.status, 0, notified.text);
   assert.equal(notified.json.status, 'completed');
