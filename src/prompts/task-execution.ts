@@ -11,11 +11,10 @@ export function buildTaskDispatchPrompt(input: {
   taskRequestPrompt?: string;
 }): string {
   const runFlag = input.runId ? ` --run-id ${input.runId}` : '';
-  const checkpointFlag = input.checkpointPolling ? ' --wait-for-rework' : '';
   const checkpointNote = input.checkpointPolling
-    ? '发现返工后该命令会先记下暂停，再等待主 Agent 写入新 runtime；返回 resume_rework 时按返回的简报和新 runId 继续。'
+    ? '首次和常规安全点只运行不带 --wait-for-rework 的检查点；若返回 continue，继续任务。若返回 pause_for_rework，停止修改后再次运行同一检查点并追加 --wait-for-rework，等待主 Agent 登记新 runtime；返回 resume_rework 后按返回的简报和新 runId 继续。'
     : '若返回 pause_for_rework，保存进度并停止修改，等待主 Agent 交接。';
-  const prompt = `请执行 lm-spec 任务 ${input.taskId}，完整简报见 ${input.briefAbsolute}。开始工作和每个重要阶段完成后，执行 lm-spec --cwd "${input.root}" task progress ${input.taskId} --design ${input.designId}${runFlag} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。在开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId ?? 'RUN_ID'}${checkpointFlag}；${checkpointNote}完成后必须执行 lm-spec --cwd "${input.root}" task submit ${input.taskId} --design ${input.designId}${runFlag} 回写结构化结论，不要只在对话里说明结果。`;
+  const prompt = `请执行 lm-spec 任务 ${input.taskId}，完整简报见 ${input.briefAbsolute}。开始工作和每个重要阶段完成后，执行 lm-spec --cwd "${input.root}" task progress ${input.taskId} --design ${input.designId}${runFlag} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。在开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId ?? 'RUN_ID'}；${checkpointNote}完成后必须执行 lm-spec --cwd "${input.root}" task submit ${input.taskId} --design ${input.designId}${runFlag} 回写结构化结论，不要只在对话里说明结果。`;
   return [prompt,
     ...(input.includeResources ? [`本次生效资源（按序执行）：${JSON.stringify(input.resources ?? [])}`] : []),
     ...(input.taskRequestPrompt ? [input.taskRequestPrompt] : []),
@@ -31,11 +30,10 @@ export function buildSubagentTaskHandoffPrompt(input: {
   taskRequestPrompt?: string;
   checkpointPolling?: boolean;
 }): string {
-  const checkpointFlag = input.checkpointPolling ? ' --wait-for-rework' : '';
   const checkpointNote = input.checkpointPolling
-    ? '发现返工后命令会登记暂停并等待新 runtime；返回 resume_rework 时按返回简报和新 runId 继续。'
+    ? '开始及常规安全点先运行不带 --wait-for-rework 的检查点；若返回 pause_for_rework，停止修改后再次运行该命令并追加 --wait-for-rework，等待主会话登记新 runtime；返回 resume_rework 后按返回简报和新 runId 继续。'
     : '返回 pause_for_rework 时保存进度并停止修改，等待主 Agent 交接。';
-  const prompt = `请执行 lm-spec 任务 ${input.taskId}，按交接提供的任务简报执行并遵守其中的目标、范围、验收、资源和回写要求。开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId}${checkpointFlag}；${checkpointNote}`;
+  const prompt = `请执行 lm-spec 任务 ${input.taskId}，按交接提供的任务简报执行并遵守其中的目标、范围、验收、资源和回写要求。开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId}；${checkpointNote}`;
   return input.taskRequestPrompt ? `${prompt}\n${input.taskRequestPrompt}` : prompt;
 }
 

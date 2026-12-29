@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildNodePrompt } from '../dist/prompts/node-input.js';
 import { renderTaskIntentPrompt } from '../dist/prompts/task-requests.js';
-import { buildSubagentTaskHandoffPrompt } from '../dist/prompts/task-execution.js';
+import { buildSubagentTaskHandoffPrompt, buildTaskDispatchPrompt } from '../dist/prompts/task-execution.js';
 import { loadFlow } from '../dist/project/config/flow.js';
 import { orderFlowNodeFields } from '../dist/project/config/flow-resources.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
@@ -18,6 +18,19 @@ function promptContext(node) {
     config: { variables: {}, output: { root: 'docs', design: { dir: 'design', evidence: 'evidence/{nodeId}.md' }, features: { dir: 'features' } } },
   };
 }
+
+test('Copilot 派发提示仅在发现返工并暂停后启动等待检查点', () => {
+  const prompt = buildTaskDispatchPrompt({
+    taskId: 'task-0001', briefAbsolute: 'C:/project/tasks/task-0001.md', root: 'C:/project',
+    designId: 'demo-design', runId: 'run-123', checkpointPolling: true,
+  });
+  const firstCheckpoint = prompt.slice(prompt.indexOf('task checkpoint'), prompt.indexOf('；', prompt.indexOf('task checkpoint')));
+  assert.match(firstCheckpoint, /--run-id run-123/);
+  assert.doesNotMatch(firstCheckpoint, /--wait-for-rework/);
+  assert.match(prompt, /pause_for_rework/);
+  assert.match(prompt, /pause_for_rework.*--wait-for-rework/);
+  assert.match(prompt, /resume_rework/);
+});
 
 test('v2 resources 输入卡展示资源选项、原生提问与聊天回退，并要求选择前暂停', () => {
   const node = {

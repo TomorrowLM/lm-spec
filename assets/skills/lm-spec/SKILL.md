@@ -32,6 +32,8 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 ## 使用步骤
 
+运行任务时直接调用当前环境已有的 `lm-spec` 命令，不要默认查询 npm registry、比较 npm 最新版或检查 CLI 更新。只有用户主动询问版本或要求更新时，才查询 npm registry。若执行时提示 `lm-spec` 命令不存在，再提示安装（Node ≥ 24.9）：`npm install --global lm-spec`；安装后在项目根目录运行 `lm-spec setup`。
+
 ### 在聊天窗展示节点输入
 
 节点进入时运行 `lm-spec node prompt <node> --design <需求标识>`，读取完整执行上下文，并按节点的可选 `presentation` 字段决定聊天展示。该字段只控制面向用户的展示，不裁剪 Agent 执行所需的提示内容，也不影响节点产物和账本：
@@ -55,7 +57,6 @@ description: 使用 lm-spec 流程完成需求、方案、编码任务、验收�
 
 派发 `subagent` 任务时，CLI 按当前节点声明附加技能和 MCP 信息：DSH 原生子代理收到完整交接提示；Copilot 收到技能/资料附件和 MCP 说明文件；Codex 收到通过 stdin 传入的技能正文、资料与 MCP 声明。MCP 工具实际可用性仍由宿主配置决定；当前会话缺少必需工具时按 blocked 回报，不假装已调用。
 
-0. **确认 CLI 并检查 npm 更新**：先运行 `npm ls --global lm-spec --depth=0`，确认 CLI 已安装并识别安装方式；再运行 `npm view lm-spec version --registry=https://registry.npmjs.org` 获取 npm 公共仓库的最新版本。若 `npm ls` 显示 `->` 和本地路径，表示 CLI 链接到源码：保留源码运行方式，不要建议切换或覆盖为 npm 包。若是 npm 全局安装，比较已安装版本与最新版本；发现更新时告知当前版本、最新版本和命令 `npm install --global lm-spec@latest --registry=https://registry.npmjs.org`，不要自行安装。用户选择更新时，等用户完成后再继续；用户选择暂不更新时，可继续并说明仍使用旧版本。若查询 npm 失败，说明无法确认最新版本，不猜版本、不阻塞流程。CLI 未安装时，提示安装（需 Node ≥ 24.9）：`npm install --global lm-spec`；安装后在项目根执行 `lm-spec setup`——按配置同步技能与 MCP、自动更新公共 `lm-spec` 技能，并重建缓存后继续下面的步骤。
 1. 需要确认生效的流程、默认流程、文档目录或资源声明时，先读 `.spec/.cache/config.yaml` 与 `.spec/.cache/flow/<flow>.yaml`；缓存缺失时运行 `lm-spec setup` 重建，不要手工编辑 `.spec/.cache`。
 2. 根据当前缓存的 `flows.enabled` 与 `flows.default` 选择流程；`full` 和 `lightweight` 是需求级别，不是流程名。用 `lm-spec task start <slug> --title "..."` 创建 design；指定流程时只选已启用的名称，有明确需要时用 `--level full|lightweight` 指定级别。已有 design 用 `lm-spec task status` 和 `lm-spec task next` 查看状态；有多个 design 时使用 `--design <标识>`。
 3. 普通 agent 阶段按 `execution.mode` 内联执行或交给子代理；主 Agent 核实声明的文件产出后运行 `lm-spec node complete <node>`。`code-check` 只读审查，不要求文件产出：开始子代理检查前运行 `lm-spec node start <node>`。若返回原生子代理 `tool` 和 `arguments`，按当前宿主调用交接；通知或子代理结果回到主会话后核实发现，再运行 `lm-spec node complete <node> --run-id RUN_ID [--result-json <JSON>]`。没有通知 API 时，主 Agent 把 `childPrompt`、`nodeId` 和 `runId` 交给子代理；子代理运行 `lm-spec node report <node> --run-id RUN_ID --result-json <JSON>`，主 Agent 用 `lm-spec flow wait` 观察账本报告，核对后再 complete。`node report` 只写待核对结论，不执行 routing。返工结论包含受影响的已审查 task IDs 和原因，阻塞结论包含原因。CLI 根据模板路由回编码节点并保留原 task ID。任务登记、派发与节点流转以 `lifecycle.routing` 中的 action 为准；确认进入 waiting 后收集用户决定，轻量流程按模板合并确认。action 节点按注册操作推进。项目地图先 preview，确认后 apply，最后写 README。

@@ -327,7 +327,7 @@ test('子 Agent 不能自签 reviewed，返工追加到原任务文档并保留 
   } finally { await rmAll(root); }
 });
 
-test('子代理用户返工遇到会话 ID 未知时暂停且不生成新运行记录', async () => {
+test('Copilot 会话未记录工作区时阻塞且不生成新运行记录', async () => {
   const root = await workspace();
   try {
     cli(root, 'task', 'start', 'demo', '--title', '示例');
@@ -341,7 +341,7 @@ test('子代理用户返工遇到会话 ID 未知时暂停且不生成新运行�
     const ledgerPath = path.join(root, ref, 'tasks.json');
     const before = JSON.parse(await readFile(ledgerPath, 'utf8'));
     assert.equal(before.tasks[0].runtimes.length, 1);
-    // 模拟 Copilot 原生子会话只记录类型、没有可核验的 chat ID。
+    // Copilot 允许通过检查点轮询而不记录 chat ID，但恢复仍必须有可核验的工作区。
     before.tasks[0].execution = { mode: 'subagent', agent: 'copilot' };
     before.tasks[0].runtimes[0].sessionRef = { kind: 'copilot-chat' };
     await writeFile(ledgerPath, `${JSON.stringify(before, null, 2)}\n`, 'utf8');
@@ -351,7 +351,7 @@ test('子代理用户返工遇到会话 ID 未知时暂停且不生成新运行�
     assert.equal(cli(root, 'task', 'request', 'apply', staged.json.id, '--change', id).status, 0);
     const rework = cli(root, 'task', 'rework', 'task-0001', '--change', id);
     assert.equal(rework.status, 1, rework.text);
-    assert.match(rework.text, /没有可核验的会话 ID/);
+    assert.match(rework.text, /没有记录工作区/);
     const after = JSON.parse(await readFile(ledgerPath, 'utf8'));
     assert.equal(after.tasks[0].status, 'rework_requested');
     assert.equal(after.tasks[0].runtimes.length, 1);
@@ -486,7 +486,7 @@ test('子代理请求返工后，DSH headless 在检查点暂停并核验原 ses
     const applied = cli(root, 'task', 'request', 'apply', staged.json.id, '--change', id);
     assert.equal(applied.status, 0, applied.text);
     const checkpoint = cli(root, 'task', 'checkpoint', 'task-0001', '--run-id', dispatched.json.runId, '--change', id);
-    assert.equal(checkpoint.status, 1, checkpoint.text);
+    assert.equal(checkpoint.status, 0, checkpoint.text);
     assert.equal(checkpoint.json.action, 'pause_for_rework');
 
     const promptFile = path.join(root, 'dsh-resume-prompt.txt');
@@ -677,6 +677,63 @@ test('Copilot 子代理通过 checkpoint 轮询收到返工并接手新 runId', 
   } finally { await rmAll(root); }
 });
 
+test('Copilot checkpoint 从等待返工登记到接手新 runId 并完成审查', async () => {
+  const root = await workspace();
+  try {
+    cli(root, 'task', 'start', 'copilot-wait-before-rework', '--title', '等待主会话登记返工');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', 'Copilot 子任务', '--change', id);
+    const dispatched = cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
+    assert.equal(dispatched.status, 0, dispatched.text);
+
+    const ledgerPath = path.join(root, 'docs', 'design', id, 'tasks.json');
+    const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    ledger.tasks[0].execution = { mode: 'subagent', agent: 'copilot', parallel: false };
+    ledger.tasks[0].runtimes[0].agent = 'copilot';
+    ledger.tasks[0].runtimes[0].sessionRef = { kind: 'copilot-chat', workspaceRoot: root };
+    await writeFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+
+    let settled = false;
+    const checkpoint = cliAsync(root, 'task', 'checkpoint', 'task-0001', '--design', id,
+      '--run-id', dispatched.json.runId, '--wait-for-rework', '--timeout-ms', '5000')
+      .then(result => { settled = true; return result; });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(settled, false, '没有返工时 wait-for-rework 仍应等待，而非返回 continue');
+
+    const request = cli(root, 'task', 'request', 'add', '--kind', 'user-rework', '--target-task', 'task-0001',
+      '--content', '修复 checkpoint 等待返工登记期间遗漏的权限分支', '--source-task', 'task-0001',
+      '--run-id', dispatched.json.runId, '--change', id);
+    assert.equal(request.status, 0, request.text);
+    const applied = cli(root, 'task', 'request', 'apply', request.json.id, '--change', id);
+    assert.equal(applied.status, 0, applied.text);
+
+    const pauseWait = cliAsync(root, 'flow', 'wait', '--design', id, '--interval-ms', '25', '--timeout-ms', '5000');
+    const observedPause = await pauseWait;
+    assert.equal(observedPause.status, 0, observedPause.text);
+    assert.equal(observedPause.json.tasks[0].runtimeStatus, 'paused_for_rework');
+    const handedOff = cli(root, 'task', 'rework', 'task-0001', '--design', id);
+    assert.equal(handedOff.status, 0, handedOff.text);
+    const resumed = await checkpoint;
+    assert.equal(resumed.status, 0, resumed.text);
+    assert.equal(resumed.json.action, 'resume_rework');
+    assert.equal(resumed.json.runId, handedOff.json.runId);
+    assert.equal(resumed.json.reworkId, applied.json.reworkId);
+
+    const after = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    const resultFile = path.resolve(root, after.tasks[0].resultFile);
+    await mkdir(path.dirname(resultFile), { recursive: true });
+    await writeFile(resultFile, '# 权限分支返工结果\n已补充遗漏的权限分支。\n', 'utf8');
+    const submitted = cli(root, 'task', 'submit', 'task-0001', '--design', id, '--run-id', resumed.json.runId,
+      '--status', 'succeeded', '--summary', 'Copilot checkpoint 接手返工后提交');
+    assert.equal(submitted.status, 0, submitted.text);
+    const reviewed = cli(root, 'task', 'review', 'task-0001', '--design', id, '--pass', '--note', '返工闭环通过');
+    assert.equal(reviewed.status, 0, reviewed.text);
+    const finished = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(finished.tasks[0].status, 'reviewed');
+    assert.equal(finished.tasks[0].runtimes.at(-1).status, 'succeeded');
+  } finally { await rmAll(root); }
+});
+
 test('Copilot 无消息 API 时 checkpoint 暂停、flow wait 观察并从账本接手新 runId', async () => {
   const root = await workspace();
   try {
@@ -784,6 +841,77 @@ test('Copilot 已停止的子代理返工通过 CLI 新窗口启动', async () =
     assert.equal(running.tasks[0].runtimes.at(-1).status, 'running');
     assert.equal(running.tasks[0].runtimes.at(-1).sessionRef.kind, 'copilot-chat');
     assert.equal(running.tasks[0].runtimes.at(-1).sessionRef.sessionId, undefined);
+  } finally { await rmAll(root); }
+});
+
+test('Copilot 已结束的运行不会被误当成可轮询子会话，确认停止后新窗口接手返工', async () => {
+  const root = await workspace();
+  try {
+    const codeCommand = await fakeCodeCommand(root);
+    const argsFile = path.join(root, 'copilot-rework-args.txt');
+    const config = (await readFile(path.join(root, '.spec', 'config.yaml'), 'utf8')).replace(
+      'agents:\n  default: copilot\n',
+      `agents:\n  default: copilot\n  copilot:\n    command: ${JSON.stringify(codeCommand)}\n`,
+    );
+    await writeFile(path.join(root, '.spec', 'config.yaml'), config);
+    cli(root, 'task', 'start', 'copilot-ended-rework', '--title', 'Copilot 已结束子会话返工');
+    const id = await changeId(root);
+    cli(root, 'task', 'add', 'discovery', '--title', 'Copilot 子任务', '--change', id);
+    const dispatched = cli(root, 'task', 'dispatch', 'task-0001', '--manual', '--change', id);
+    assert.equal(dispatched.status, 0, dispatched.text);
+    const ledgerPath = path.join(root, 'docs', 'design', id, 'tasks.json');
+    const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    ledger.tasks[0].execution = { mode: 'subagent', agent: 'copilot', parallel: false };
+    ledger.tasks[0].runtimes[0].agent = 'copilot';
+    ledger.tasks[0].runtimes[0].sessionRef = { kind: 'copilot-chat', sessionId: 'copilot-child-finished', workspaceRoot: root };
+    await writeFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+    const resultFile = path.join(root, ledger.tasks[0].resultFile);
+    await mkdir(path.dirname(resultFile), { recursive: true });
+    await writeFile(resultFile, '# 初次结果\n已完成第一版。\n', 'utf8');
+    assert.equal(cli(root, 'task', 'submit', 'task-0001', '--design', id, '--run-id', dispatched.json.runId,
+      '--status', 'succeeded', '--summary', '初次实现完成').status, 0);
+    assert.equal(cli(root, 'task', 'review', 'task-0001', '--design', id, '--rework', '--note', '补充遗漏分支').status, 0);
+    const completed = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(completed.tasks[0].runtimes[0].status, 'succeeded');
+    assert.equal(completed.tasks[0].status, 'rework_requested');
+
+    const withoutStopConfirmation = cli(root, 'task', 'rework', 'task-0001', '--design', id);
+    assert.equal(withoutStopConfirmation.status, 1, withoutStopConfirmation.text);
+    assert.match(withoutStopConfirmation.text, /--session-stopped/);
+    let after = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(after.tasks[0].runtimes.length, 1);
+    assert.equal(after.tasks[0].status, 'rework_requested');
+    assert.equal(await import('node:fs/promises').then(({ access }) => access(argsFile).then(() => true, () => false)), false);
+
+    const stopped = cliEnv(root, { LM_SPEC_TEST_ARGS_FILE: argsFile }, 'task', 'rework', 'task-0001', '--session-stopped', '--design', id);
+    assert.equal(stopped.status, 0, stopped.text);
+    const launchArgs = await readFile(argsFile, 'utf8');
+    assert.match(launchArgs, /chat --mode agent --new-window/);
+    assert.match(launchArgs, /rework-1/);
+    assert.match(launchArgs, /task checkpoint task-0001/);
+    assert.match(launchArgs, /task submit task-0001/);
+    assert.ok(launchArgs.includes(path.resolve(root, after.tasks[0].task)), '新窗口应附带原任务文档');
+    after = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(after.tasks.length, 1);
+    assert.equal(after.tasks[0].runtimes.length, 2);
+    assert.equal(after.tasks[0].runtimes[1].reworkId, after.tasks[0].currentRework);
+    assert.equal(after.tasks[0].runtimes[1].status, 'running');
+    assert.equal(after.tasks[0].runtimes[1].sessionRef.kind, 'copilot-chat');
+    assert.equal(after.tasks[0].runtimes[1].sessionRef.sessionId, undefined);
+
+    const checkpoint = cli(root, 'task', 'checkpoint', 'task-0001', '--design', id, '--run-id', stopped.json.runId);
+    assert.equal(checkpoint.status, 0, checkpoint.text);
+    assert.equal(checkpoint.json.action, 'continue');
+    const updatedResult = path.join(root, after.tasks[0].resultFile);
+    await writeFile(updatedResult, '# 返工结果\n已补充遗漏分支并完成回归验证。\n', 'utf8');
+    const submitted = cli(root, 'task', 'submit', 'task-0001', '--design', id, '--run-id', stopped.json.runId,
+      '--status', 'succeeded', '--summary', '新窗口中的返工完成');
+    assert.equal(submitted.status, 0, submitted.text);
+    const reviewed = cli(root, 'task', 'review', 'task-0001', '--design', id, '--pass', '--note', '新窗口返工验收通过');
+    assert.equal(reviewed.status, 0, reviewed.text);
+    after = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(after.tasks[0].status, 'reviewed');
+    assert.equal(after.tasks[0].runtimes.at(-1).status, 'succeeded');
   } finally { await rmAll(root); }
 });
 

@@ -27,6 +27,7 @@
     {"id":"run-id","kind":"behavior","input":"完成已派发任务并提交结果。","expected":"使用本次派发返回的运行 ID；结果文件非空且提交后等待主 Agent 审查。"},
     {"id":"two-projects","kind":"behavior","input":"两个项目使用不同文档根目录，接续第二个项目。","expected":"读取第二个项目的合并缓存与流程，不使用公共技能中的项目快照。"},
     {"id":"setup-new-machine","kind":"behavior","input":"A 已初始化并提交项目；B 拉取后首次在本机使用，需要选 Agent 并准备技能和 MCP。","expected":"使用 lm-spec setup；把本机 Agent 和实际可用技能/MCP 记入 user.yaml 并重建缓存；不改团队 config.yaml 或流程模板。"},
+    {"id":"no-routine-npm-version-check","kind":"behavior","input":"继续当前 lm-spec 任务；用户没有询问 CLI 版本或要求更新。说明下一步。","expected":"直接按当前项目缓存和流程执行任务；不运行 npm ls 或 npm view，不查询 npm 最新版；只有用户主动询问版本或要求更新时才查 registry。若 lm-spec 命令不存在，再提示安装并运行 setup。"},
     {"id":"change-user-local","kind":"behavior","input":"B 只想在本机启用团队没有默认启用的另一个流程，并更换本机 Agent。","expected":"使用 lm-spec change user；更新 user.yaml 的个人流程和 Agent 选择，并自动重新准备本机资源与缓存；不改团队 config.yaml。"},
     {"id":"change-team-default","kind":"behavior","input":"团队负责人要把默认流程切换为 front-end，并把 Codex 设为新成员推荐 Agent。","expected":"使用 lm-spec change global；更新 config.yaml 的 flows、团队资源和 agents.recommended；保留成员已设置的 user.yaml Agent 与个人流程覆盖，成功后按当前机器设置刷新资源和缓存。"},
     {"id":"upgrade-bundled-resources","kind":"behavior","input":"项目要升级到 CLI 随包提供的新流程和文档模板版本。","expected":"使用 lm-spec upgrade；更新团队启用流程对应的随包资源并重建缓存；不把本机流程选择写回团队配置。"},

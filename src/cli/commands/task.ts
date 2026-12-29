@@ -309,21 +309,61 @@ export async function commandTaskCheckpoint(root: string, parsed: ParsedArgs): P
   const context = await resolveDesign(root, parsed, 'task checkpoint');
   const runId = requireValue(parsed.flags, 'run-id', 'task checkpoint');
   const { relative, ledger } = await currentLedger(root, context);
-  const task = ledger.tasks.find(item => item.id === taskId);
-  if (!task) throw new Error(`任务不存在：${taskId}`);
-  const run = task.runtimes?.find(item => item.id === runId);
+  const initialTask = ledger.tasks.find(item => item.id === taskId);
+  if (!initialTask) throw new Error(`任务不存在：${taskId}`);
+  let task = initialTask;
+  let run = task.runtimes?.find(item => item.id === runId);
   if (!run) throw new Error(`运行 ID ${runId} 不属于任务 ${taskId}`);
-  const rework = task.currentRework && task.reworks?.find(item => item.id === task.currentRework);
-  if (!rework || run.reworkId === rework.id) {
+  const waitForRework = hasFlag(parsed.flags, 'wait-for-rework');
+  const timeoutRaw = flagValue(parsed.flags, 'timeout-ms');
+  const timeoutMs = timeoutRaw === undefined ? undefined : Number(timeoutRaw);
+  if (waitForRework && timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)) {
+    throw new Error('--timeout-ms 必须是非负安全整数');
+  }
+  const startedAt = Date.now();
+  let rework = task.currentRework ? task.reworks?.find(item => item.id === task.currentRework) : undefined;
+  if (rework && run.reworkId === rework.id) {
     output({ action: 'continue', taskId, runId, status: task.status });
     return;
   }
+  if (!rework && !waitForRework) {
+    output({ action: 'continue', taskId, runId, status: task.status });
+    return;
+  }
+  if (!rework && waitForRework) {
+    while (timeoutMs === undefined || Date.now() - startedAt < timeoutMs) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const latest = (await currentLedger(root, context)).ledger.tasks.find(item => item.id === taskId);
+      if (!latest) throw new Error(`任务不存在：${taskId}`);
+      const latestRework = latest.currentRework ? latest.reworks?.find(item => item.id === latest.currentRework) : undefined;
+      if (latestRework && latestRework.id !== run.reworkId) {
+        task = latest;
+        const latestRun = task.runtimes?.find(item => item.id === runId);
+        if (!latestRun) throw new Error(`运行 ID ${runId} 不属于任务 ${taskId}`);
+        run = latestRun;
+        rework = latestRework;
+        break;
+      }
+      if (latest.status === 'blocked' || latest.status === 'failed') {
+        output({ action: 'handoff_blocked', taskId, runId, status: latest.status, reason: latest.diagnostic ?? '任务进入阻塞状态' });
+        process.exitCode = 1;
+        return;
+      }
+    }
+    if (!rework) {
+      output({ action: 'wait_timeout', taskId, runId, reworkId: null, waitedMs: Date.now() - startedAt,
+        nextHint: '尚未登记返工；可以继续等待，或由主会话登记返工后再次检查账本' });
+      process.exitCode = 1;
+      return;
+    }
+  }
+  if (!rework) throw new Error(`任务 ${taskId} 没有可读取的返工记录`);
   if (task.status === 'rework_requested' && ['starting', 'running'].includes(run.status)) {
     await runOperation(root, relative, { type: 'checkpoint', taskId, runId });
   } else if (run.status !== 'paused_for_rework') {
     throw new Error(`运行 ${runId} 当前为 ${run.status}，不能确认返工检查点`);
   }
-  if (!hasFlag(parsed.flags, 'wait-for-rework')) {
+  if (!waitForRework) {
     const current = (await currentLedger(root, context)).ledger.tasks.find(item => item.id === taskId)!;
     const brief = current.task ? await readFile(await projectPath(root, current.task), 'utf8') : '';
     output({ action: 'pause_for_rework', taskId, runId, reworkId: current.currentRework, taskFile: current.task,
@@ -331,10 +371,6 @@ export async function commandTaskCheckpoint(root: string, parsed: ParsedArgs): P
     return;
   }
 
-  const timeoutRaw = flagValue(parsed.flags, 'timeout-ms');
-  const timeoutMs = timeoutRaw === undefined ? undefined : Number(timeoutRaw);
-  if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)) throw new Error('--timeout-ms 必须是非负安全整数');
-  const startedAt = Date.now();
   while (timeoutMs === undefined || Date.now() - startedAt < timeoutMs) {
     await new Promise(resolve => setTimeout(resolve, 100));
     const latest = (await currentLedger(root, context)).ledger.tasks.find(item => item.id === taskId);
@@ -560,7 +596,14 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
   await registerActiveTaskProject(root);
   if (task.status !== 'rework_requested') throw new Error(`任务 ${taskId} 当前为 ${task.status}，没有待执行的返工`);
   const { session, kind, taskFile, maxAttempts } = resolveReworkContext(context, task);
-  const pollingRequested = hasFlag(parsed.flags, 'polling') || session?.kind === 'copilot-chat';
+  const sessionStopped = hasFlag(parsed.flags, 'session-stopped');
+  const previousRun = currentRun(task);
+  const copilotRunCanPoll = session?.kind === 'copilot-chat'
+    && (!previousRun || ['starting', 'running', 'paused_for_rework'].includes(previousRun.status));
+  if (session?.kind === 'copilot-chat' && !sessionStopped && !copilotRunCanPoll) {
+    throw new Error(`Copilot 原运行已结束（${previousRun?.status ?? 'unknown'}）；CLI 无法唤醒已结束的聊天。确认子会话已停止后，请运行 lm-spec task rework ${taskId} --session-stopped --design ${context.designId} 启动新窗口`);
+  }
+  const pollingRequested = hasFlag(parsed.flags, 'polling') || (session?.kind === 'copilot-chat' && !sessionStopped);
   if (hasFlag(parsed.flags, 'polling') && (hasFlag(parsed.flags, 'session-stopped') || session?.kind !== 'copilot-chat')) {
     throw new Error('--polling 仅适用于仍运行的 Copilot 子会话，不能与 --session-stopped 同时使用');
   }
