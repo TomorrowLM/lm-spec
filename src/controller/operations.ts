@@ -401,6 +401,16 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
           } else task.runtimes.push({ ...(task.attempt === undefined ? { id: operation.runId ?? `run-${randomUUID()}` } : { iteration: task.attempt }), ...(agent ? { agent } : {}), sessionRef: operation.sessionRef, ...(task.currentRework ? { reworkId: task.currentRework } : {}), status: 'running', startedAt: new Date().toISOString() });
         }
         break;
+      case 'attachStartingSession': {
+        if (task.status !== 'running') throw new Error('任务不在 running 状态，不能记录启动会话');
+        assertString(operation.runId, 'runId');
+        if (!operation.sessionRef || typeof operation.sessionRef.kind !== 'string') throw new Error('缺少会话标识');
+        const run = task.runtimes?.find(item => item.id === operation.runId);
+        if (!run || run.status !== 'starting') throw new Error(`运行 ${operation.runId} 不在 starting 状态，不能记录启动会话`);
+        if (run.sessionRef && JSON.stringify(run.sessionRef) !== JSON.stringify(operation.sessionRef)) throw new Error('启动会话与账本中已有记录不一致');
+        run.sessionRef = operation.sessionRef;
+        break;
+      }
       case 'checkpoint': {
         assertString(operation.runId, 'runId');
         const run = task.runtimes?.find(item => item.id === operation.runId);
@@ -446,7 +456,7 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         const run = currentRun(task);
         const sessionId = operation.sessionId?.trim();
         // Native child startup is acknowledged by the host's real session URI; only then may starting become running.
-        if (run?.status === 'starting' && operation.source === 'host' && sessionId && operation.hostStatus !== 'unknown') {
+        if (run?.status === 'starting' && operation.source === 'host' && sessionId && operation.hostStatus !== 'unknown' && operation.hostStatus !== 'failed') {
           const configuredAgent = task.execution?.agent ?? task.executor;
           const agent = run.agent ?? (configuredAgent && configuredAgent !== 'auto' ? configuredAgent : undefined);
           const sessionKind = agent === 'copilot' ? 'copilot-chat' : agent === 'dsh' ? 'dsh-subagent' : run.sessionRef?.kind ?? 'agent';
@@ -454,13 +464,20 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
           if (agent) run.agent = agent;
           run.sessionRef = { ...(run.sessionRef ?? {}), kind: sessionKind, sessionId, workspaceRoot };
         }
+        // A host may reject the request before a child session URI exists (for example, HTTP 403).
+        // Keep that exact run terminally failed instead of leaving it in starting forever.
+        if (run?.id && operation.runId === run.id && operation.source === 'host' && operation.hostStatus === 'failed') {
+          run.status = 'failed';
+          run.completedAt = new Date().toISOString();
+        }
         // 子代理的精确 runId 首次主动回报，足以确认宿主返回的启动请求已进入执行态。
         if (run?.status === 'starting' && operation.source === 'agent' && operation.runId === run.id) run.status = 'running';
         const tool = operation.tool?.trim();
         if (tool && tool.length > 500) throw new Error('tool 不能超过 500 个字符');
         if (task.execution || task.attempt === undefined) {
           const unresolvedHostObservation = operation.source === 'host' && operation.hostStatus === 'unknown' && run?.status === 'starting';
-          if (!operation.runId || !run?.id || operation.runId !== run.id || (run.status !== 'running' && !unresolvedHostObservation)) throw new Error('运行 ID 缺失或不是当前有效运行');
+          const terminalHostFailure = operation.source === 'host' && operation.hostStatus === 'failed' && run?.status === 'failed';
+          if (!operation.runId || !run?.id || operation.runId !== run.id || (run.status !== 'running' && !unresolvedHostObservation && !terminalHostFailure)) throw new Error('运行 ID 缺失或不是当前有效运行');
         } else if (operation.attempt !== taskAttempt(task)) {
           throw new Error('进度对应的迭代已过期，请核对当前 attempt');
         }

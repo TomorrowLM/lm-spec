@@ -832,15 +832,14 @@ test('Copilot 已停止的子代理返工通过 CLI 新窗口启动', async () =
     assert.equal(applied.status, 0, applied.text);
     const stopped = cliEnv(root, { LM_SPEC_TEST_ARGS_FILE: argsFile }, 'task', 'rework', 'task-0001', '--session-stopped', '--change', id);
     assert.equal(stopped.status, 0, stopped.text);
+    assert.equal(stopped.json.runtimeStatus, 'starting');
     assert.equal(stopped.json.sessionRef.kind, 'copilot-chat');
     assert.equal(stopped.json.sessionRef.sessionId, undefined);
     assert.match(await readFile(argsFile, 'utf8'), /chat --mode agent --new-window/);
     const starting = JSON.parse(await readFile(ledgerPath, 'utf8'));
-    assert.equal(starting.tasks[0].runtimes.at(-1).status, 'running');
-    const running = starting;
-    assert.equal(running.tasks[0].runtimes.at(-1).status, 'running');
-    assert.equal(running.tasks[0].runtimes.at(-1).sessionRef.kind, 'copilot-chat');
-    assert.equal(running.tasks[0].runtimes.at(-1).sessionRef.sessionId, undefined);
+    assert.equal(starting.tasks[0].runtimes.at(-1).status, 'starting');
+    assert.equal(starting.tasks[0].runtimes.at(-1).sessionRef.kind, 'copilot-chat');
+    assert.equal(starting.tasks[0].runtimes.at(-1).sessionRef.sessionId, undefined);
   } finally { await rmAll(root); }
 });
 
@@ -888,16 +887,23 @@ test('Copilot 已结束的运行不会被误当成可轮询子会话，确认停
     const launchArgs = await readFile(argsFile, 'utf8');
     assert.match(launchArgs, /chat --mode agent --new-window/);
     assert.match(launchArgs, /rework-1/);
-    assert.match(launchArgs, /task checkpoint task-0001/);
-    assert.match(launchArgs, /task submit task-0001/);
+    assert.match(launchArgs, /SKILL\.md/);
+    assert.doesNotMatch(launchArgs, /task checkpoint task-0001/);
+    assert.doesNotMatch(launchArgs, /task submit task-0001/);
     assert.ok(launchArgs.includes(path.resolve(root, after.tasks[0].task)), '新窗口应附带原任务文档');
     after = JSON.parse(await readFile(ledgerPath, 'utf8'));
     assert.equal(after.tasks.length, 1);
     assert.equal(after.tasks[0].runtimes.length, 2);
     assert.equal(after.tasks[0].runtimes[1].reworkId, after.tasks[0].currentRework);
-    assert.equal(after.tasks[0].runtimes[1].status, 'running');
+    assert.equal(after.tasks[0].runtimes[1].status, 'starting');
     assert.equal(after.tasks[0].runtimes[1].sessionRef.kind, 'copilot-chat');
     assert.equal(after.tasks[0].runtimes[1].sessionRef.sessionId, undefined);
+
+    const acknowledged = cli(root, 'task', 'progress', 'task-0001', '--design', id, '--run-id', stopped.json.runId,
+      '--message', 'Copilot 新会话已开始处理返工');
+    assert.equal(acknowledged.status, 0, acknowledged.text);
+    after = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    assert.equal(after.tasks[0].runtimes[1].status, 'running');
 
     const checkpoint = cli(root, 'task', 'checkpoint', 'task-0001', '--design', id, '--run-id', stopped.json.runId);
     assert.equal(checkpoint.status, 0, checkpoint.text);
@@ -1145,22 +1151,51 @@ test('VS Code 中 Copilot 子代理通过 code chat 新窗口启动并写入无 
     await writeFile(path.join(root, '.spec', 'config.yaml'), config);
     cli(root, 'task', 'start', 'demo', '--title', '示例');
     const id = await changeId(root);
-    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--write-scope', targetRoot, '--mode', 'subagent', '--change', id);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--write-scope', path.join(targetRoot, 'src'), '--mode', 'subagent', '--parallel', '--change', id);
 
     const dispatched = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '', LM_SPEC_TEST_ARGS_FILE: argsFile }, 'task', 'dispatch', 'task-0001', '--agent', 'copilot', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
     assert.equal(dispatched.json.executor, 'copilot');
+    assert.equal(dispatched.json.runtimeStatus, 'starting');
     assert.equal(dispatched.json.sessionRef.kind, 'copilot-chat');
     assert.equal(dispatched.json.sessionRef.sessionId, undefined);
     const launchedArgs = await readFile(argsFile, 'utf8');
     assert.match(launchedArgs, /chat --mode agent --new-window/);
     assert.match(launchedArgs, /--add-file/);
-    assert.match(launchedArgs, /task checkpoint task-0001/);
+    assert.match(launchedArgs, /SKILL\.md/);
+    assert.doesNotMatch(launchedArgs, /task checkpoint task-0001/);
+    assert.doesNotMatch(launchedArgs, /task submit task-0001/);
     const ledger = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(ledger.tasks[0].status, 'running');
     assert.equal(ledger.tasks[0].runtimes[0].agent, 'copilot');
-    assert.equal(ledger.tasks[0].runtimes[0].status, 'running');
+    assert.equal(ledger.tasks[0].runtimes[0].status, 'starting', 'CLI 进程送达不能代替 Copilot 子会话开始执行的确认');
     assert.equal(ledger.tasks[0].runtimes[0].sessionRef.kind, 'copilot-chat');
+    assert.equal(ledger.tasks[0].runtimes[0].sessionRef.workspaceRoot, targetRoot);
+    const timedOutWait = cli(root, 'flow', 'wait', '--design', id, '--interval-ms', '25', '--timeout-ms', '100', '--full');
+    assert.equal(timedOutWait.status, 0, timedOutWait.text);
+    assert.equal(timedOutWait.json.reason, 'timeout');
+    assert.equal(timedOutWait.json.tasks[0].runtimeStatus, 'starting', '等待超时保留为未确认状态，不自动失败或重派');
+    const progress = cli(root, 'task', 'progress', 'task-0001', '--design', id, '--run-id', dispatched.json.runId,
+      '--message', 'Copilot 子会话已开始处理任务');
+    assert.equal(progress.status, 0, progress.text);
+    const acknowledged = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(acknowledged.tasks[0].runtimes[0].status, 'running', '子会话的首次进度回报才确认 runtime running');
+
+    const failedScope = path.join(targetRoot, 'failed-start');
+    await mkdir(failedScope, { recursive: true });
+    const failedTaskAdded = cli(root, 'task', 'add', 'discovery', '--title', '模型请求失败的子任务', '--write-scope', failedScope, '--mode', 'subagent', '--parallel', '--change', id);
+    assert.equal(failedTaskAdded.status, 0, failedTaskAdded.text);
+    const failedDispatch = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '', LM_SPEC_TEST_ARGS_FILE: argsFile }, 'task', 'dispatch', 'task-0002', '--agent', 'copilot', '--change', id);
+    assert.equal(failedDispatch.status, 0, failedDispatch.text);
+    assert.ok(failedDispatch.json.runId, failedDispatch.text);
+    const failed = cli(root, 'task', 'progress', 'task-0002', '--design', id, '--run-id', failedDispatch.json.runId,
+      '--source', 'host', '--host-status', 'failed', '--message', 'Copilot 请求失败：HTTP 403');
+    assert.equal(failed.status, 0, failed.text);
+    assert.equal(failed.json.agentStatus, 'failed');
+    const afterFailure = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(afterFailure.tasks[1].runtimes[0].status, 'failed');
+    assert.equal(afterFailure.tasks[1].runtimes[0].activity.hostStatus, 'failed');
+    assert.match(afterFailure.tasks[1].runtimes[0].activity.message, /HTTP 403/);
   } finally { await rmAll(root); }
 });
 
@@ -1233,7 +1268,7 @@ test('Copilot code-check node start 通过 VS Code CLI 打开独立子窗口', a
   } finally { await rmAll(root); }
 });
 
-test('DSH 环境输出简报与技能路径，不重复嵌入技能正文', async () => {
+test('DSH 环境输出简报与技能路径，CLI 操作教程由技能承担', async () => {
   const root = await workspace();
   try {
     await mkdir(path.join(root, '.spec', 'flows'), { recursive: true });
@@ -1263,8 +1298,9 @@ test('DSH 环境输出简报与技能路径，不重复嵌入技能正文', asyn
     assert.match(inDsh.json.arguments.prompt, /# lm-spec 任务简报/);
     assert.match(inDsh.json.arguments.prompt, /\.agents\\skills\\test-skill\\SKILL\.md/);
     assert.doesNotMatch(inDsh.json.arguments.prompt, /Skill injection evidence/);
-    assert.match(inDsh.json.arguments.prompt, /lm-spec task submit task-0001/);
-    assert.match(inDsh.json.arguments.prompt, /lm-spec task progress task-0001/);
+    assert.match(inDsh.json.arguments.prompt, /按当前工作区可用的 lm-spec 技能/);
+    assert.doesNotMatch(inDsh.json.arguments.prompt, /lm-spec task submit task-0001/);
+    assert.doesNotMatch(inDsh.json.arguments.prompt, /lm-spec task progress task-0001/);
     const before = cli(root, 'task', 'status', '--change', id);
     assert.match(before.text, /任务 1（running\/状态未知）/);
     const unknown = cli(root, 'task', 'progress', 'task-0001', '--design', id, '--run-id', inDsh.json.runId, '--source', 'host', '--session-id', 'child-1', '--host-status', 'unknown', '--message', '当前宿主没有状态记录');

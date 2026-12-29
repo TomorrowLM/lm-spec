@@ -332,7 +332,7 @@ export async function commandTaskCheckpoint(root: string, parsed: ParsedArgs): P
   }
   if (!rework && waitForRework) {
     while (timeoutMs === undefined || Date.now() - startedAt < timeoutMs) {
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise(resolve => setTimeout(resolve, 500));
       const latest = (await currentLedger(root, context)).ledger.tasks.find(item => item.id === taskId);
       if (!latest) throw new Error(`任务不存在：${taskId}`);
       const latestRework = latest.currentRework ? latest.reworks?.find(item => item.id === latest.currentRework) : undefined;
@@ -372,7 +372,7 @@ export async function commandTaskCheckpoint(root: string, parsed: ParsedArgs): P
   }
 
   while (timeoutMs === undefined || Date.now() - startedAt < timeoutMs) {
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await new Promise(resolve => setTimeout(resolve, 500));
     const latest = (await currentLedger(root, context)).ledger.tasks.find(item => item.id === taskId);
     if (!latest) throw new Error(`任务不存在：${taskId}`);
     const nextRun = currentRun(latest);
@@ -521,7 +521,12 @@ export async function commandDispatch(root: string, parsed: ParsedArgs): Promise
     process.exitCode = 1;
     return;
   }
-  output({ message: `已派发：${taskId}`, taskId, sourceRouteId: task.sourceRouteId ?? null, runId, executor: kind, briefFile: briefRelative, sessionRef: launch.sessionRef, note: '启动成功不等于任务完成；等待子 Agent 回写 submit，主 Agent 再用 review 判定 reviewed。' });
+  output({ message: launch.awaitingProgress ? `启动命令已发送，等待 Copilot 子会话首次进度回报：${taskId}` : `已派发：${taskId}`,
+    taskId, sourceRouteId: task.sourceRouteId ?? null, runId, executor: kind, briefFile: briefRelative,
+    ...(launch.awaitingProgress ? { runtimeStatus: 'starting' } : {}), sessionRef: launch.sessionRef,
+    note: launch.awaitingProgress
+      ? 'VS Code CLI 已接受启动请求，但 Copilot 子会话尚未回报进度；到达 timeout 仍是未确认状态。请用 task status --full 或 flow wait --timeout-ms 查看，不要误判为运行失败或重复派发。'
+      : '启动成功不等于任务完成；等待子 Agent 回写 submit，主 Agent 再用 review 判定 reviewed。' });
 }
 
 export async function commandSubmit(root: string, parsed: ParsedArgs): Promise<void> {
@@ -668,8 +673,10 @@ export async function commandRework(root: string, parsed: ParsedArgs): Promise<v
       process.exitCode = 1;
       return;
     }
-    output({ message: `返工已在新会话启动：${taskId}`, taskId, runId, resultFile, taskFile,
-      reworkId: current.currentRework, sessionRef: launch.sessionRef });
+    output({ message: launch.awaitingProgress ? `返工启动命令已发送，等待 Copilot 子会话首次进度回报：${taskId}` : `返工已在新会话启动：${taskId}`,
+      taskId, runId, resultFile, taskFile, reworkId: current.currentRework,
+      ...(launch.awaitingProgress ? { runtimeStatus: 'starting', note: 'CLI 送达不证明子会话已开始执行；超时后保持未确认，不要重复派发。' } : {}),
+      sessionRef: launch.sessionRef });
     return;
   }
   if (kind === 'manual') {

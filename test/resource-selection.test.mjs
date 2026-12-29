@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildNodePrompt } from '../dist/prompts/node-input.js';
 import { renderTaskIntentPrompt } from '../dist/prompts/task-requests.js';
-import { buildSubagentTaskHandoffPrompt, buildTaskDispatchPrompt } from '../dist/prompts/task-execution.js';
+import { buildNewSessionReworkPrompt, buildSubagentTaskHandoffPrompt, buildTaskDispatchPrompt } from '../dist/prompts/task-execution.js';
 import { loadFlow } from '../dist/project/config/flow.js';
 import { orderFlowNodeFields } from '../dist/project/config/flow-resources.js';
 import { cleanupWorkspace } from './helpers/workspace.mjs';
@@ -19,17 +19,39 @@ function promptContext(node) {
   };
 }
 
-test('Copilot 派发提示仅在发现返工并暂停后启动等待检查点', () => {
+test('Copilot 交接提示只携带动态任务信息，CLI 操作由 lm-spec 技能说明', () => {
   const prompt = buildTaskDispatchPrompt({
     taskId: 'task-0001', briefAbsolute: 'C:/project/tasks/task-0001.md', root: 'C:/project',
     designId: 'demo-design', runId: 'run-123', checkpointPolling: true,
   });
-  const firstCheckpoint = prompt.slice(prompt.indexOf('task checkpoint'), prompt.indexOf('；', prompt.indexOf('task checkpoint')));
-  assert.match(firstCheckpoint, /--run-id run-123/);
-  assert.doesNotMatch(firstCheckpoint, /--wait-for-rework/);
-  assert.match(prompt, /pause_for_rework/);
-  assert.match(prompt, /pause_for_rework.*--wait-for-rework/);
-  assert.match(prompt, /resume_rework/);
+  assert.match(prompt, /task-0001/);
+  assert.match(prompt, /run-123/);
+  assert.match(prompt, /lm-spec SKILL\.md/);
+  assert.match(prompt, /任务简报/);
+  assert.doesNotMatch(prompt, /lm-spec --cwd/);
+  assert.doesNotMatch(prompt, /task checkpoint/);
+  assert.doesNotMatch(prompt, /task submit/);
+  const handoff = buildSubagentTaskHandoffPrompt({
+    taskId: 'task-0001', root: 'C:/project', designId: 'demo-design', runId: 'run-123', checkpointPolling: true,
+  });
+  assert.match(handoff, /task-0001/);
+  assert.match(handoff, /run-123/);
+  assert.match(handoff, /lm-spec SKILL\.md/);
+  assert.doesNotMatch(handoff, /lm-spec --cwd/);
+  assert.doesNotMatch(handoff, /task checkpoint/);
+  const newSession = buildNewSessionReworkPrompt({
+    taskId: 'task-0001', reworkId: 'rework-1', runId: 'run-456', root: 'C:/project', designId: 'demo-design',
+    taskFile: 'C:/project/tasks/task-0001.md', resultFile: 'C:/project/results/task-0001.md', checkpointPolling: true,
+  });
+  assert.match(newSession, /task-0001/);
+  assert.match(newSession, /rework-1/);
+  assert.match(newSession, /run-456/);
+  assert.match(newSession, /task-0001\.md/);
+  assert.match(newSession, /result.*task-0001\.md/);
+  assert.match(newSession, /lm-spec SKILL\.md/);
+  assert.doesNotMatch(newSession, /lm-spec --cwd/);
+  assert.doesNotMatch(newSession, /task checkpoint/);
+  assert.doesNotMatch(newSession, /task submit/);
 });
 
 test('v2 resources 输入卡展示资源选项、原生提问与聊天回退，并要求选择前暂停', () => {

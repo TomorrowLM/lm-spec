@@ -20,6 +20,7 @@ export function taskStatusView(task: Task, now = Date.now(), staleAfterMs = DEFA
   if (task.status === 'failed') return { status: 'failed', staleAfterMs };
   if (task.status === 'blocked') return { status: 'blocked', staleAfterMs };
   const run = currentRun(task);
+  if (run?.status === 'failed') return { status: 'failed', staleAfterMs, ...(run.activity ? { activity: run.activity } : {}) };
   const activity = run?.activity ?? task.activity;
   if (task.status !== 'running' || run?.status === 'starting' || !activity) return { status: 'unknown', staleAfterMs, ...(activity ? { activity } : {}) };
   if (activity.source === 'host' && activity.hostStatus && activity.hostStatus !== 'running') {

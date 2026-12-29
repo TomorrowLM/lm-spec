@@ -1,4 +1,9 @@
 /** Prompt sent to the current Agent for an inline task or a started task session. */
+function compactChatText(value: string | undefined): string | undefined {
+  const compact = value?.replace(/\s+/g, ' ').trim();
+  return compact || undefined;
+}
+
 export function buildTaskDispatchPrompt(input: {
   taskId: string;
   briefAbsolute: string;
@@ -10,10 +15,15 @@ export function buildTaskDispatchPrompt(input: {
   resources?: unknown;
   taskRequestPrompt?: string;
 }): string {
+  if (input.checkpointPolling) {
+    return [
+      `执行任务 ${input.taskId}。先读取当前工作区可用的 lm-spec SKILL.md 和任务简报 ${input.briefAbsolute}；按技能说明执行、处理返工检查点并回写结果。`,
+      `工作区：${input.root}；需求：${input.designId}；本次运行：${input.runId ?? 'RUN_ID'}。`,
+      compactChatText(input.taskRequestPrompt),
+    ].filter(Boolean).join(' ');
+  }
   const runFlag = input.runId ? ` --run-id ${input.runId}` : '';
-  const checkpointNote = input.checkpointPolling
-    ? '首次和常规安全点只运行不带 --wait-for-rework 的检查点；若返回 continue，继续任务。若返回 pause_for_rework，停止修改后再次运行同一检查点并追加 --wait-for-rework，等待主 Agent 登记新 runtime；返回 resume_rework 后按返回的简报和新 runId 继续。'
-    : '若返回 pause_for_rework，保存进度并停止修改，等待主 Agent 交接。';
+  const checkpointNote = '若返回 pause_for_rework，保存进度并停止修改，等待主 Agent 交接。';
   const prompt = `请执行 lm-spec 任务 ${input.taskId}，完整简报见 ${input.briefAbsolute}。开始工作和每个重要阶段完成后，执行 lm-spec --cwd "${input.root}" task progress ${input.taskId} --design ${input.designId}${runFlag} --message "当前实际进展"。调用长时间工具前用同一命令增加 --tool "工具名称"，工具返回后再回报且不带 --tool；工具调用等待期间不因心跳间隔判未知。在开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId ?? 'RUN_ID'}；${checkpointNote}完成后必须执行 lm-spec --cwd "${input.root}" task submit ${input.taskId} --design ${input.designId}${runFlag} 回写结构化结论，不要只在对话里说明结果。`;
   return [prompt,
     ...(input.includeResources ? [`本次生效资源（按序执行）：${JSON.stringify(input.resources ?? [])}`] : []),
@@ -30,9 +40,14 @@ export function buildSubagentTaskHandoffPrompt(input: {
   taskRequestPrompt?: string;
   checkpointPolling?: boolean;
 }): string {
-  const checkpointNote = input.checkpointPolling
-    ? '开始及常规安全点先运行不带 --wait-for-rework 的检查点；若返回 pause_for_rework，停止修改后再次运行该命令并追加 --wait-for-rework，等待主会话登记新 runtime；返回 resume_rework 后按返回简报和新 runId 继续。'
-    : '返回 pause_for_rework 时保存进度并停止修改，等待主 Agent 交接。';
+  if (input.checkpointPolling) {
+    return [
+      `执行任务 ${input.taskId}。先读取当前工作区可用的 lm-spec SKILL.md 和任务简报，按技能说明执行任务、处理返工检查点并回写结果。`,
+      `工作区：${input.root}；需求：${input.designId}；本次运行：${input.runId}。`,
+      compactChatText(input.taskRequestPrompt),
+    ].filter(Boolean).join(' ');
+  }
+  const checkpointNote = '返回 pause_for_rework 时保存进度并停止修改，等待主 Agent 交接。';
   const prompt = `请执行 lm-spec 任务 ${input.taskId}，按交接提供的任务简报执行并遵守其中的目标、范围、验收、资源和回写要求。开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId}；${checkpointNote}`;
   return input.taskRequestPrompt ? `${prompt}\n${input.taskRequestPrompt}` : prompt;
 }
@@ -48,9 +63,11 @@ export function buildNewSessionReworkPrompt(input: {
   resultFile: string;
   checkpointPolling?: boolean;
 }): string {
+  if (input.checkpointPolling) {
+    return `执行任务 ${input.taskId} 的返工 ${input.reworkId}。先读取当前工作区可用的 lm-spec SKILL.md 和完整任务文件 ${input.taskFile}，按最新返工记录处理，并核对已有工作、更新结果文件 ${input.resultFile}。工作区：${input.root}；需求：${input.designId}；本次运行：${input.runId}。按技能说明处理安全检查点，并用本次运行 ID 回写实际结果。`;
+  }
   const submit = `lm-spec --cwd "${input.root}" task submit ${input.taskId} --design ${input.designId} --run-id ${input.runId}`;
-  const checkpointFlag = input.checkpointPolling ? ' --wait-for-rework' : '';
-  return `请执行 lm-spec 任务 ${input.taskId} 的返工 ${input.reworkId}，本次运行 ID 是 ${input.runId}。先读取完整任务文件 ${input.taskFile}，按其中最新返工记录修改；核对已有工作后更新结果文件 ${input.resultFile}。在开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId}${checkpointFlag}；收到 resume_rework 时按返回的新 runId 继续。完成后执行 ${submit}，按实际结果填写 --status 与 --summary。`;
+  return `请执行 lm-spec 任务 ${input.taskId} 的返工 ${input.reworkId}，本次运行 ID 是 ${input.runId}。先读取完整任务文件 ${input.taskFile}，按其中最新返工记录修改；核对已有工作后更新结果文件 ${input.resultFile}。在开始修改前及每个安全检查点执行 lm-spec --cwd "${input.root}" task checkpoint ${input.taskId} --design ${input.designId} --run-id ${input.runId}；若检查点返回 pause_for_rework，保存进度并等待主会话交接。完成后执行 ${submit}，按实际结果填写 --status 与 --summary。`;
 }
 
 /** Prompt for continuing the verified original session with a rework update. */

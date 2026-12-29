@@ -17,7 +17,7 @@ export function selectDispatchAgent(task: Task, explicitAgent: string | undefine
 }
 
 export type AgentStartResult =
-  | { status: 'started'; sessionRef: { kind: string; sessionId?: string; workspaceRoot?: string; launchedAt: string; host: HostKind } }
+  | { status: 'started'; sessionRef: { kind: string; sessionId?: string; workspaceRoot?: string; launchedAt: string; host: HostKind }; awaitingProgress?: boolean }
   | { status: 'blocked'; reason: string; startError: boolean };
 
 /** Start an agent node and record only the session that was actually started. */
@@ -51,6 +51,10 @@ export async function startAgentTask(input: {
   const sessionRef = { kind: launch.session?.kind ?? input.kind, sessionId: launch.session?.id,
     workspaceRoot: launch.session?.workspaceRoot ?? input.request.workspaceRoot,
     launchedAt: new Date().toISOString(), host: detectHost().host };
+  if (input.kind === 'copilot' && input.runId) {
+    await runOperation(input.root, input.ledgerPath, { type: 'attachStartingSession', taskId: input.taskId, runId: input.runId, sessionRef });
+    return { status: 'started', sessionRef, awaitingProgress: true };
+  }
   await runOperation(input.root, input.ledgerPath, { type: 'markRunning', taskId: input.taskId, runId: input.runId, sessionRef });
   return { status: 'started', sessionRef };
 }

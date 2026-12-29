@@ -129,6 +129,7 @@ export type Operation =
   | { type: 'resetTasks'; taskIds: string[]; note: string }
   | { type: 'configureTasks'; tasks: { taskId: string; mode: 'inline' | 'subagent'; parallel: boolean; writeScope: string[] }[]; note: string }
   | { type: 'dispatchIntent'; taskId: string; runId?: string; executionMode?: 'inline' | 'subagent'; agent?: string }
+  | { type: 'attachStartingSession'; taskId: string; runId: string; sessionRef: SessionRef }
   | { type: 'markRunning'; taskId: string; runId?: string; sessionRef: SessionRef }
   | { type: 'checkpoint'; taskId: string; runId: string }
   | { type: 'requestRework'; taskId: string; requestId: string; content: string; reportedFrom: TaskOrigin['reportedFrom'] }
