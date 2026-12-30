@@ -469,6 +469,8 @@ export async function applyOperation(input: Ledger, operation: Operation, worksp
         if (run?.id && operation.runId === run.id && operation.source === 'host' && operation.hostStatus === 'failed') {
           run.status = 'failed';
           run.completedAt = new Date().toISOString();
+          task.status = 'blocked';
+          task.diagnostic = operation.message.trim() || '宿主执行失败';
         }
         // 子代理的精确 runId 首次主动回报，足以确认宿主返回的启动请求已进入执行态。
         if (run?.status === 'starting' && operation.source === 'agent' && operation.runId === run.id) run.status = 'running';

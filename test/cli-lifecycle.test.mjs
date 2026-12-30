@@ -1151,7 +1151,7 @@ test('VS Code 中 Copilot 子代理通过 code chat 新窗口启动并写入无 
     await writeFile(path.join(root, '.spec', 'config.yaml'), config);
     cli(root, 'task', 'start', 'demo', '--title', '示例');
     const id = await changeId(root);
-    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--write-scope', path.join(targetRoot, 'src'), '--mode', 'subagent', '--parallel', '--change', id);
+    cli(root, 'task', 'add', 'discovery', '--title', '调研', '--write-scope', targetRoot, '--mode', 'subagent', '--change', id);
 
     const dispatched = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '', LM_SPEC_TEST_ARGS_FILE: argsFile }, 'task', 'dispatch', 'task-0001', '--agent', 'copilot', '--change', id);
     assert.equal(dispatched.status, 0, dispatched.text);
@@ -1180,10 +1180,11 @@ test('VS Code 中 Copilot 子代理通过 code chat 新窗口启动并写入无 
     assert.equal(progress.status, 0, progress.text);
     const acknowledged = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
     assert.equal(acknowledged.tasks[0].runtimes[0].status, 'running', '子会话的首次进度回报才确认 runtime running');
+    cli(root, 'task', 'reset', 'task-0001', '--note', '结束无关启动确认用例', '--design', id);
 
     const failedScope = path.join(targetRoot, 'failed-start');
     await mkdir(failedScope, { recursive: true });
-    const failedTaskAdded = cli(root, 'task', 'add', 'discovery', '--title', '模型请求失败的子任务', '--write-scope', failedScope, '--mode', 'subagent', '--parallel', '--change', id);
+    const failedTaskAdded = cli(root, 'task', 'add', 'discovery', '--title', '模型请求失败的子任务', '--write-scope', failedScope, '--mode', 'subagent', '--change', id);
     assert.equal(failedTaskAdded.status, 0, failedTaskAdded.text);
     const failedDispatch = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '', LM_SPEC_TEST_ARGS_FILE: argsFile }, 'task', 'dispatch', 'task-0002', '--agent', 'copilot', '--change', id);
     assert.equal(failedDispatch.status, 0, failedDispatch.text);
@@ -1191,11 +1192,26 @@ test('VS Code 中 Copilot 子代理通过 code chat 新窗口启动并写入无 
     const failed = cli(root, 'task', 'progress', 'task-0002', '--design', id, '--run-id', failedDispatch.json.runId,
       '--source', 'host', '--host-status', 'failed', '--message', 'Copilot 请求失败：HTTP 403');
     assert.equal(failed.status, 0, failed.text);
-    assert.equal(failed.json.agentStatus, 'failed');
+    assert.equal(failed.json.agentStatus, 'blocked');
     const afterFailure = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(afterFailure.tasks[1].status, 'blocked', '宿主启动失败必须结束 in-flight task，并为主会话提供恢复入口');
     assert.equal(afterFailure.tasks[1].runtimes[0].status, 'failed');
     assert.equal(afterFailure.tasks[1].runtimes[0].activity.hostStatus, 'failed');
     assert.match(afterFailure.tasks[1].runtimes[0].activity.message, /HTTP 403/);
+    const failedWait = cli(root, 'flow', 'wait', '--design', id, '--interval-ms', '25', '--timeout-ms', '100', '--full');
+    assert.equal(failedWait.status, 0, failedWait.text);
+    assert.equal(failedWait.json.reason, 'actionable');
+    assert.equal(failedWait.json.flowStatus, 'blocked');
+    assert.match(failedWait.json.nextActions.join('\n'), /task list --status blocked/);
+    const reset = cli(root, 'task', 'reset', 'task-0002', '--note', '宿主模型恢复后重试', '--design', id);
+    assert.equal(reset.status, 0, reset.text);
+    const retried = cliEnv(root, { VSCODE_AGENT: '1', DSH_SHELL: '', DSH_AGENT: '', LM_SPEC_TEST_ARGS_FILE: argsFile }, 'task', 'dispatch', 'task-0002', '--agent', 'copilot', '--change', id);
+    assert.equal(retried.status, 0, retried.text);
+    assert.equal(retried.json.runtimeStatus, 'starting');
+    assert.notEqual(retried.json.runId, failedDispatch.json.runId);
+    const afterRetry = JSON.parse(await readFile(path.join(root, 'docs', 'design', id, 'tasks.json'), 'utf8'));
+    assert.equal(afterRetry.tasks[1].status, 'running');
+    assert.equal(afterRetry.tasks[1].runtimes.length, 2, '恢复派发必须保留失败运行并追加新 runId');
   } finally { await rmAll(root); }
 });
 
